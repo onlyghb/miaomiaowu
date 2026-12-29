@@ -1,32 +1,70 @@
-import { useState, useRef, useEffect, useCallback } from 'react'
+import {
+  Fragment,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Link } from '@tanstack/react-router'
-import { Menu } from 'lucide-react'
+import { Link, useRouterState } from '@tanstack/react-router'
+import { ChevronDown, Menu } from 'lucide-react'
 import { useAuthStore } from '@/stores/auth-store'
 import {
   adminNavLinks,
   applyNavMenuConfig,
   baseNavLinks,
+  navGroupLabels,
+  navGroupOrder,
   navMenuQueryFn,
+  type NavGroup,
+  type NavLink,
 } from '@/lib/nav-links'
 import { profileQueryFn } from '@/lib/profile'
+import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+} from '@/components/ui/sheet'
 import { NavIcon } from '@/components/layout/nav-icon'
 import { ThemeSwitch } from '@/components/theme-switch'
 import { UserMenu } from './user-menu'
 
+const DESKTOP_NAV_BUTTON_CLASS =
+  'pixel-button bg-background/75 text-foreground hover:bg-accent/35 hover:text-accent-foreground dark:bg-input/30 dark:hover:bg-accent/45 dark:hover:text-accent-foreground inline-flex h-9 shrink-0 items-center justify-start gap-2 border-[color:rgba(137,110,96,0.45)] px-3 py-2 text-sm font-semibold tracking-widest whitespace-nowrap uppercase transition-all dark:border-[color:rgba(255,255,255,0.18)]'
+
+const ACTIVE_NAV_CLASS =
+  'bg-primary/20 text-primary border-[color:rgba(217,119,87,0.55)] dark:bg-primary/20 dark:border-[color:rgba(217,119,87,0.55)]'
+
+function isRouteActive(pathname: string, to: string): boolean {
+  if (to === '/') return pathname === '/'
+  return pathname === to || pathname.startsWith(`${to}/`)
+}
+
 export function Topbar() {
   const { auth } = useAuthStore()
+  const pathname = useRouterState({ select: (s) => s.location.pathname })
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false)
+
+  const navSlotRef = useRef<HTMLDivElement>(null)
   const navRef = useRef<HTMLElement>(null)
-  const [iconOnlyCount, setIconOnlyCount] = useState(0)
-  const [hideLogoText, setHideLogoText] = useState(false)
+  const measureRowRef = useRef<HTMLDivElement>(null)
+  const moreMeasureRef = useRef<HTMLSpanElement>(null)
 
   const { data: profile } = useQuery({
     queryKey: ['profile'],
@@ -46,82 +84,243 @@ export function Topbar() {
     staleTime: 5 * 60 * 1000,
   })
 
-  const allNavLinks = applyNavMenuConfig(
-    isAdmin ? [...baseNavLinks, ...adminNavLinks] : baseNavLinks,
-    navMenu
+  const allNavLinks = useMemo(
+    () =>
+      applyNavMenuConfig(
+        isAdmin ? [...baseNavLinks, ...adminNavLinks] : baseNavLinks,
+        navMenu
+      ),
+    [isAdmin, navMenu]
   )
-  // 移动端:基础菜单直接摆在顶栏,管理菜单收进下拉。同一份配置也套上去,免得两处顺序不一致。
-  const mobileBaseLinks = applyNavMenuConfig(baseNavLinks, navMenu)
-  const mobileAdminLinks = applyNavMenuConfig(adminNavLinks, navMenu)
-  const totalLinks = allNavLinks.length
 
-  // 计算需要隐藏文字的按钮数量（从后往前）
-  const calculateIconOnlyCount = useCallback(() => {
-    if (!navRef.current) return
+  const primaryCandidates = useMemo(
+    () => allNavLinks.filter((link) => link.group === 'subscription'),
+    [allNavLinks]
+  )
+  const secondaryLinks = useMemo(
+    () => allNavLinks.filter((link) => link.group !== 'subscription'),
+    [allNavLinks]
+  )
 
-    // 直接获取窗口宽度
-    const windowWidth = window.innerWidth
-    // 预留空间：logo图片约60px，右侧按钮区约200px，左右padding约48px，间距约24px
-    const logoTextWidth = 90 // "妙妙屋" 文字宽度
-    const baseReservedSpace = 340 // 不含logo文字的预留空间
+  const [visiblePrimaryCount, setVisiblePrimaryCount] = useState(
+    primaryCandidates.length
+  )
 
-    // 每个带文字按钮约115px（4字+图标+padding），纯图标按钮约44px，gap约12px
-    const fullButtonWidth = 115
-    const iconButtonWidth = 44
-    const gap = 12
+  const primarySignature = useMemo(
+    () => primaryCandidates.map((link) => link.to).join('|'),
+    [primaryCandidates]
+  )
 
-    // 计算全部显示文字需要的宽度
-    const fullWidth = totalLinks * (fullButtonWidth + gap) - gap
-    const availableWithLogoText =
-      windowWidth - baseReservedSpace - logoTextWidth
+  const measureLayout = useCallback(() => {
+    const slot = navSlotRef.current
+    const measureRow = measureRowRef.current
+    if (!slot || !measureRow) return
 
-    if (fullWidth <= availableWithLogoText) {
-      // 空间够，全部显示
-      setIconOnlyCount(0)
-      setHideLogoText(false)
+    const availableWidth = slot.clientWidth
+    // 移动端(< md)桌面导航隐藏时宽度为 0,跳过测量
+    if (availableWidth <= 0) return
+
+    const itemNodes = measureRow.querySelectorAll<HTMLElement>(
+      '[data-measure-item]'
+    )
+    const itemWidths = Array.from(itemNodes, (node) =>
+      Math.ceil(node.getBoundingClientRect().width)
+    )
+    const count = itemWidths.length
+
+    if (count === 0) {
+      setVisiblePrimaryCount(0)
       return
     }
 
-    // 空间不够，先隐藏"妙妙屋"文字
-    setHideLogoText(true)
-    const availableWithoutLogoText = windowWidth - baseReservedSpace
+    const navStyle = navRef.current ? getComputedStyle(navRef.current) : null
+    const parsedGap = navStyle
+      ? Number.parseFloat(navStyle.columnGap || navStyle.gap || '8')
+      : 8
+    const gap = Number.isFinite(parsedGap) ? parsedGap : 8
+    const moreWidth = moreMeasureRef.current
+      ? Math.ceil(moreMeasureRef.current.getBoundingClientRect().width)
+      : 0
 
-    if (fullWidth <= availableWithoutLogoText) {
-      // 隐藏logo文字后空间够了
-      setIconOnlyCount(0)
-      return
+    // 没有二级菜单时,先检查所有主菜单项能否不带「更多」全部放下
+    if (secondaryLinks.length === 0) {
+      const totalWidth =
+        itemWidths.reduce((sum, w) => sum + w, 0) + gap * Math.max(0, count - 1)
+      if (totalWidth <= availableWidth) {
+        setVisiblePrimaryCount(count)
+        return
+      }
     }
 
-    // 还不够，需要隐藏部分按钮文字
-    const savedPerButton = fullButtonWidth - iconButtonWidth
-    const overflowWidth = fullWidth - availableWithoutLogoText
-    const needed = Math.ceil(overflowWidth / savedPerButton)
-    setIconOnlyCount(Math.min(needed, totalLinks))
-  }, [totalLinks])
+    // 需要「更多」下拉时,为其预留真实渲染宽度与间距
+    let usedWidth = 0
+    let fitCount = 0
+    for (let i = 0; i < count; i++) {
+      const nextUsed = usedWidth + (i > 0 ? gap : 0) + itemWidths[i]
+      const requiredWithMore = nextUsed + gap + moreWidth
+      if (requiredWithMore <= availableWidth) {
+        usedWidth = nextUsed
+        fitCount = i + 1
+      } else {
+        break
+      }
+    }
 
-  useEffect(() => {
-    calculateIconOnlyCount()
+    setVisiblePrimaryCount(fitCount)
+  }, [secondaryLinks.length])
+
+  useLayoutEffect(() => {
+    const rafId = requestAnimationFrame(measureLayout)
 
     const resizeObserver = new ResizeObserver(() => {
-      calculateIconOnlyCount()
+      measureLayout()
     })
 
-    if (navRef.current?.parentElement?.parentElement) {
-      resizeObserver.observe(navRef.current.parentElement.parentElement)
+    if (navSlotRef.current) {
+      resizeObserver.observe(navSlotRef.current)
+    }
+    if (measureRowRef.current) {
+      resizeObserver.observe(measureRowRef.current)
     }
 
-    window.addEventListener('resize', calculateIconOnlyCount)
+    window.addEventListener('resize', measureLayout)
+
+    let cancelled = false
+    if (typeof document !== 'undefined' && document.fonts?.ready) {
+      void document.fonts.ready.then(() => {
+        if (!cancelled) {
+          measureLayout()
+        }
+      })
+    }
 
     return () => {
+      cancelled = true
+      cancelAnimationFrame(rafId)
       resizeObserver.disconnect()
-      window.removeEventListener('resize', calculateIconOnlyCount)
+      window.removeEventListener('resize', measureLayout)
     }
-  }, [calculateIconOnlyCount])
+  }, [measureLayout, primarySignature])
+
+  const clampedVisibleCount = Math.min(
+    visiblePrimaryCount,
+    primaryCandidates.length
+  )
+  const visiblePrimaryLinks = primaryCandidates.slice(0, clampedVisibleCount)
+  const overflowPrimaryLinks = primaryCandidates.slice(clampedVisibleCount)
+  const overflowLinks = useMemo(
+    () => [...overflowPrimaryLinks, ...secondaryLinks],
+    [overflowPrimaryLinks, secondaryLinks]
+  )
+
+  const groupedOverflowLinks = useMemo(() => {
+    const groups: {
+      group: NavGroup
+      label: string
+      links: NavLink[]
+    }[] = []
+    for (const group of navGroupOrder) {
+      const links = overflowLinks.filter((link) => link.group === group)
+      if (links.length > 0) {
+        groups.push({
+          group,
+          label: navGroupLabels[group],
+          links,
+        })
+      }
+    }
+    return groups
+  }, [overflowLinks])
+
+  const hasActiveOverflow = useMemo(
+    () => overflowLinks.some((link) => isRouteActive(pathname, link.to)),
+    [overflowLinks, pathname]
+  )
 
   return (
     <header className='bg-background/80 supports-[backdrop-filter]:bg-background/60 fixed top-0 right-0 left-0 z-50 border-b border-[color:rgba(241,140,110,0.22)] backdrop-blur'>
-      <div className='flex h-16 items-center justify-between overflow-hidden px-4 sm:px-6'>
-        <div className='flex min-w-0 items-center gap-4 sm:gap-6'>
+      {/* 隐藏测量行:使用与可见顶栏按钮完全一致的样式,测量真实文字与图标宽度 */}
+      <div
+        aria-hidden='true'
+        className='pointer-events-none invisible fixed -top-[9999px] left-0 flex items-center gap-2 whitespace-nowrap'
+      >
+        <div ref={measureRowRef} className='flex items-center gap-2'>
+          {primaryCandidates.map(({ title, to, icon: Icon }) => (
+            <span
+              key={to}
+              data-measure-item
+              className={DESKTOP_NAV_BUTTON_CLASS}
+            >
+              <NavIcon icon={Icon} to={to} className='size-[18px] shrink-0' />
+              <span>{title}</span>
+            </span>
+          ))}
+        </div>
+        <span ref={moreMeasureRef} className={DESKTOP_NAV_BUTTON_CLASS}>
+          <span>更多</span>
+          <ChevronDown className='size-4 shrink-0' />
+        </span>
+      </div>
+
+      <div className='flex h-16 items-center justify-between gap-3 px-4 sm:gap-4 sm:px-6'>
+        <div className='flex min-w-0 flex-1 items-center gap-3 sm:gap-5'>
+          {/* Mobile Unified Navigation Drawer Trigger (< md) */}
+          <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
+            <SheetTrigger asChild>
+              <Button
+                type='button'
+                variant='outline'
+                size='icon'
+                aria-label='打开导航菜单'
+                className='pixel-button bg-background/75 hover:bg-accent/35 dark:bg-input/30 dark:hover:bg-accent/45 h-9 w-9 shrink-0 border-[color:rgba(137,110,96,0.45)] md:hidden dark:border-[color:rgba(255,255,255,0.18)]'
+              >
+                <Menu className='h-5 w-5' />
+                <span className='sr-only'>打开菜单</span>
+              </Button>
+            </SheetTrigger>
+            <SheetContent side='left' className='w-72 gap-0 p-0'>
+              <SheetHeader className='border-b border-[color:rgba(241,140,110,0.22)] px-4 py-4 text-left'>
+                <SheetTitle className='flex items-center gap-3'>
+                  <img
+                    src={`${import.meta.env.BASE_URL}images/logo.webp`}
+                    alt='妙妙屋 Logo'
+                    className='h-8 w-8 shrink-0 border-2 border-[color:rgba(241,140,110,0.4)] shadow-[3px_3px_0_rgba(0,0,0,0.2)]'
+                  />
+                  <span className='pixel-text text-primary text-base'>
+                    妙妙屋
+                  </span>
+                </SheetTitle>
+                <SheetDescription className='sr-only'>
+                  主导航菜单
+                </SheetDescription>
+              </SheetHeader>
+              <nav
+                aria-label='移动端导航'
+                className='flex flex-1 flex-col gap-1.5 overflow-y-auto p-3'
+              >
+                {allNavLinks.map(({ title, to, icon: Icon }) => (
+                  <Link
+                    key={to}
+                    to={to}
+                    activeOptions={{ exact: to === '/' }}
+                    onClick={() => setMobileMenuOpen(false)}
+                    className='pixel-button bg-background/75 text-foreground hover:bg-accent/35 hover:text-accent-foreground dark:bg-input/30 dark:hover:bg-accent/45 dark:hover:text-accent-foreground flex h-10 w-full items-center gap-3 border-[color:rgba(137,110,96,0.45)] px-3 py-2 text-sm font-semibold tracking-wider transition-all dark:border-[color:rgba(255,255,255,0.18)]'
+                    activeProps={{
+                      className: ACTIVE_NAV_CLASS,
+                    }}
+                  >
+                    <NavIcon
+                      icon={Icon}
+                      to={to}
+                      className='size-[18px] shrink-0'
+                    />
+                    <span className='truncate'>{title}</span>
+                  </Link>
+                ))}
+              </nav>
+            </SheetContent>
+          </Sheet>
+
           <Link
             to='/'
             className='hover:text-primary flex shrink-0 items-center gap-3 text-lg font-semibold tracking-tight transition outline-none focus:outline-none'
@@ -131,41 +330,33 @@ export function Topbar() {
               alt='妙妙屋 Logo'
               className='h-10 w-10 shrink-0 border-2 border-[color:rgba(241,140,110,0.4)] shadow-[4px_4px_0_rgba(0,0,0,0.2)]'
             />
-            {!hideLogoText && (
-              <span className='pixel-text text-primary hidden text-base whitespace-nowrap md:inline'>
-                妙妙屋
-              </span>
-            )}
+            <span className='pixel-text text-primary inline text-base whitespace-nowrap md:hidden lg:inline'>
+              妙妙屋
+            </span>
           </Link>
 
-          {/* Desktop Navigation - Base links + Admin links */}
-          {/* data-glass-nav:液态玻璃「流动滑块」指示器的容器锚点(见 lib/glass-indicator.ts),
-              滑块对第一层子项(data-nav-item)做布局动画,选中项由 TanStack Link 自动打的
-              data-status="active" 标出。非 glass 主题下这些属性完全无副作用。 */}
-          <nav
-            ref={navRef}
-            data-glass-nav
-            className='hidden items-center gap-2 md:flex md:gap-3'
-          >
-            {allNavLinks.map(({ title, to, icon: Icon }, index) => {
-              // 从后往前计算，index >= totalLinks - iconOnlyCount 的按钮只显示图标
-              const showIconOnly = index >= totalLinks - iconOnlyCount
-
-              return (
+          {/* Desktop Navigation Slot (md+) */}
+          <div ref={navSlotRef} className='hidden min-w-0 flex-1 md:flex'>
+            {/* data-glass-nav:液态玻璃「流动滑块」指示器的容器锚点(见 lib/glass-indicator.ts),
+                滑块对第一层子项(data-nav-item)做布局动画,选中项由 TanStack Link 自动打的
+                data-status="active" 标出。非 glass 主题下这些属性完全无副作用。 */}
+            <nav
+              ref={navRef}
+              aria-label='主导航'
+              data-glass-nav
+              className='flex items-center gap-2'
+            >
+              {visiblePrimaryLinks.map(({ title, to, icon: Icon }) => (
                 <Link
                   key={to}
                   to={to}
+                  activeOptions={{ exact: to === '/' }}
                   data-nav-item
                   aria-label={title}
                   title={title}
-                  className={`pixel-button bg-background/75 text-foreground hover:bg-accent/35 hover:text-accent-foreground dark:bg-input/30 dark:hover:bg-accent/45 dark:hover:text-accent-foreground inline-flex h-9 items-center gap-2 border-[color:rgba(137,110,96,0.45)] py-2 text-sm font-semibold tracking-widest whitespace-nowrap uppercase transition-all dark:border-[color:rgba(255,255,255,0.18)] ${
-                    showIconOnly
-                      ? 'w-9 justify-center px-2'
-                      : 'justify-start px-3'
-                  }`}
+                  className={DESKTOP_NAV_BUTTON_CLASS}
                   activeProps={{
-                    className:
-                      'bg-primary/20 text-primary border-[color:rgba(217,119,87,0.55)] dark:bg-primary/20 dark:border-[color:rgba(217,119,87,0.55)]',
+                    className: ACTIVE_NAV_CLASS,
                   }}
                 >
                   <NavIcon
@@ -173,83 +364,81 @@ export function Topbar() {
                     to={to}
                     className='size-[18px] shrink-0'
                   />
-                  {!showIconOnly && <span>{title}</span>}
+                  <span>{title}</span>
                 </Link>
-              )
-            })}
-          </nav>
+              ))}
 
-          {/* Mobile Base Navigation - Only show on mobile */}
-          <nav className='flex items-center gap-2 md:hidden'>
-            {mobileBaseLinks.map(({ title, to, icon: Icon }) => (
-              <Link
-                key={to}
-                to={to}
-                aria-label={title}
-                className='pixel-button bg-background/75 text-foreground hover:bg-accent/35 hover:text-accent-foreground dark:bg-input/30 dark:hover:bg-accent/45 dark:hover:text-accent-foreground inline-flex h-9 items-center justify-center gap-2 border-[color:rgba(137,110,96,0.45)] px-2 py-2 text-sm font-semibold tracking-widest uppercase transition-all dark:border-[color:rgba(255,255,255,0.18)]'
-                activeProps={{
-                  className:
-                    'bg-primary/20 text-primary border-[color:rgba(217,119,87,0.55)] dark:bg-primary/20 dark:border-[color:rgba(217,119,87,0.55)]',
-                }}
-              >
-                <NavIcon icon={Icon} to={to} className='size-[18px] shrink-0' />
-              </Link>
-            ))}
-          </nav>
-
-          {/* Mobile Navigation Dropdown - Only show on mobile for admin */}
-          {isAdmin && (
-            <DropdownMenu
-              open={mobileMenuOpen}
-              onOpenChange={setMobileMenuOpen}
-            >
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant='outline'
-                  size='icon'
-                  className='pixel-button bg-background/75 hover:bg-accent/35 dark:bg-input/30 dark:hover:bg-accent/45 h-9 w-9 border-[color:rgba(137,110,96,0.45)] md:hidden dark:border-[color:rgba(255,255,255,0.18)]'
+              {overflowLinks.length > 0 && (
+                <DropdownMenu
+                  open={moreMenuOpen}
+                  onOpenChange={setMoreMenuOpen}
                 >
-                  <Menu className='h-5 w-5' />
-                  <span className='sr-only'>打开菜单</span>
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align='start' className='pixel-border w-48'>
-                {mobileAdminLinks.map(({ title, to, icon: Icon }) => (
-                  <DropdownMenuItem key={to} asChild>
-                    <Link
-                      to={to}
-                      className='hover:bg-accent/35 focus:bg-accent/35 flex cursor-pointer items-center gap-3 px-3 py-2'
-                      onClick={() => setMobileMenuOpen(false)}
+                  <DropdownMenuTrigger asChild>
+                    <button
+                      type='button'
+                      data-nav-item
+                      data-status={hasActiveOverflow ? 'active' : undefined}
+                      aria-label='更多导航菜单'
+                      className={cn(
+                        DESKTOP_NAV_BUTTON_CLASS,
+                        'cursor-pointer',
+                        hasActiveOverflow && ACTIVE_NAV_CLASS
+                      )}
                     >
-                      <NavIcon
-                        icon={Icon}
-                        to={to}
-                        className='size-[18px] shrink-0'
+                      <span>更多</span>
+                      <ChevronDown
+                        className={cn(
+                          'size-4 shrink-0 transition-transform duration-150',
+                          moreMenuOpen && 'rotate-180'
+                        )}
                       />
-                      <span>{title}</span>
-                    </Link>
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent
+                    align='start'
+                    className='pixel-border w-48 py-1.5'
+                  >
+                    {groupedOverflowLinks.map(
+                      ({ group, label, links }, groupIndex) => (
+                        <Fragment key={group}>
+                          {groupIndex > 0 && <DropdownMenuSeparator />}
+                          <DropdownMenuGroup>
+                            <DropdownMenuLabel className='text-muted-foreground px-3 py-1 text-xs font-semibold tracking-wider'>
+                              {label}
+                            </DropdownMenuLabel>
+                            {links.map(({ title, to, icon: Icon }) => (
+                              <DropdownMenuItem key={to} asChild>
+                                <Link
+                                  to={to}
+                                  activeOptions={{ exact: to === '/' }}
+                                  className='hover:bg-accent/35 focus:bg-accent/35 flex cursor-pointer items-center gap-2.5 px-3 py-1.5 text-sm'
+                                  activeProps={{
+                                    className:
+                                      'bg-primary/20 text-primary font-semibold',
+                                  }}
+                                  onClick={() => setMoreMenuOpen(false)}
+                                >
+                                  <NavIcon
+                                    icon={Icon}
+                                    to={to}
+                                    className='size-[18px] shrink-0'
+                                  />
+                                  <span>{title}</span>
+                                </Link>
+                              </DropdownMenuItem>
+                            ))}
+                          </DropdownMenuGroup>
+                        </Fragment>
+                      )
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
+            </nav>
+          </div>
         </div>
 
-        <div className='flex items-center gap-2 pl-2 sm:gap-3 sm:pl-0'>
-          {/* <a
-            href='https://t.me/miaomiaowux'
-            target='_blank'
-            rel='noopener noreferrer'
-            aria-label='Telegram 交流群组'
-            title='Telegram 交流群组'
-            className='pixel-button inline-flex items-center justify-center h-9 w-9 px-2 py-2 text-sm font-semibold bg-background/75 text-foreground border-[color:rgba(137,110,96,0.45)] hover:bg-accent/35 hover:text-accent-foreground dark:bg-input/30 dark:border-[color:rgba(255,255,255,0.18)] dark:hover:bg-accent/45 dark:hover:text-accent-foreground transition-all relative animate-pulse'
-          >
-            <Send className='size-[18px] animate-bounce' />
-            <span className='absolute -top-1 -right-1 flex h-3 w-3'>
-              <span className='animate-ping absolute inline-flex h-full w-full rounded-full bg-primary opacity-75'></span>
-              <span className='relative inline-flex rounded-full h-3 w-3 bg-primary'></span>
-            </span>
-          </a> */}
+        <div className='flex shrink-0 items-center gap-2 sm:gap-3'>
           <ThemeSwitch />
           <UserMenu />
         </div>

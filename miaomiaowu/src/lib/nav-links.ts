@@ -15,76 +15,104 @@ import {
   Settings,
   Users,
   Zap,
+  type LucideIcon,
 } from 'lucide-react'
 import { api } from '@/lib/api'
 
-export const baseNavLinks = [
+export type NavGroup = 'subscription' | 'rules' | 'system'
+
+export const navGroupOrder: NavGroup[] = ['subscription', 'rules', 'system']
+
+export const navGroupLabels: Record<NavGroup, string> = {
+  subscription: '订阅流程',
+  rules: '规则与节点',
+  system: '系统运维',
+}
+
+export interface NavLink {
+  title: string
+  to: string
+  icon: LucideIcon
+  group: NavGroup
+}
+
+export const baseNavLinks: NavLink[] = [
   {
     title: '流量信息',
     to: '/',
     icon: Activity,
+    group: 'subscription',
   },
   {
     title: '订阅链接',
     to: '/subscription',
     icon: LinkIcon,
+    group: 'subscription',
   },
   {
     title: '模板管理',
     to: '/templates-v3',
     icon: FileStack,
+    group: 'subscription',
   },
 ]
 
-export const adminNavLinks = [
+export const adminNavLinks: NavLink[] = [
   {
     title: '生成订阅',
     to: '/generator',
     icon: Zap,
+    group: 'subscription',
   },
   {
     title: '节点管理',
     to: '/nodes',
     icon: Network,
+    group: 'subscription',
   },
   {
     title: '订阅管理',
     to: '/subscribe-files',
     icon: Files,
+    group: 'subscription',
   },
   {
     title: '覆写管理',
     to: '/custom-rules',
     icon: FileCode,
+    group: 'rules',
   },
   {
     title: '规则集',
     to: '/rule-providers',
     icon: ListChecks,
+    group: 'rules',
   },
   {
     title: '探针管理',
     to: '/probe',
     icon: Radar,
+    group: 'system',
   },
   {
     title: '用户管理',
     to: '/users',
     icon: Users,
+    group: 'system',
   },
   {
     title: '系统设置',
     to: '/system-settings',
     icon: Settings,
+    group: 'system',
   },
   {
     title: '日志管理',
     to: '/logs',
     icon: ScrollText,
+    group: 'system',
   },
 ]
-
-export type NavLink = (typeof baseNavLinks)[number]
 
 /** 管理员配的菜单顺序与隐藏项。 */
 interface NavMenuConfig {
