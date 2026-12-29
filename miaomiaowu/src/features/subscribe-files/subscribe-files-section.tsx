@@ -193,6 +193,7 @@ export function SubscribeFilesSection({
                   <Button
                     variant='outline'
                     size='sm'
+                    aria-label='上传文件'
                     onClick={onOpenUploadDialog}
                   >
                     <Upload className='h-4 w-4' />
@@ -206,6 +207,7 @@ export function SubscribeFilesSection({
                   <Button
                     variant='outline'
                     size='sm'
+                    aria-label='聚合订阅'
                     onClick={onOpenAggregateDialog}
                   >
                     <Layers className='h-4 w-4' />
@@ -219,6 +221,7 @@ export function SubscribeFilesSection({
                   <Button
                     variant='outline'
                     size='sm'
+                    aria-label='生成订阅'
                     onClick={() => navigate({ to: '/generator' })}
                   >
                     <Plus className='h-4 w-4' />
@@ -1483,53 +1486,83 @@ export function SubscribeFilesSection({
                       const idx = files.findIndex((f) => f.id === file.id)
                       return (
                         <div className='flex items-center gap-1'>
-                          <Button
-                            variant='ghost'
-                            size='icon'
-                            className='h-7 w-7'
-                            onClick={() => handleMoveUp(idx)}
-                            disabled={idx === 0 || reorderMutation.isPending}
-                            title='上移'
-                          >
-                            <ChevronUp className='h-4 w-4' />
-                          </Button>
-                          <Button
-                            variant='ghost'
-                            size='icon'
-                            className='h-7 w-7'
-                            onClick={() => handleMoveDown(idx)}
-                            disabled={
-                              idx >= files.length - 1 ||
-                              reorderMutation.isPending
-                            }
-                            title='下移'
-                          >
-                            <ChevronDown className='h-4 w-4' />
-                          </Button>
-                          <Button
-                            variant='ghost'
-                            size='sm'
-                            onClick={() => handleEditMetadata(file)}
-                            disabled={updateMetadataMutation.isPending}
-                          >
-                            <Settings className='h-4 w-4' />
-                          </Button>
-                          <Button
-                            variant='ghost'
-                            size='sm'
-                            onClick={() => handleEditConfig(file)}
-                          >
-                            <Edit className='h-4 w-4' />
-                          </Button>
-                          <Button
-                            variant='ghost'
-                            size='sm'
-                            className='text-destructive hover:text-destructive'
-                            disabled={deleteMutation.isPending}
-                            onClick={() => setDeletingFile(file)}
-                          >
-                            <Trash2 className='h-4 w-4' />
-                          </Button>
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <Button
+                                variant='ghost'
+                                size='icon'
+                                className='h-7 w-7'
+                                aria-label={`上移 ${file.name}`}
+                                onClick={() => handleMoveUp(idx)}
+                                disabled={
+                                  idx === 0 || reorderMutation.isPending
+                                }
+                              >
+                                <ChevronUp className='h-4 w-4' />
+                              </Button>
+                            </TooltipTrigger>
+                            <TooltipContent>上移</TooltipContent>
+                          </Tooltip>
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <Button
+                                variant='ghost'
+                                size='icon'
+                                className='h-7 w-7'
+                                aria-label={`下移 ${file.name}`}
+                                onClick={() => handleMoveDown(idx)}
+                                disabled={
+                                  idx >= files.length - 1 ||
+                                  reorderMutation.isPending
+                                }
+                              >
+                                <ChevronDown className='h-4 w-4' />
+                              </Button>
+                            </TooltipTrigger>
+                            <TooltipContent>下移</TooltipContent>
+                          </Tooltip>
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <Button
+                                variant='ghost'
+                                size='sm'
+                                aria-label={`编辑 ${file.name} 订阅信息`}
+                                onClick={() => handleEditMetadata(file)}
+                                disabled={updateMetadataMutation.isPending}
+                              >
+                                <Settings className='h-4 w-4' />
+                              </Button>
+                            </TooltipTrigger>
+                            <TooltipContent>编辑订阅信息</TooltipContent>
+                          </Tooltip>
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <Button
+                                variant='ghost'
+                                size='sm'
+                                aria-label={`编辑 ${file.name} 配置 YAML`}
+                                onClick={() => handleEditConfig(file)}
+                              >
+                                <Edit className='h-4 w-4' />
+                              </Button>
+                            </TooltipTrigger>
+                            <TooltipContent>编辑 YAML</TooltipContent>
+                          </Tooltip>
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <Button
+                                variant='ghost'
+                                size='sm'
+                                className='text-destructive hover:text-destructive'
+                                aria-label={`删除 ${file.name}`}
+                                disabled={deleteMutation.isPending}
+                                onClick={() => setDeletingFile(file)}
+                              >
+                                <Trash2 className='h-4 w-4' />
+                              </Button>
+                            </TooltipTrigger>
+                            <TooltipContent>删除订阅</TooltipContent>
+                          </Tooltip>
                         </div>
                       )
                     },
@@ -1564,18 +1597,24 @@ export function SubscribeFilesSection({
                         <Badge variant='secondary'>永久订阅 · 全部节点</Badge>
                       )}
                     </div>
-                    <Button
-                      variant='outline'
-                      size='icon'
-                      className='text-destructive hover:text-destructive hover:bg-destructive/10 size-8 shrink-0'
-                      disabled={deleteMutation.isPending}
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        setDeletingFile(file)
-                      }}
-                    >
-                      <Trash2 className='size-4' />
-                    </Button>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          variant='outline'
+                          size='icon'
+                          className='text-destructive hover:text-destructive hover:bg-destructive/10 size-8 shrink-0'
+                          aria-label={`删除 ${file.name}`}
+                          disabled={deleteMutation.isPending}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setDeletingFile(file)
+                          }}
+                        >
+                          <Trash2 className='size-4' />
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent>删除订阅</TooltipContent>
+                    </Tooltip>
                   </div>
                 ),
                 fields: [

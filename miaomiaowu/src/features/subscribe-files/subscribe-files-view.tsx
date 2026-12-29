@@ -53,6 +53,11 @@ import {
 } from '@/components/ui/alert-dialog'
 import { ExternalSyncNodeDialog } from '@/components/external-sync-node-dialog'
 import { MissingNodesDialog } from '@/components/missing-nodes-dialog'
+import type {
+  ConfigValidationError,
+  InspectorTab,
+  MetadataFieldErrors,
+} from './dialogs/subscription-inspector-sheet'
 import { ExternalSubscriptionsSection } from './external-subscriptions-section'
 import { ProxyProvidersSection } from './proxy-providers-section'
 import { SubscribeFilesSection } from './subscribe-files-section'
@@ -96,14 +101,9 @@ const EditRuleFileDialog = lazy(() =>
     default: m.EditRuleFileDialog,
   }))
 )
-const EditMetadataDialog = lazy(() =>
-  import('./dialogs/edit-metadata-dialog').then((m) => ({
-    default: m.EditMetadataDialog,
-  }))
-)
-const EditConfigDialog = lazy(() =>
-  import('./dialogs/edit-config-dialog').then((m) => ({
-    default: m.EditConfigDialog,
+const SubscriptionInspectorSheet = lazy(() =>
+  import('./dialogs/subscription-inspector-sheet').then((m) => ({
+    default: m.SubscriptionInspectorSheet,
   }))
 )
 const ProxyProviderDialog = lazy(() =>
@@ -169,13 +169,20 @@ export function SubscribeFilesView() {
   const [isConvertingV2Template, setIsConvertingV2Template] = useState(false)
   const [editDialogOpen, setEditDialogOpen] = useState(false)
   const [editingFile, setEditingFile] = useState<SubscribeFile | null>(null)
-  const [editMetadataDialogOpen, setEditMetadataDialogOpen] = useState(false)
-  const [editingMetadata, setEditingMetadata] = useState<SubscribeFile | null>(
-    null
-  )
-  const [editConfigDialogOpen, setEditConfigDialogOpen] = useState(false)
-  const [editingConfigFile, setEditingConfigFile] =
-    useState<SubscribeFile | null>(null)
+  const [inspectorOpen, setInspectorOpen] = useState(false)
+  const [inspectorFile, setInspectorFile] = useState<SubscribeFile | null>(null)
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('basic')
+  const [metadataErrors, setMetadataErrors] = useState<MetadataFieldErrors>({})
+  const [initialMetadataSnapshot, setInitialMetadataSnapshot] = useState<{
+    form: MetadataFormState
+    pickerMode: 'tag' | 'node'
+  } | null>(null)
+  const [initialConfigContent, setInitialConfigContent] = useState<
+    string | null
+  >(null)
+  const [configValidationError, setConfigValidationError] =
+    useState<ConfigValidationError | null>(null)
+  const [isSavingNodes, setIsSavingNodes] = useState(false)
 
   // 覆写配置 Popover 状态（按需拉取 custom-rules 和 override-scripts）
   const [overridePopoverFileId, setOverridePopoverFileId] = useState<
@@ -430,7 +437,7 @@ export function SubscribeFilesView() {
       hasTemplateBindings ||
       aggregateDialogOpen ||
       editNodesDialogOpen ||
-      editMetadataDialogOpen)
+      inspectorOpen)
   const nodesQuery = useAdminNodesQuery(shouldFetchNodes, {
     refetchOnWindowFocus: false,
   })
@@ -648,19 +655,7 @@ export function SubscribeFilesView() {
       queryClient.invalidateQueries({ queryKey: ['subscribe-files'] })
       queryClient.invalidateQueries({ queryKey: ['user-subscriptions'] })
       toast.success('订阅信息已更新')
-      setEditMetadataDialogOpen(false)
-      setEditingMetadata(null)
-      setMetadataForm({
-        name: '',
-        description: '',
-        filename: '',
-        template_filename: '',
-        selected_tags: [],
-        selected_node_ids: [],
-        expire: undefined,
-        traffic_limit: '',
-        stats_server_ids: '',
-      })
+      closeInspectorImmediately()
     },
     onError: (error: any) => {
       toast.error(error.response?.data?.error || '更新失败')
@@ -1375,7 +1370,9 @@ export function SubscribeFilesView() {
 
   // 统一查询订阅配置文件内容（canonical ['subscribe-file-content', filename] key）
   const configFileContentQuery = useSubscribeFileContentQuery(
-    editingConfigFile?.filename,
+    inspectorOpen && inspectorTab === 'yaml'
+      ? inspectorFile?.filename
+      : undefined,
     isAuthenticated
   )
   const nodesConfigQuery = useSubscribeFileContentQuery(
@@ -1426,13 +1423,11 @@ export function SubscribeFilesView() {
       toast.success('配置已保存')
       queryClient.invalidateQueries({
         queryKey: SUBSCRIPTION_QUERY_KEYS.subscribeFileContent(
-          editingConfigFile?.filename
+          inspectorFile?.filename
         ),
       })
       queryClient.invalidateQueries({ queryKey: ['subscribe-files'] })
-      setEditConfigDialogOpen(false)
-      setEditingConfigFile(null)
-      setConfigContent('')
+      closeInspectorImmediately()
     },
     onError: (error) => {
       handleServerError(error)
@@ -1472,9 +1467,13 @@ export function SubscribeFilesView() {
 
   // 加载配置文件内容
   useEffect(() => {
+    if (!inspectorOpen || inspectorTab !== 'yaml') return
     if (!configFileContentQuery.data) return
-    setConfigContent(configFileContentQuery.data.content ?? '')
-  }, [configFileContentQuery.data])
+    const loadedContent = configFileContentQuery.data.content ?? ''
+    setConfigContent(loadedContent)
+    setInitialConfigContent(loadedContent)
+    setConfigValidationError(null)
+  }, [configFileContentQuery.data, inspectorOpen, inspectorTab])
 
   // 解析YAML配置并提取代理组（编辑节点用）
   useEffect(() => {
@@ -1660,41 +1659,155 @@ export function SubscribeFilesView() {
     deleteMutation.mutate(id)
   }
 
-  const handleEditMetadata = (file: SubscribeFile) => {
-    setEditingMetadata(file)
+  const closeInspectorImmediately = () => {
+    setInspectorOpen(false)
+    setInspectorFile(null)
+    setMetadataErrors({})
+    setInitialMetadataSnapshot(null)
+    setMetadataForm({
+      name: '',
+      description: '',
+      filename: '',
+      template_filename: '',
+      selected_tags: [],
+      selected_node_ids: [],
+      expire: undefined,
+      traffic_limit: '',
+      stats_server_ids: '',
+    })
+    setConfigContent('')
+    setInitialConfigContent(null)
+    setConfigValidationError(null)
+  }
+
+  const openInspector = (file: SubscribeFile, tab: InspectorTab) => {
     const nodeIDs = file.selected_node_ids || []
     const tags = file.selected_tags || []
-    setMetadataForm({
+    const nextForm: MetadataFormState = {
       name: file.name,
       description: file.description,
       filename: file.filename,
       template_filename: file.template_filename || '',
-      selected_tags: tags,
-      selected_node_ids: nodeIDs,
+      selected_tags: [...tags],
+      selected_node_ids: [...nodeIDs],
       expire: file.expire_at ? new Date(file.expire_at) : undefined,
       traffic_limit:
         file.traffic_limit != null ? String(file.traffic_limit) : '',
       stats_server_ids: file.stats_server_ids || '',
-    })
+    }
     // 自动判 mode:有 node_ids → node 模式;只有 tags → tag 模式(老数据)
-    setPickerMode(
+    const nextPickerMode: 'tag' | 'node' =
       nodeIDs.length > 0 ? 'node' : tags.length > 0 ? 'tag' : 'node'
-    )
-    setEditMetadataDialogOpen(true)
+
+    setInspectorFile(file)
+    setMetadataForm(nextForm)
+    setPickerMode(nextPickerMode)
+    setInitialMetadataSnapshot({
+      form: {
+        ...nextForm,
+        selected_tags: [...nextForm.selected_tags],
+        selected_node_ids: [...nextForm.selected_node_ids],
+        expire: nextForm.expire ? new Date(nextForm.expire) : undefined,
+      },
+      pickerMode: nextPickerMode,
+    })
+    setMetadataErrors({})
+    setConfigValidationError(null)
+    if (inspectorFile?.id !== file.id) {
+      setConfigContent('')
+      setInitialConfigContent(null)
+    }
+    setInspectorTab(tab)
+    setInspectorOpen(true)
   }
 
-  const handleUpdateMetadata = () => {
-    if (!editingMetadata) return
+  const isMetadataDirty = useMemo(() => {
+    if (!inspectorOpen || !initialMetadataSnapshot) return false
+    const { form: initialForm, pickerMode: initialMode } =
+      initialMetadataSnapshot
+    if (pickerMode !== initialMode) return true
+    if (
+      metadataForm.name !== initialForm.name ||
+      metadataForm.description !== initialForm.description ||
+      metadataForm.filename !== initialForm.filename ||
+      metadataForm.template_filename !== initialForm.template_filename ||
+      metadataForm.traffic_limit !== initialForm.traffic_limit ||
+      metadataForm.stats_server_ids !== initialForm.stats_server_ids
+    ) {
+      return true
+    }
+    const currentExpire = metadataForm.expire
+      ? metadataForm.expire.getTime()
+      : null
+    const initialExpire = initialForm.expire
+      ? initialForm.expire.getTime()
+      : null
+    if (currentExpire !== initialExpire) return true
+    if (
+      metadataForm.selected_tags.length !== initialForm.selected_tags.length ||
+      metadataForm.selected_tags.some(
+        (tag, i) => tag !== initialForm.selected_tags[i]
+      )
+    ) {
+      return true
+    }
+    if (
+      metadataForm.selected_node_ids.length !==
+        initialForm.selected_node_ids.length ||
+      metadataForm.selected_node_ids.some(
+        (id, i) => id !== initialForm.selected_node_ids[i]
+      )
+    ) {
+      return true
+    }
+    return false
+  }, [inspectorOpen, initialMetadataSnapshot, metadataForm, pickerMode])
+
+  const isYamlDirty =
+    inspectorOpen &&
+    initialConfigContent !== null &&
+    configContent !== initialConfigContent
+
+  const handleResetInspectorMetadata = () => {
+    if (!initialMetadataSnapshot) return
+    const { form, pickerMode: initialMode } = initialMetadataSnapshot
+    setMetadataForm({
+      ...form,
+      selected_tags: [...form.selected_tags],
+      selected_node_ids: [...form.selected_node_ids],
+      expire: form.expire ? new Date(form.expire) : undefined,
+    })
+    setPickerMode(initialMode)
+    setMetadataErrors({})
+  }
+
+  const handleResetInspectorConfig = () => {
+    if (initialConfigContent !== null) {
+      setConfigContent(initialConfigContent)
+    }
+    setConfigValidationError(null)
+  }
+
+  const handleEditMetadata = (file: SubscribeFile) => {
+    openInspector(file, 'basic')
+  }
+
+  const handleUpdateMetadata = (): MetadataFieldErrors | null => {
+    if (!inspectorFile) return null
+    const errors: MetadataFieldErrors = {}
     if (!metadataForm.name.trim()) {
-      toast.error('请填写订阅名称')
-      return
+      errors.name = '请填写订阅名称'
     }
     if (!metadataForm.filename.trim()) {
-      toast.error('请填写文件名')
-      return
+      errors.filename = '请填写文件名'
     }
+    if (errors.name || errors.filename) {
+      setMetadataErrors(errors)
+      return errors
+    }
+    setMetadataErrors({})
     updateMetadataMutation.mutate({
-      id: editingMetadata.id,
+      id: inspectorFile.id,
       data: {
         name: metadataForm.name,
         description: metadataForm.description,
@@ -1717,22 +1830,25 @@ export function SubscribeFilesView() {
         stats_server_ids: metadataForm.stats_server_ids,
       },
     })
+    return null
   }
 
   const handleEditConfig = (file: SubscribeFile) => {
-    setEditingConfigFile(file)
-    setEditConfigDialogOpen(true)
+    openInspector(file, 'yaml')
   }
 
   const handleSaveConfig = () => {
-    if (!editingConfigFile) return
+    if (!inspectorFile) return
 
     let parsed: any
     try {
       parsed = parseYAML(configContent || '')
     } catch (error) {
       const message = error instanceof Error ? error.message : 'YAML 解析失败'
-      toast.error('保存失败，YAML 格式错误：' + message)
+      setConfigValidationError({
+        title: 'YAML 语法错误',
+        message,
+      })
       return
     }
 
@@ -1740,15 +1856,17 @@ export function SubscribeFilesView() {
     const clashValidationResult = validateClashConfig(parsed)
 
     if (!clashValidationResult.valid) {
-      // 有错误级别的问题，阻止保存
+      // 有错误级别的问题，阻止保存并在内联 Alert 中展示
       const errorMessage = formatValidationIssues(clashValidationResult.issues)
-      toast.error('配置校验失败', {
-        description: errorMessage,
-        duration: 10000,
+      setConfigValidationError({
+        title: '配置校验失败',
+        message: errorMessage,
       })
       console.error('Clash配置校验失败:', clashValidationResult.issues)
       return
     }
+
+    setConfigValidationError(null)
 
     // 准备保存的内容
     let contentToSave = configContent
@@ -1773,7 +1891,7 @@ export function SubscribeFilesView() {
     }
 
     saveConfigMutation.mutate({
-      filename: editingConfigFile.filename,
+      filename: inspectorFile.filename,
       content: contentToSave,
     })
   }
@@ -1841,11 +1959,13 @@ export function SubscribeFilesView() {
   }
 
   const handleSaveNodes = async () => {
-    if (!editingNodesFile) return
+    if (!editingNodesFile || isSavingNodes) return
 
     // 使用当前的 configContent（可能已经被 handleRenameGroup 修改过），如果没有则使用查询数据
     const currentContent = configContent || nodesConfigQuery.data?.content
     if (!currentContent) return
+
+    setIsSavingNodes(true)
 
     // 辅助函数：重新排序节点属性，确保 name, type, server, port 在前4位
     const reorderProxyProperties = (proxy: any) => {
@@ -2504,6 +2624,8 @@ export function SubscribeFilesView() {
       const message = error instanceof Error ? error.message : '应用配置失败'
       toast.error(message)
       console.error('应用节点配置失败:', error)
+    } finally {
+      setIsSavingNodes(false)
     }
   }
 
@@ -2844,61 +2966,50 @@ export function SubscribeFilesView() {
         </Suspense>
       )}
 
-      {/* 编辑订阅信息 Dialog（懒加载） */}
-      {editMetadataDialogOpen && (
+      {/* 订阅检视器抽屉（懒加载） */}
+      {inspectorOpen && (
         <Suspense fallback={null}>
-          <EditMetadataDialog
-            open={editMetadataDialogOpen}
-            onOpenChange={(open) => {
-              setEditMetadataDialogOpen(open)
-              if (!open) {
-                setEditingMetadata(null)
-                setMetadataForm({
-                  name: '',
-                  description: '',
-                  filename: '',
-                  template_filename: '',
-                  selected_tags: [],
-                  selected_node_ids: [],
-                  expire: undefined,
-                  traffic_limit: '',
-                  stats_server_ids: '',
-                })
-              }
-            }}
-            editingMetadata={editingMetadata}
+          <SubscriptionInspectorSheet
+            open={inspectorOpen}
+            onClose={closeInspectorImmediately}
+            activeTab={inspectorTab}
+            onTabChange={setInspectorTab}
+            file={inspectorFile}
             metadataForm={metadataForm}
             setMetadataForm={setMetadataForm}
+            metadataErrors={metadataErrors}
+            onClearMetadataError={(field) =>
+              setMetadataErrors((prev) => {
+                if (!prev[field]) return prev
+                const next = { ...prev }
+                delete next[field]
+                return next
+              })
+            }
             pickerMode={pickerMode}
             setPickerMode={setPickerMode}
             v3Templates={v3Templates}
             allNodeTags={allNodeTags}
             allNodes={allNodesData?.nodes ?? []}
             probeServers={probeServers}
-            isPending={updateMetadataMutation.isPending}
-            onUpdateMetadata={handleUpdateMetadata}
-          />
-        </Suspense>
-      )}
-
-      {/* 编辑配置对话框（懒加载） */}
-      {editConfigDialogOpen && (
-        <Suspense fallback={null}>
-          <EditConfigDialog
-            open={editConfigDialogOpen}
-            onOpenChange={(open) => {
-              setEditConfigDialogOpen(open)
-              if (!open) {
-                setEditingConfigFile(null)
-                setConfigContent('')
+            isMetadataDirty={isMetadataDirty}
+            isSavingMetadata={updateMetadataMutation.isPending}
+            onSaveMetadata={handleUpdateMetadata}
+            onResetMetadata={handleResetInspectorMetadata}
+            configContent={configContent}
+            onConfigContentChange={(nextValue) => {
+              setConfigContent(nextValue)
+              if (configValidationError) {
+                setConfigValidationError(null)
               }
             }}
-            editingConfigFile={editingConfigFile}
-            configContent={configContent}
-            onConfigContentChange={setConfigContent}
-            isSaving={saveConfigMutation.isPending}
-            onEditNodes={handleEditNodes}
+            isLoadingConfig={configFileContentQuery.isLoading}
+            isYamlDirty={isYamlDirty}
+            isSavingConfig={saveConfigMutation.isPending}
+            configValidationError={configValidationError}
             onSaveConfig={handleSaveConfig}
+            onResetConfig={handleResetInspectorConfig}
+            onEditNodes={handleEditNodes}
           />
         </Suspense>
       )}
@@ -2916,7 +3027,7 @@ export function SubscribeFilesView() {
               allNodes={nodesQuery.data?.nodes || []}
               onProxyGroupsChange={setProxyGroups}
               onSave={handleSaveNodes}
-              isSaving={saveConfigMutation.isPending}
+              isSaving={isSavingNodes || saveConfigMutation.isPending}
               showAllNodes={showAllNodes}
               onShowAllNodesChange={setShowAllNodes}
               onRemoveNodeFromGroup={handleRemoveNodeFromGroup}
@@ -2932,14 +3043,19 @@ export function SubscribeFilesView() {
             <MobileEditNodesDialog
               open={editNodesDialogOpen}
               onOpenChange={handleEditNodesDialogOpenChange}
+              title={`编辑节点 - ${editingNodesFile?.name}`}
               proxyGroups={proxyGroups}
               availableNodes={availableNodes}
               allNodes={nodesQuery.data?.nodes || []}
               onProxyGroupsChange={setProxyGroups}
               onSave={handleSaveNodes}
+              isSaving={isSavingNodes || saveConfigMutation.isPending}
+              showAllNodes={showAllNodes}
+              onShowAllNodesChange={setShowAllNodes}
               onRemoveNodeFromGroup={handleRemoveNodeFromGroup}
               onRemoveGroup={handleRemoveGroup}
               onRenameGroup={handleRenameGroup}
+              saveButtonText='应用并保存'
               showSpecialNodesAtBottom={true}
               proxyProviderConfigs={
                 enableProxyProvider ? proxyProviderConfigs : []

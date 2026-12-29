@@ -451,6 +451,7 @@ export function ProxyProvidersSection({
                                     <Button
                                       variant='ghost'
                                       size='sm'
+                                      aria-label={`预览 ${config.name} 处理结果`}
                                       onClick={() =>
                                         handlePreviewProxyProvider(config)
                                       }
@@ -466,6 +467,7 @@ export function ProxyProvidersSection({
                                   <Button
                                     variant='ghost'
                                     size='sm'
+                                    aria-label={`编辑代理集合 ${config.name}`}
                                     onClick={() => {
                                       // 编辑配置
                                       setEditingProxyProvider(config)
@@ -551,6 +553,7 @@ export function ProxyProvidersSection({
                                   <Button
                                     variant='ghost'
                                     size='sm'
+                                    aria-label={`复制代理集合 ${config.name} 配置`}
                                     onClick={() => {
                                       // 复制 YAML 配置
                                       const sub = externalSubs.find(
@@ -678,14 +681,22 @@ export function ProxyProvidersSection({
                                 </TooltipTrigger>
                                 <TooltipContent>复制配置</TooltipContent>
                               </Tooltip>
-                              <Button
-                                variant='ghost'
-                                size='sm'
-                                className='text-destructive hover:text-destructive'
-                                onClick={() => setDeletingProxyProvider(config)}
-                              >
-                                <Trash2 className='h-4 w-4' />
-                              </Button>
+                              <Tooltip>
+                                <TooltipTrigger asChild>
+                                  <Button
+                                    variant='ghost'
+                                    size='sm'
+                                    className='text-destructive hover:text-destructive'
+                                    aria-label={`删除代理集合 ${config.name}`}
+                                    onClick={() =>
+                                      setDeletingProxyProvider(config)
+                                    }
+                                  >
+                                    <Trash2 className='h-4 w-4' />
+                                  </Button>
+                                </TooltipTrigger>
+                                <TooltipContent>删除配置</TooltipContent>
+                              </Tooltip>
                             </div>
                           ),
                           headerClassName: 'text-center',
@@ -749,100 +760,123 @@ export function ProxyProvidersSection({
                           </div>
                           <div className='flex items-center gap-1'>
                             {config.process_mode === 'mmw' && (
-                              <Button
-                                variant='outline'
-                                size='icon'
-                                className='size-8 shrink-0'
-                                onClick={(e) => {
-                                  e.stopPropagation()
-                                  handlePreviewProxyProvider(config)
-                                }}
-                              >
-                                <Eye className='size-4' />
-                              </Button>
+                              <Tooltip>
+                                <TooltipTrigger asChild>
+                                  <Button
+                                    variant='outline'
+                                    size='icon'
+                                    className='size-8 shrink-0'
+                                    aria-label={`预览 ${config.name} 处理结果`}
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      handlePreviewProxyProvider(config)
+                                    }}
+                                  >
+                                    <Eye className='size-4' />
+                                  </Button>
+                                </TooltipTrigger>
+                                <TooltipContent>预览处理结果</TooltipContent>
+                              </Tooltip>
                             )}
-                            <Button
-                              variant='outline'
-                              size='icon'
-                              className='size-8 shrink-0'
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                // 编辑
-                                setEditingProxyProvider(config)
-                                const sub = externalSubs.find(
-                                  (s) =>
-                                    s.id === config.external_subscription_id
-                                )
-                                setSelectedExternalSub(sub || null)
-                                let headerUserAgent = 'Clash/v1.18.0'
-                                let headerAuthorization = ''
-                                if (config.header) {
-                                  try {
-                                    const headerObj = JSON.parse(config.header)
-                                    if (headerObj['User-Agent']) {
-                                      headerUserAgent = Array.isArray(
-                                        headerObj['User-Agent']
-                                      )
-                                        ? headerObj['User-Agent'].join(', ')
-                                        : headerObj['User-Agent']
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <Button
+                                  variant='outline'
+                                  size='icon'
+                                  className='size-8 shrink-0'
+                                  aria-label={`编辑代理集合 ${config.name}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    // 编辑
+                                    setEditingProxyProvider(config)
+                                    const sub = externalSubs.find(
+                                      (s) =>
+                                        s.id === config.external_subscription_id
+                                    )
+                                    setSelectedExternalSub(sub || null)
+                                    let headerUserAgent = 'Clash/v1.18.0'
+                                    let headerAuthorization = ''
+                                    if (config.header) {
+                                      try {
+                                        const headerObj = JSON.parse(
+                                          config.header
+                                        )
+                                        if (headerObj['User-Agent']) {
+                                          headerUserAgent = Array.isArray(
+                                            headerObj['User-Agent']
+                                          )
+                                            ? headerObj['User-Agent'].join(', ')
+                                            : headerObj['User-Agent']
+                                        }
+                                        if (headerObj['Authorization']) {
+                                          headerAuthorization = Array.isArray(
+                                            headerObj['Authorization']
+                                          )
+                                            ? headerObj['Authorization'][0]
+                                            : headerObj['Authorization']
+                                        }
+                                      } catch {
+                                        // Ignore invalid JSON header
+                                      }
                                     }
-                                    if (headerObj['Authorization']) {
-                                      headerAuthorization = Array.isArray(
-                                        headerObj['Authorization']
-                                      )
-                                        ? headerObj['Authorization'][0]
-                                        : headerObj['Authorization']
-                                    }
-                                  } catch {
-                                    // Ignore invalid JSON header
-                                  }
-                                }
-                                setProxyProviderForm({
-                                  name: config.name,
-                                  type: config.type,
-                                  interval: config.interval,
-                                  proxy: config.proxy,
-                                  size_limit: config.size_limit,
-                                  header_user_agent: headerUserAgent,
-                                  header_authorization: headerAuthorization,
-                                  health_check_enabled:
-                                    config.health_check_enabled,
-                                  health_check_url: config.health_check_url,
-                                  health_check_interval:
-                                    config.health_check_interval,
-                                  health_check_timeout:
-                                    config.health_check_timeout,
-                                  health_check_lazy: config.health_check_lazy,
-                                  health_check_expected_status:
-                                    config.health_check_expected_status,
-                                  filter: config.filter,
-                                  exclude_filter: config.exclude_filter,
-                                  exclude_type: config.exclude_type
-                                    ? config.exclude_type
-                                        .split(',')
-                                        .map((s) => s.trim())
-                                    : [],
-                                  override: jsonToOverrideForm(config.override),
-                                  process_mode: config.process_mode as
-                                    | 'client'
-                                    | 'mmw',
-                                })
-                                setProxyProviderDialogOpen(true)
-                              }}
-                            >
-                              <Edit className='size-4' />
-                            </Button>
-                            <Button
-                              variant='outline'
-                              size='icon'
-                              className='text-destructive size-8 shrink-0'
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                setDeletingProxyProvider(config)
-                              }}
-                            >
-                              <Trash2 className='size-4' />
-                            </Button>
+                                    setProxyProviderForm({
+                                      name: config.name,
+                                      type: config.type,
+                                      interval: config.interval,
+                                      proxy: config.proxy,
+                                      size_limit: config.size_limit,
+                                      header_user_agent: headerUserAgent,
+                                      header_authorization: headerAuthorization,
+                                      health_check_enabled:
+                                        config.health_check_enabled,
+                                      health_check_url: config.health_check_url,
+                                      health_check_interval:
+                                        config.health_check_interval,
+                                      health_check_timeout:
+                                        config.health_check_timeout,
+                                      health_check_lazy:
+                                        config.health_check_lazy,
+                                      health_check_expected_status:
+                                        config.health_check_expected_status,
+                                      filter: config.filter,
+                                      exclude_filter: config.exclude_filter,
+                                      exclude_type: config.exclude_type
+                                        ? config.exclude_type
+                                            .split(',')
+                                            .map((s) => s.trim())
+                                        : [],
+                                      override: jsonToOverrideForm(
+                                        config.override
+                                      ),
+                                      process_mode: config.process_mode as
+                                        | 'client'
+                                        | 'mmw',
+                                    })
+                                    setProxyProviderDialogOpen(true)
+                                  }}
+                                >
+                                  <Edit className='size-4' />
+                                </Button>
+                              </TooltipTrigger>
+                              <TooltipContent>编辑配置</TooltipContent>
+                            </Tooltip>
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <Button
+                                  variant='outline'
+                                  size='icon'
+                                  className='text-destructive size-8 shrink-0'
+                                  aria-label={`删除代理集合 ${config.name}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    setDeletingProxyProvider(config)
+                                  }}
+                                >
+                                  <Trash2 className='size-4' />
+                                </Button>
+                              </TooltipTrigger>
+                              <TooltipContent>删除配置</TooltipContent>
+                            </Tooltip>
                           </div>
                         </div>
                       ),

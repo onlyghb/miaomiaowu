@@ -160,6 +160,7 @@ export function ExternalSubscriptionsSection({
                     <Button
                       variant='outline'
                       size='sm'
+                      aria-label='添加外部订阅'
                       onClick={() =>
                         navigate({
                           to: '/nodes',
@@ -336,6 +337,7 @@ export function ExternalSubscriptionsSection({
                                       variant='ghost'
                                       size='icon'
                                       className='h-6 w-6'
+                                      aria-label={`切换 ${sub.name} 流量统计方式`}
                                       onClick={() => {
                                         // 循环切换: both -> download -> upload -> none -> both
                                         const nextMode = 'both' as const
@@ -415,6 +417,7 @@ export function ExternalSubscriptionsSection({
                                     variant='ghost'
                                     size='icon'
                                     className='h-6 w-6'
+                                    aria-label={`切换 ${sub.name} 流量统计方式`}
                                     onClick={() => {
                                       // 循环切换: both -> download -> upload -> none -> both
                                       const nextMode =
@@ -492,52 +495,70 @@ export function ExternalSubscriptionsSection({
                         header: '操作',
                         cell: (sub) => (
                           <div className='flex items-center gap-1'>
-                            <Button
-                              variant='ghost'
-                              size='sm'
-                              onClick={() => {
-                                setEditingExternalSub(sub)
-                                setEditExternalSubForm({
-                                  name: sub.name,
-                                  url: sub.url,
-                                  user_agent: sub.user_agent,
-                                  traffic_mode: sub.traffic_mode || 'both',
-                                  auto_update: Boolean(sub.auto_update),
-                                  update_interval_minutes:
-                                    sub.update_interval_minutes > 0
-                                      ? sub.update_interval_minutes
-                                      : 60,
-                                  name_prefix: sub.name_prefix || '',
-                                })
-                                setEditExternalSubDialogOpen(true)
-                              }}
-                            >
-                              <Edit className='h-4 w-4' />
-                            </Button>
-                            <Button
-                              variant='ghost'
-                              size='sm'
-                              onClick={() =>
-                                syncSingleExternalSubMutation.mutate(sub.id)
-                              }
-                              disabled={
-                                syncingSingleId === sub.id ||
-                                syncExternalSubsMutation.isPending
-                              }
-                            >
-                              <RefreshCw
-                                className={`h-4 w-4 ${syncingSingleId === sub.id ? 'animate-spin' : ''}`}
-                              />
-                            </Button>
-                            <Button
-                              variant='ghost'
-                              size='sm'
-                              className='text-destructive hover:text-destructive'
-                              disabled={deleteExternalSubMutation.isPending}
-                              onClick={() => setDeletingExternalSub(sub)}
-                            >
-                              <Trash2 className='h-4 w-4' />
-                            </Button>
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <Button
+                                  variant='ghost'
+                                  size='sm'
+                                  aria-label={`编辑外部订阅 ${sub.name}`}
+                                  onClick={() => {
+                                    setEditingExternalSub(sub)
+                                    setEditExternalSubForm({
+                                      name: sub.name,
+                                      url: sub.url,
+                                      user_agent: sub.user_agent,
+                                      traffic_mode: sub.traffic_mode || 'both',
+                                      auto_update: Boolean(sub.auto_update),
+                                      update_interval_minutes:
+                                        sub.update_interval_minutes > 0
+                                          ? sub.update_interval_minutes
+                                          : 60,
+                                      name_prefix: sub.name_prefix || '',
+                                    })
+                                    setEditExternalSubDialogOpen(true)
+                                  }}
+                                >
+                                  <Edit className='h-4 w-4' />
+                                </Button>
+                              </TooltipTrigger>
+                              <TooltipContent>编辑外部订阅</TooltipContent>
+                            </Tooltip>
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <Button
+                                  variant='ghost'
+                                  size='sm'
+                                  aria-label={`同步外部订阅 ${sub.name}`}
+                                  onClick={() =>
+                                    syncSingleExternalSubMutation.mutate(sub.id)
+                                  }
+                                  disabled={
+                                    syncingSingleId === sub.id ||
+                                    syncExternalSubsMutation.isPending
+                                  }
+                                >
+                                  <RefreshCw
+                                    className={`h-4 w-4 ${syncingSingleId === sub.id ? 'animate-spin' : ''}`}
+                                  />
+                                </Button>
+                              </TooltipTrigger>
+                              <TooltipContent>同步订阅</TooltipContent>
+                            </Tooltip>
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <Button
+                                  variant='ghost'
+                                  size='sm'
+                                  className='text-destructive hover:text-destructive'
+                                  aria-label={`删除外部订阅 ${sub.name}`}
+                                  disabled={deleteExternalSubMutation.isPending}
+                                  onClick={() => setDeletingExternalSub(sub)}
+                                >
+                                  <Trash2 className='h-4 w-4' />
+                                </Button>
+                              </TooltipTrigger>
+                              <TooltipContent>删除外部订阅</TooltipContent>
+                            </Tooltip>
                           </div>
                         ),
                         headerClassName: 'text-center',
@@ -606,59 +627,77 @@ export function ExternalSubscriptionsSection({
                             )}
                           </div>
                           <div className='flex items-center gap-1'>
-                            <Button
-                              variant='outline'
-                              size='icon'
-                              className='size-8 shrink-0'
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                setEditingExternalSub(sub)
-                                setEditExternalSubForm({
-                                  name: sub.name,
-                                  url: sub.url,
-                                  user_agent: sub.user_agent,
-                                  traffic_mode: sub.traffic_mode || 'both',
-                                  auto_update: Boolean(sub.auto_update),
-                                  update_interval_minutes:
-                                    sub.update_interval_minutes > 0
-                                      ? sub.update_interval_minutes
-                                      : 60,
-                                  name_prefix: sub.name_prefix || '',
-                                })
-                                setEditExternalSubDialogOpen(true)
-                              }}
-                            >
-                              <Edit className='size-4' />
-                            </Button>
-                            <Button
-                              variant='outline'
-                              size='icon'
-                              className='size-8 shrink-0'
-                              disabled={
-                                syncingSingleId === sub.id ||
-                                syncExternalSubsMutation.isPending
-                              }
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                syncSingleExternalSubMutation.mutate(sub.id)
-                              }}
-                            >
-                              <RefreshCw
-                                className={`size-4 ${syncingSingleId === sub.id ? 'animate-spin' : ''}`}
-                              />
-                            </Button>
-                            <Button
-                              variant='outline'
-                              size='icon'
-                              className='text-destructive hover:text-destructive hover:bg-destructive/10 size-8 shrink-0'
-                              disabled={deleteExternalSubMutation.isPending}
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                setDeletingExternalSub(sub)
-                              }}
-                            >
-                              <Trash2 className='size-4' />
-                            </Button>
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <Button
+                                  variant='outline'
+                                  size='icon'
+                                  className='size-8 shrink-0'
+                                  aria-label={`编辑外部订阅 ${sub.name}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    setEditingExternalSub(sub)
+                                    setEditExternalSubForm({
+                                      name: sub.name,
+                                      url: sub.url,
+                                      user_agent: sub.user_agent,
+                                      traffic_mode: sub.traffic_mode || 'both',
+                                      auto_update: Boolean(sub.auto_update),
+                                      update_interval_minutes:
+                                        sub.update_interval_minutes > 0
+                                          ? sub.update_interval_minutes
+                                          : 60,
+                                      name_prefix: sub.name_prefix || '',
+                                    })
+                                    setEditExternalSubDialogOpen(true)
+                                  }}
+                                >
+                                  <Edit className='size-4' />
+                                </Button>
+                              </TooltipTrigger>
+                              <TooltipContent>编辑外部订阅</TooltipContent>
+                            </Tooltip>
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <Button
+                                  variant='outline'
+                                  size='icon'
+                                  className='size-8 shrink-0'
+                                  aria-label={`同步外部订阅 ${sub.name}`}
+                                  disabled={
+                                    syncingSingleId === sub.id ||
+                                    syncExternalSubsMutation.isPending
+                                  }
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    syncSingleExternalSubMutation.mutate(sub.id)
+                                  }}
+                                >
+                                  <RefreshCw
+                                    className={`size-4 ${syncingSingleId === sub.id ? 'animate-spin' : ''}`}
+                                  />
+                                </Button>
+                              </TooltipTrigger>
+                              <TooltipContent>同步订阅</TooltipContent>
+                            </Tooltip>
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <Button
+                                  variant='outline'
+                                  size='icon'
+                                  className='text-destructive hover:text-destructive hover:bg-destructive/10 size-8 shrink-0'
+                                  aria-label={`删除外部订阅 ${sub.name}`}
+                                  disabled={deleteExternalSubMutation.isPending}
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    setDeletingExternalSub(sub)
+                                  }}
+                                >
+                                  <Trash2 className='size-4' />
+                                </Button>
+                              </TooltipTrigger>
+                              <TooltipContent>删除外部订阅</TooltipContent>
+                            </Tooltip>
                           </div>
                         </div>
                       )
@@ -740,6 +779,7 @@ export function ExternalSubscriptionsSection({
                                     variant='ghost'
                                     size='icon'
                                     className='h-6 w-6 shrink-0'
+                                    aria-label={`切换 ${sub.name} 流量统计方式`}
                                     onClick={(e) => {
                                       e.stopPropagation()
                                       // 循环切换: both -> download -> upload -> none -> both
