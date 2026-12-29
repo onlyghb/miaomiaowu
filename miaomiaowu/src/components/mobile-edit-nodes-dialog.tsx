@@ -25,6 +25,8 @@ import {
   Plus,
   Settings2,
   GripVertical,
+  Eye,
+  EyeOff,
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -77,11 +79,17 @@ const SPECIAL_NODES = ['♻️ 自动选择', '🚀 节点选择', 'DIRECT', 'RE
 interface MobileEditNodesDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
+  title?: string
   proxyGroups: ProxyGroup[]
   availableNodes: string[]
   allNodes: Node[]
   onProxyGroupsChange: (groups: ProxyGroup[]) => void
   onSave: () => void
+  isSaving?: boolean
+  showAllNodes?: boolean
+  onShowAllNodesChange?: (show: boolean) => void
+  onConfigureChainProxy?: () => void
+  saveButtonText?: string
   onRemoveNodeFromGroup: (groupName: string, nodeIndex: number) => void
   onRemoveGroup: (groupName: string) => void
   onRenameGroup: (oldName: string, newName: string) => void
@@ -148,11 +156,17 @@ function SortableNodeItem({ id, proxy, onRemove }: SortableNodeItemProps) {
 export function MobileEditNodesDialog({
   open,
   onOpenChange,
+  title = '手动分组节点',
   proxyGroups,
   availableNodes: _availableNodes,
   allNodes,
   onProxyGroupsChange,
   onSave,
+  isSaving = false,
+  showAllNodes,
+  onShowAllNodesChange,
+  onConfigureChainProxy,
+  saveButtonText = '确定',
   onRemoveNodeFromGroup,
   onRemoveGroup,
   onRenameGroup,
@@ -233,17 +247,23 @@ export function MobileEditNodesDialog({
     return Array.from(tags).sort()
   }, [allNodes])
 
-  // 过滤可用节点：显示除当前代理组外的所有节点
+  // 过滤可用节点：排除当前代理组已有节点；当 showAllNodes === false 时同时排除其他代理组已使用的节点
   const filteredAvailableNodes = useMemo(() => {
     const currentGroup = currentEditingGroup
       ? proxyGroups.find((g) => g.name === currentEditingGroup)
       : null
     const currentProxies = new Set(currentGroup?.proxies || [])
+    const allUsedProxies =
+      showAllNodes === false
+        ? new Set(proxyGroups.flatMap((g) => g.proxies))
+        : null
 
     return allNodes
       .filter((node) => {
         // 排除当前代理组已有的节点
         if (currentProxies.has(node.node_name)) return false
+        // 隐藏已添加节点模式下，排除任意代理组已使用的节点
+        if (allUsedProxies && allUsedProxies.has(node.node_name)) return false
         // 搜索过滤
         if (
           searchQuery &&
@@ -262,7 +282,14 @@ export function MobileEditNodesDialog({
         return true
       })
       .map((n) => n.node_name)
-  }, [allNodes, proxyGroups, currentEditingGroup, searchQuery, selectedTag])
+  }, [
+    allNodes,
+    proxyGroups,
+    currentEditingGroup,
+    searchQuery,
+    selectedTag,
+    showAllNodes,
+  ])
 
   // 切换分组展开/折叠
   const toggleGroup = (groupName: string) => {
@@ -474,11 +501,49 @@ export function MobileEditNodesDialog({
       <Sheet open={open} onOpenChange={onOpenChange}>
         <SheetContent side='bottom' className='flex h-[90vh] flex-col p-4'>
           <SheetHeader className='shrink-0'>
-            <SheetTitle>手动分组节点</SheetTitle>
+            <SheetTitle>{title}</SheetTitle>
             <SheetDescription>
               点击分组展开查看节点，点击编辑按钮添加或移除节点
             </SheetDescription>
           </SheetHeader>
+
+          {((showAllNodes !== undefined && onShowAllNodesChange) ||
+            onConfigureChainProxy) && (
+            <div className='flex shrink-0 flex-wrap gap-2 pt-3'>
+              {showAllNodes !== undefined && onShowAllNodesChange && (
+                <Button
+                  type='button'
+                  variant='outline'
+                  size='sm'
+                  className='relative flex-1'
+                  onClick={() => onShowAllNodesChange(!showAllNodes)}
+                >
+                  {showAllNodes ? (
+                    <Eye className='mr-1.5 h-4 w-4' />
+                  ) : (
+                    <EyeOff className='mr-1.5 h-4 w-4' />
+                  )}
+                  {showAllNodes ? '显示已添加节点' : '隐藏已添加节点'}
+                  {!showAllNodes && (
+                    <span className='absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-green-500'>
+                      <Check className='h-3 w-3 text-white' />
+                    </span>
+                  )}
+                </Button>
+              )}
+              {onConfigureChainProxy && (
+                <Button
+                  type='button'
+                  variant='outline'
+                  size='sm'
+                  className='flex-1'
+                  onClick={onConfigureChainProxy}
+                >
+                  配置链式代理
+                </Button>
+              )}
+            </div>
+          )}
 
           <div className='-mx-2 flex-1 overflow-y-auto px-2 pt-4'>
             <div className='space-y-3'>
@@ -796,16 +861,16 @@ export function MobileEditNodesDialog({
           </div>
 
           <SheetFooter className='shrink-0 pt-4'>
-            <Button variant='outline' onClick={() => onOpenChange(false)}>
+            <Button
+              type='button'
+              variant='outline'
+              onClick={() => onOpenChange(false)}
+              disabled={isSaving}
+            >
               取消
             </Button>
-            <Button
-              onClick={() => {
-                onSave()
-                onOpenChange(false)
-              }}
-            >
-              确定
+            <Button type='button' onClick={onSave} disabled={isSaving}>
+              {isSaving ? '保存中...' : saveButtonText}
             </Button>
           </SheetFooter>
         </SheetContent>
