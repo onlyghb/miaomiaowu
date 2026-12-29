@@ -88,7 +88,6 @@ export function ExternalSubscriptionsSection({
     useState<ExternalSubscription | null>(null)
 
   const allNodesData = hasAllNodesData
-  const navigate = (_opts?: unknown) => onNavigateNodes()
   const syncExternalSubsMutation = {
     isPending: isSyncingAll,
     mutate: onSyncAll,
@@ -154,25 +153,16 @@ export function ExternalSubscriptionsSection({
           <CollapsibleContent className='CollapsibleContent'>
             <CardContent>
               {/* 操作按钮 */}
-              <div className='mb-4 flex justify-end gap-2'>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      variant='outline'
-                      size='sm'
-                      aria-label='添加外部订阅'
-                      onClick={() =>
-                        navigate({
-                          to: '/nodes',
-                          search: { action: 'import-subscription' },
-                        })
-                      }
-                    >
-                      <Plus className='h-4 w-4' />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>添加外部订阅</TooltipContent>
-                </Tooltip>
+              <div className='mb-4 flex flex-wrap justify-end gap-2'>
+                <Button
+                  type='button'
+                  variant='outline'
+                  size='sm'
+                  onClick={onNavigateNodes}
+                >
+                  <Plus className='mr-1.5 h-4 w-4' />
+                  导入节点
+                </Button>
                 <Button
                   variant='outline'
                   size='sm'
@@ -196,8 +186,19 @@ export function ExternalSubscriptionsSection({
                   加载中...
                 </div>
               ) : externalSubs.length === 0 ? (
-                <div className='text-muted-foreground py-8 text-center'>
-                  暂无外部订阅，请在"生成订阅"页面添加
+                <div className='flex flex-col items-center justify-center gap-3 py-8 text-center'>
+                  <p className='text-muted-foreground text-sm'>
+                    暂无外部订阅，请先在节点管理中导入外部订阅
+                  </p>
+                  <Button
+                    type='button'
+                    variant='outline'
+                    size='sm'
+                    onClick={onNavigateNodes}
+                  >
+                    <Plus className='mr-1.5 h-4 w-4' />
+                    前往导入节点
+                  </Button>
                 </div>
               ) : (
                 <DataTable

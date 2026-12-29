@@ -7,7 +7,7 @@ export interface ACL4SSRPreset {
 }
 
 // 内置 ACL4SSR 预设列表
-export const ACL4SSR_PRESETS: ACL4SSRPreset[] = [
+const ACL4SSR_PRESETS: ACL4SSRPreset[] = [
   // 作者自用
   {
     name: 'sublinkPro作者自用',
@@ -190,7 +190,7 @@ export const ACL4SSR_PRESETS: ACL4SSRPreset[] = [
 ]
 
 // Aethersailor 预设列表
-export const Aethersailor_PRESETS: ACL4SSRPreset[] = [
+const Aethersailor_PRESETS: ACL4SSRPreset[] = [
   {
     name: 'Custom_Clash',
     url: 'https://raw.githubusercontent.com/iluobei/Custom_OpenClash_Rules/refs/heads/main/cfg/Custom_Clash.ini',

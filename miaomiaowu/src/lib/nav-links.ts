@@ -5,7 +5,6 @@
 import {
   Activity,
   FileCode,
-  Files,
   FileStack,
   Link as LinkIcon,
   ListChecks,
@@ -14,7 +13,6 @@ import {
   ScrollText,
   Settings,
   Users,
-  Zap,
   type LucideIcon,
 } from 'lucide-react'
 import { api } from '@/lib/api'
@@ -44,26 +42,14 @@ export const baseNavLinks: NavLink[] = [
     group: 'subscription',
   },
   {
-    title: '订阅链接',
+    title: '订阅中心',
     to: '/subscription',
     icon: LinkIcon,
-    group: 'subscription',
-  },
-  {
-    title: '模板管理',
-    to: '/templates-v3',
-    icon: FileStack,
     group: 'subscription',
   },
 ]
 
 export const adminNavLinks: NavLink[] = [
-  {
-    title: '生成订阅',
-    to: '/generator',
-    icon: Zap,
-    group: 'subscription',
-  },
   {
     title: '节点管理',
     to: '/nodes',
@@ -71,9 +57,9 @@ export const adminNavLinks: NavLink[] = [
     group: 'subscription',
   },
   {
-    title: '订阅管理',
-    to: '/subscribe-files',
-    icon: Files,
+    title: '模板管理',
+    to: '/templates-v3',
+    icon: FileStack,
     group: 'subscription',
   },
   {
@@ -120,6 +106,38 @@ interface NavMenuConfig {
   hidden: string[]
 }
 
+function dedupeKnownPaths(
+  paths: string[] | undefined,
+  known: Set<string>
+): string[] {
+  if (!Array.isArray(paths) || paths.length === 0) return []
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const path of paths) {
+    if (!known.has(path) || seen.has(path)) continue
+    seen.add(path)
+    result.push(path)
+  }
+  return result
+}
+
+/**
+ * 规范化后端持久化的菜单配置：过滤已移除的旧顶层路由（如 /generator、/subscribe-files）并去重，
+ * 避免旧配置在顶栏或设置卡片中产生残留项。
+ */
+export function normalizeNavMenuConfig(
+  config?: NavMenuConfig | null,
+  knownPaths?: Iterable<string>
+): NavMenuConfig {
+  const known = new Set(
+    knownPaths ?? [...baseNavLinks, ...adminNavLinks].map((link) => link.to)
+  )
+  return {
+    order: dedupeKnownPaths(config?.order, known),
+    hidden: dedupeKnownPaths(config?.hidden, known),
+  }
+}
+
 /**
  * 把管理员配置套到算好的菜单上。
  *
@@ -133,9 +151,13 @@ export function applyNavMenuConfig<T extends { to: string }>(
   config?: NavMenuConfig | null
 ): T[] {
   if (!config) return links
-  const hidden = new Set(config.hidden ?? [])
+  const normalized = normalizeNavMenuConfig(
+    config,
+    links.map((link) => link.to)
+  )
+  const hidden = new Set(normalized.hidden)
   const visible = links.filter((l) => !hidden.has(l.to))
-  const order = config.order ?? []
+  const order = normalized.order
   if (order.length === 0) return visible
   const rank = new Map(order.map((to, i) => [to, i]))
   return visible
@@ -154,7 +176,9 @@ export function applyNavMenuConfig<T extends { to: string }>(
 /** 读管理员配的菜单顺序/隐藏。所有登录用户都要拿(导航是每个人都渲染的)。 */
 export const navMenuQueryFn = async (): Promise<NavMenuConfig> => {
   const res = await api.get('/api/user/nav-menu')
-  return (res.data?.config ?? { order: [], hidden: [] }) as NavMenuConfig
+  return normalizeNavMenuConfig(
+    (res.data?.config ?? { order: [], hidden: [] }) as NavMenuConfig
+  )
 }
 
 /**

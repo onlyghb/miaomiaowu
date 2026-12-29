@@ -18,12 +18,6 @@ import {
 } from '@/lib/clash-validator'
 import { handleServerError } from '@/lib/handle-server-error'
 import { translateOutbound } from '@/lib/sublink/translations'
-import {
-  convertV2RuleSourceToV3,
-  resolveV2TemplateSelection,
-  uploadV3Template,
-  v2TemplateToV3Filename,
-} from '@/lib/template-v2-to-v3'
 import { useExternalSyncSelection } from '@/hooks/use-external-sync-selection'
 import { useMediaQuery } from '@/hooks/use-media-query'
 import { useProxyGroupCategories } from '@/hooks/use-proxy-groups'
@@ -38,7 +32,6 @@ import {
   useSubscribeFileContentQuery,
   useUserConfigQuery,
   useUserTokenQuery,
-  useV2TemplatesQuery,
   useV3TemplatesQuery,
 } from '@/hooks/use-subscription-queries'
 import {
@@ -66,7 +59,6 @@ import {
   REGION_CONFIGS,
   defaultOverrideForm,
   overrideFormToJSON,
-  type AggregateFormState,
   type EditExternalSubFormState,
   type ExternalSubscription,
   type MetadataFormState,
@@ -89,11 +81,6 @@ const MobileEditNodesDialog = lazy(() =>
 const UploadFileDialog = lazy(() =>
   import('./dialogs/upload-file-dialog').then((m) => ({
     default: m.UploadFileDialog,
-  }))
-)
-const AggregateSubscribeDialog = lazy(() =>
-  import('./dialogs/aggregate-subscribe-dialog').then((m) => ({
-    default: m.AggregateSubscribeDialog,
   }))
 )
 const EditRuleFileDialog = lazy(() =>
@@ -127,7 +114,17 @@ const EditExternalSubDialog = lazy(() =>
   }))
 )
 
-export function SubscribeFilesView() {
+interface SubscribeFilesViewProps {
+  embedded?: boolean
+  highlightedName?: string | null
+  onNavigateToGenerate?: (options?: { mode?: 'aggregate' }) => void
+}
+
+export function SubscribeFilesView({
+  embedded = false,
+  highlightedName = null,
+  onNavigateToGenerate,
+}: SubscribeFilesViewProps = {}) {
   const EDIT_NODES_DRAFT_KEY_PREFIX = 'mmw_edit_nodes_draft_'
   const { auth } = useAuthStore()
   const queryClient = useQueryClient()
@@ -158,15 +155,6 @@ export function SubscribeFilesView() {
 
   // 对话框状态
   const [uploadDialogOpen, setUploadDialogOpen] = useState(false)
-  const [aggregateDialogOpen, setAggregateDialogOpen] = useState(false)
-  const [aggregateForm, setAggregateForm] = useState<AggregateFormState>({
-    name: '',
-    description: '',
-    filename: '',
-    selected_tags: [],
-    template_filename: '',
-  })
-  const [isConvertingV2Template, setIsConvertingV2Template] = useState(false)
   const [editDialogOpen, setEditDialogOpen] = useState(false)
   const [editingFile, setEditingFile] = useState<SubscribeFile | null>(null)
   const [inspectorOpen, setInspectorOpen] = useState(false)
@@ -393,18 +381,11 @@ export function SubscribeFilesView() {
   const { data: templatesData } = useV3TemplatesQuery(isAuthenticated)
   const v3Templates = templatesData?.templates ?? []
 
-  // 获取 V2 模板列表（仅在聚合订阅对话框打开时查询）
-  const { data: v2TemplatesData } = useV2TemplatesQuery(
-    isAuthenticated && aggregateDialogOpen
-  )
-  const v2UserTemplates = v2TemplatesData?.templates ?? []
-
   // 获取外部订阅列表（按需：仅当外部订阅卡片展开、代理集合展开或相关对话框打开时查询）
   const shouldFetchExternalSubs =
     isAuthenticated &&
     (isExternalSubsExpanded ||
       isProxyProvidersExpanded ||
-      aggregateDialogOpen ||
       proxyProviderDialogOpen ||
       proxyProviderProDialogOpen)
   const { data: externalSubsData, isLoading: isExternalSubsLoading } =
@@ -435,7 +416,6 @@ export function SubscribeFilesView() {
     isAuthenticated &&
     (isExternalSubsExpanded ||
       hasTemplateBindings ||
-      aggregateDialogOpen ||
       editNodesDialogOpen ||
       inspectorOpen)
   const nodesQuery = useAdminNodesQuery(shouldFetchNodes, {
@@ -590,38 +570,6 @@ export function SubscribeFilesView() {
     },
     onError: (error: any) => {
       toast.error(error.response?.data?.error || '删除失败')
-    },
-  })
-
-  // 创建聚合订阅
-  const createAggregateMutation = useMutation({
-    mutationFn: async (payload: {
-      name: string
-      description?: string
-      filename?: string
-      selected_tags: string[]
-      template_filename?: string
-    }) => {
-      const response = await api.post(
-        '/api/admin/subscribe-files/create-aggregate',
-        payload
-      )
-      return response.data
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['subscribe-files'] })
-      setAggregateDialogOpen(false)
-      setAggregateForm({
-        name: '',
-        description: '',
-        filename: '',
-        selected_tags: [],
-        template_filename: '',
-      })
-      toast.success('聚合订阅已创建，将随源订阅节点自动更新')
-    },
-    onError: (error: any) => {
-      toast.error(error.response?.data?.error || '创建聚合订阅失败')
     },
   })
 
@@ -1593,54 +1541,6 @@ export function SubscribeFilesView() {
     setEditorValue(fileContentQuery.data.content ?? '')
     setIsDirty(false)
     setValidationError(null)
-  }
-
-  const handleCreateAggregate = async () => {
-    if (!aggregateForm.name.trim()) {
-      toast.error('请输入订阅名称')
-      return
-    }
-    if (aggregateForm.selected_tags.length === 0) {
-      toast.error('请至少选择一个源订阅/标签')
-      return
-    }
-
-    // 选中的是 V2 模板:转换为 V3 模板文件后绑定;同名 V3 文件已存在则直接复用
-    let templateFilename = aggregateForm.template_filename
-    const v2Selection = resolveV2TemplateSelection(
-      templateFilename,
-      v2UserTemplates
-    )
-    if (v2Selection) {
-      const v3Filename = v2TemplateToV3Filename(v2Selection.baseName)
-      if (v3Templates.some((t) => t.filename === v3Filename)) {
-        templateFilename = v3Filename
-      } else {
-        setIsConvertingV2Template(true)
-        try {
-          const content = await convertV2RuleSourceToV3(
-            v2Selection.ruleSourceUrl
-          )
-          templateFilename = await uploadV3Template(v3Filename, content)
-          queryClient.invalidateQueries({ queryKey: ['template-v3-list'] })
-          queryClient.invalidateQueries({ queryKey: ['rule-templates'] })
-          toast.success(`已将 V2 模板转换为 V3 模板：${templateFilename}`)
-        } catch (error: any) {
-          toast.error(error.response?.data?.error || 'V2 模板转换失败')
-          return
-        } finally {
-          setIsConvertingV2Template(false)
-        }
-      }
-    }
-
-    createAggregateMutation.mutate({
-      name: aggregateForm.name.trim(),
-      description: aggregateForm.description.trim() || undefined,
-      filename: aggregateForm.filename.trim() || undefined,
-      selected_tags: aggregateForm.selected_tags,
-      template_filename: templateFilename || undefined,
-    })
   }
 
   const handleUpload = () => {
@@ -2744,22 +2644,46 @@ export function SubscribeFilesView() {
     }
   }
 
-  return (
-    <main className='mx-auto w-full max-w-7xl px-4 py-8 pt-24 sm:px-6'>
-      <section className='space-y-4'>
-        <div className='flex flex-col gap-3 sm:gap-4'>
-          <h1 className='text-3xl font-semibold tracking-tight'>订阅管理</h1>
+  const goToGenerateTab = (options?: { mode?: 'aggregate' }) => {
+    if (onNavigateToGenerate) {
+      onNavigateToGenerate(options)
+      return
+    }
+    void navigate({
+      to: '/subscription',
+      search: {
+        tab: 'generate',
+        ...(options?.mode ? { mode: options.mode } : {}),
+      } as Record<string, unknown>,
+    })
+  }
 
-          <div className='flex gap-2'>
-            <p className='text-muted-foreground mt-2'>
-              从Clash订阅链接导入或上传本地文件
-            </p>
+  const goToNodesImport = () => {
+    void navigate({
+      to: '/nodes',
+      search: { action: 'import-subscription' },
+    })
+  }
+
+  const content = (
+    <>
+      <section className='space-y-4'>
+        {!embedded && (
+          <div className='flex flex-col gap-3 sm:gap-4'>
+            <h1 className='text-3xl font-semibold tracking-tight'>订阅管理</h1>
+
+            <div className='flex gap-2'>
+              <p className='text-muted-foreground mt-2'>
+                从Clash订阅链接导入或上传本地文件
+              </p>
+            </div>
           </div>
-        </div>
+        )}
 
         <SubscribeFilesSection
           files={files}
           isLoading={isLoading}
+          highlightedName={highlightedName}
           isV3Mode={isV3Mode}
           v3Templates={v3Templates}
           allNodeTags={allNodeTags}
@@ -2803,8 +2727,9 @@ export function SubscribeFilesView() {
           onEditMetadata={handleEditMetadata}
           onEditConfig={handleEditConfig}
           onOpenUploadDialog={() => setUploadDialogOpen(true)}
-          onOpenAggregateDialog={() => setAggregateDialogOpen(true)}
-          onNavigateGenerator={() => navigate({ to: '/generator' })}
+          onOpenAggregateDialog={() => goToGenerateTab({ mode: 'aggregate' })}
+          onNavigateGenerator={() => goToGenerateTab()}
+          onNavigateNodes={goToNodesImport}
         />
 
         <ExternalSubscriptionsSection
@@ -2824,12 +2749,7 @@ export function SubscribeFilesView() {
           onSyncSingle={(id) => syncSingleExternalSubMutation.mutate(id)}
           onDelete={(id) => deleteExternalSubMutation.mutate(id)}
           onUpdate={(payload) => updateExternalSubMutation.mutate(payload)}
-          onNavigateNodes={() =>
-            navigate({
-              to: '/nodes',
-              search: { openExternalImport: true } as any,
-            })
-          }
+          onNavigateNodes={goToNodesImport}
           onEditExternalSub={(sub, form) => {
             setEditingExternalSub(sub)
             setEditExternalSubForm(form)
@@ -2898,36 +2818,6 @@ export function SubscribeFilesView() {
             onUploadFileChange={setUploadFile}
             isPending={uploadMutation.isPending}
             onUpload={handleUpload}
-          />
-        </Suspense>
-      )}
-
-      {/* 聚合订阅 Dialog（懒加载） */}
-      {aggregateDialogOpen && (
-        <Suspense fallback={null}>
-          <AggregateSubscribeDialog
-            open={aggregateDialogOpen}
-            onOpenChange={(open) => {
-              setAggregateDialogOpen(open)
-              if (!open) {
-                setAggregateForm({
-                  name: '',
-                  description: '',
-                  filename: '',
-                  selected_tags: [],
-                  template_filename: '',
-                })
-              }
-            }}
-            aggregateForm={aggregateForm}
-            onAggregateFormChange={setAggregateForm}
-            externalSubs={externalSubs}
-            allNodeTags={allNodeTags}
-            v3Templates={v3Templates}
-            v2UserTemplates={v2UserTemplates}
-            isConvertingV2Template={isConvertingV2Template}
-            isPending={createAggregateMutation.isPending}
-            onCreateAggregate={handleCreateAggregate}
           />
         </Suspense>
       )}
@@ -3210,6 +3100,16 @@ export function SubscribeFilesView() {
         onCancel={externalSyncSelection.cancel}
         onConfirm={externalSyncSelection.confirm}
       />
+    </>
+  )
+
+  if (embedded) {
+    return content
+  }
+
+  return (
+    <main className='mx-auto w-full max-w-7xl px-4 py-8 pt-24 sm:px-6'>
+      {content}
     </main>
   )
 }

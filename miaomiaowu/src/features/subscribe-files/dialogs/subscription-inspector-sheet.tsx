@@ -6,6 +6,7 @@ import {
   type SetStateAction,
 } from 'react'
 import { format } from 'date-fns'
+import { Link } from '@tanstack/react-router'
 import {
   AlertCircle,
   Calendar as CalendarIcon,
@@ -779,9 +780,20 @@ export function SubscriptionInspectorSheet({
                       </p>
                     </>
                   ) : (
-                    <p className='text-muted-foreground text-xs'>
-                      未配置探针服务器，请先在节点管理中配置探针。
-                    </p>
+                    <div className='flex flex-wrap items-center justify-between gap-2 rounded-md border border-dashed p-3'>
+                      <p className='text-muted-foreground text-xs'>
+                        未配置探针服务器，请先在节点管理中配置探针。
+                      </p>
+                      <Button type='button' variant='outline' size='sm' asChild>
+                        <Link
+                          to='/nodes'
+                          search={{ action: undefined }}
+                          onClick={() => requestClose()}
+                        >
+                          前往节点管理
+                        </Link>
+                      </Button>
+                    </div>
                   )}
                 </div>
               </TabsContent>

@@ -60,6 +60,7 @@ import { TYPE_COLORS, TYPE_LABELS, type SubscribeFile } from './types'
 interface SubscribeFilesSectionProps {
   files: SubscribeFile[]
   isLoading: boolean
+  highlightedName?: string | null
   isV3Mode: boolean
   v3Templates: V3TemplateListItem[]
   allNodeTags: string[]
@@ -111,11 +112,13 @@ interface SubscribeFilesSectionProps {
   onOpenUploadDialog: () => void
   onOpenAggregateDialog: () => void
   onNavigateGenerator: () => void
+  onNavigateNodes: () => void
 }
 
 export function SubscribeFilesSection({
   files,
   isLoading,
+  highlightedName,
   isV3Mode,
   v3Templates,
   allNodeTags,
@@ -157,11 +160,11 @@ export function SubscribeFilesSection({
   onOpenUploadDialog,
   onOpenAggregateDialog,
   onNavigateGenerator,
+  onNavigateNodes,
 }: SubscribeFilesSectionProps) {
   const queryClient = useQueryClient()
   const [deletingFile, setDeletingFile] = useState<SubscribeFile | null>(null)
 
-  const navigate = (_opts?: unknown) => onNavigateGenerator()
   const updateMetadataMutation = {
     isPending: isUpdatingMetadata,
     mutate: onUpdateMetadata,
@@ -181,54 +184,34 @@ export function SubscribeFilesSection({
     <>
       <Card>
         <CardHeader>
-          <div className='flex items-center justify-between'>
+          <div className='flex flex-wrap items-center justify-between gap-3'>
             <div>
               <CardTitle>订阅列表 ({files.length})</CardTitle>
               <CardDescription>已添加的订阅文件</CardDescription>
             </div>
-            <div className='flex items-center gap-2'>
-              {/* 上传文件 */}
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    variant='outline'
-                    size='sm'
-                    aria-label='上传文件'
-                    onClick={onOpenUploadDialog}
-                  >
-                    <Upload className='h-4 w-4' />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>上传文件</TooltipContent>
-              </Tooltip>
-              {/* 聚合订阅 */}
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    variant='outline'
-                    size='sm'
-                    aria-label='聚合订阅'
-                    onClick={onOpenAggregateDialog}
-                  >
-                    <Layers className='h-4 w-4' />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>聚合订阅</TooltipContent>
-              </Tooltip>
-              {/* 生成订阅 */}
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    variant='outline'
-                    size='sm'
-                    aria-label='生成订阅'
-                    onClick={() => navigate({ to: '/generator' })}
-                  >
-                    <Plus className='h-4 w-4' />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>生成订阅</TooltipContent>
-              </Tooltip>
+            <div className='flex flex-wrap items-center gap-2'>
+              <Button
+                type='button'
+                variant='outline'
+                size='sm'
+                onClick={onOpenUploadDialog}
+              >
+                <Upload className='mr-1.5 h-4 w-4' />
+                上传文件
+              </Button>
+              <Button
+                type='button'
+                variant='outline'
+                size='sm'
+                onClick={onOpenAggregateDialog}
+              >
+                <Layers className='mr-1.5 h-4 w-4' />
+                聚合订阅
+              </Button>
+              <Button type='button' size='sm' onClick={onNavigateGenerator}>
+                <Plus className='mr-1.5 h-4 w-4' />
+                生成订阅
+              </Button>
             </div>
           </div>
         </CardHeader>
@@ -238,33 +221,69 @@ export function SubscribeFilesSection({
               加载中...
             </div>
           ) : files.length === 0 ? (
-            <div className='text-muted-foreground py-8 text-center'>
-              暂无订阅，点击上方按钮添加
+            <div className='flex flex-col items-center justify-center py-10 text-center'>
+              <p className='text-muted-foreground mb-4 text-sm'>暂无订阅文件</p>
+              <div className='flex flex-wrap items-center justify-center gap-2.5'>
+                <Button type='button' size='sm' onClick={onNavigateGenerator}>
+                  前往生成订阅
+                </Button>
+                <Button
+                  type='button'
+                  variant='outline'
+                  size='sm'
+                  onClick={onNavigateNodes}
+                >
+                  导入外部节点
+                </Button>
+              </div>
             </div>
           ) : (
             <DataTable
               data={files}
               getRowKey={(file) => file.id}
-              emptyText='暂无订阅，点击上方按钮添加'
+              emptyText='暂无订阅文件'
+              rowClassName={(file) =>
+                highlightedName &&
+                (file.name === highlightedName ||
+                  file.filename === highlightedName)
+                  ? 'bg-primary/10 ring-1 ring-inset ring-primary/40 transition-colors'
+                  : ''
+              }
               columns={
                 [
                   {
                     header: '订阅名称',
-                    cell: (file) => (
-                      <div className='space-y-1'>
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <span className='block max-w-[16ch] truncate font-medium'>
-                              {file.name}
-                            </span>
-                          </TooltipTrigger>
-                          <TooltipContent>{file.name}</TooltipContent>
-                        </Tooltip>
-                        {file.all_nodes && (
-                          <Badge variant='secondary'>永久订阅 · 全部节点</Badge>
-                        )}
-                      </div>
-                    ),
+                    cell: (file) => {
+                      const isHighlighted = Boolean(
+                        highlightedName &&
+                          (file.name === highlightedName ||
+                            file.filename === highlightedName)
+                      )
+                      return (
+                        <div className='space-y-1'>
+                          <div className='flex items-center gap-1.5'>
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <span className='block max-w-[16ch] truncate font-medium'>
+                                  {file.name}
+                                </span>
+                              </TooltipTrigger>
+                              <TooltipContent>{file.name}</TooltipContent>
+                            </Tooltip>
+                            {isHighlighted && (
+                              <Badge variant='default' className='text-[10px]'>
+                                新保存
+                              </Badge>
+                            )}
+                          </div>
+                          {file.all_nodes && (
+                            <Badge variant='secondary'>
+                              永久订阅 · 全部节点
+                            </Badge>
+                          )}
+                        </div>
+                      )
+                    },
                   },
                   {
                     header: '',

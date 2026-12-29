@@ -8,6 +8,7 @@ import {
   useState,
 } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { Link, useNavigate } from '@tanstack/react-router'
 import yaml from 'js-yaml'
 import {
   Activity,
@@ -19,6 +20,7 @@ import {
   ChevronUp,
   ChevronsLeft,
   ChevronsRight,
+  FileStack,
   FileText,
   Infinity as InfinityIcon,
   Layers,
@@ -27,7 +29,6 @@ import {
   RefreshCw,
   Save,
   Search,
-  Settings,
   X,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -140,16 +141,6 @@ const SaveSubscribeDialog = lazy(() =>
     default: m.SaveSubscribeDialog,
   }))
 )
-const V2TemplateDialogs = lazy(() =>
-  import('./dialogs/v2-template-dialogs').then((m) => ({
-    default: m.V2TemplateDialogs,
-  }))
-)
-const LegacyTemplateDialogs = lazy(() =>
-  import('./dialogs/legacy-template-dialogs').then((m) => ({
-    default: m.LegacyTemplateDialogs,
-  }))
-)
 const ConfigPreviewDialog = lazy(() =>
   import('./dialogs/config-preview-dialogs').then((m) => ({
     default: m.ConfigPreviewDialog,
@@ -197,9 +188,22 @@ function getNodeServerAddress(node: SavedNode): string {
   return node.original_server || '-'
 }
 
-export function GeneratorView() {
+interface GeneratorViewProps {
+  embedded?: boolean
+  initialAggregateMode?: boolean
+  onAggregateModeConsumed?: () => void
+  onNavigateToManage?: (options?: { highlight?: string }) => void
+}
+
+export function GeneratorView({
+  embedded = false,
+  initialAggregateMode = false,
+  onAggregateModeConsumed,
+  onNavigateToManage,
+}: GeneratorViewProps = {}) {
   const { auth } = useAuthStore()
   const queryClient = useQueryClient()
+  const navigate = useNavigate()
   const isMobile = useMediaQuery('(max-width: 640px)')
   const isAuthenticated = Boolean(auth.accessToken)
   const [ruleSet, setRuleSet] = useState<PredefinedRuleSetType>('balanced')
@@ -232,21 +236,12 @@ export function GeneratorView() {
   const [selectedTemplateUrl, setSelectedTemplateUrl] = useState<string>('')
   const [hasManuallyGrouped, setHasManuallyGrouped] = useState(false)
 
-  // 模板管理对话框状态
-  const [templateManageDialogOpen, setTemplateManageDialogOpen] =
-    useState(false)
+  // 模板源文件只读预览对话框状态
   const [isSourcePreviewDialogOpen, setIsSourcePreviewDialogOpen] =
     useState(false)
   const [sourcePreviewContent, setSourcePreviewContent] = useState('')
   const [isSourcePreviewLoading, setIsSourcePreviewLoading] = useState(false)
   const [sourcePreviewTitle, setSourcePreviewTitle] = useState('')
-
-  // 旧模板系统管理状态
-  const [oldTemplateManageDialogOpen, setOldTemplateManageDialogOpen] =
-    useState(false)
-  const [directEditOldTemplate, setDirectEditOldTemplate] = useState<
-    string | null
-  >(null)
 
   // 保存订阅对话框状态
   const [saveDialogOpen, setSaveDialogOpen] = useState(false)
@@ -254,6 +249,14 @@ export function GeneratorView() {
   const [subscribeName, setSubscribeName] = useState('')
   const [subscribeFilename, setSubscribeFilename] = useState('')
   const [subscribeDescription, setSubscribeDescription] = useState('')
+
+  useEffect(() => {
+    if (!initialAggregateMode) return
+    setSubscribeNameError('')
+    setIsPermanentSubscribe(true)
+    setSaveDialogOpen(true)
+    onAggregateModeConsumed?.()
+  }, [initialAggregateMode, onAggregateModeConsumed])
 
   // 流量配置状态
   const [trafficLimit, setTrafficLimit] = useState('')
@@ -466,23 +469,24 @@ export function GeneratorView() {
     )
     const templateName = selectedTemplate?.label || '模板源文件'
 
-    // 旧模板系统：直接打开编辑对话框
-    if (!useNewTemplateSystem && selectedTemplate) {
-      setDirectEditOldTemplate(selectedTemplate.name)
-      return
-    }
-
-    // 新模板系统：打开只读预览
+    // 打开只读预览
     setIsSourcePreviewLoading(true)
     setIsSourcePreviewDialogOpen(true)
     setSourcePreviewTitle(templateName)
 
     try {
-      const response = await api.post('/api/admin/templates/fetch-source', {
-        url: selectedTemplateUrl,
-        use_proxy: false,
-      })
-      setSourcePreviewContent(response.data.content)
+      if (!useNewTemplateSystem && selectedTemplate) {
+        const response = await api.get(
+          `/api/admin/rule-templates/${encodeURIComponent(selectedTemplate.name)}`
+        )
+        setSourcePreviewContent(response.data.content ?? '')
+      } else {
+        const response = await api.post('/api/admin/templates/fetch-source', {
+          url: selectedTemplateUrl,
+          use_proxy: false,
+        })
+        setSourcePreviewContent(response.data.content)
+      }
     } catch (error: any) {
       toast.error(error.response?.data?.error || '获取源文件时出错')
       setIsSourcePreviewDialogOpen(false)
@@ -993,13 +997,32 @@ export function GeneratorView() {
       )
       return response.data
     },
-    onSuccess: () => {
+    onSuccess: (_result, variables) => {
+      const savedName = variables.name
       toast.success(
-        isPermanentSubscribe
+        variables.all_nodes
           ? '永久订阅创建成功！节点增删后更新订阅即可同步'
-          : '订阅保存成功！'
+          : '订阅保存成功！',
+        {
+          description: `「${savedName}」已保存，可前往订阅管理查看或分配`,
+          action: {
+            label: '查看订阅管理',
+            onClick: () => {
+              if (onNavigateToManage) {
+                onNavigateToManage({ highlight: savedName })
+              } else {
+                void navigate({
+                  to: '/subscription',
+                  search: {
+                    tab: 'manage',
+                    highlight: savedName,
+                  } as Record<string, unknown>,
+                })
+              }
+            },
+          },
+        }
       )
-      toast.info('请前往"订阅管理"页面查看')
       setSaveDialogOpen(false)
       setSubscribeName('')
       setSubscribeFilename('')
@@ -2137,643 +2160,399 @@ export function GeneratorView() {
     }
   }
 
-  return (
-    <div className='bg-background flex min-h-screen flex-col'>
-      <main className='mx-auto w-full max-w-7xl px-4 py-8 pt-24 sm:px-6'>
-        <div className='mx-auto space-y-6'>
-          {/* 页头 */}
-          <div className='flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between'>
-            <div className='space-y-1'>
+  const dialogsAndContent = (
+    <>
+      <div className='mx-auto space-y-6'>
+        {/* 页头 */}
+        <div className='flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between'>
+          <div className='space-y-1'>
+            {!embedded && (
               <h1 className='text-2xl font-bold tracking-tight sm:text-3xl'>
                 订阅链接生成器
               </h1>
-              <p className='text-muted-foreground text-sm'>
-                从节点管理中选择节点，快速生成 Clash 订阅配置
-              </p>
-            </div>
-            <Button
-              type='button'
-              onClick={() => {
-                setSubscribeNameError('')
-                setIsPermanentSubscribe(true)
-                setSaveDialogOpen(true)
-              }}
-            >
-              <InfinityIcon className='mr-2 h-4 w-4' />
-              生成永久订阅
-            </Button>
+            )}
+            <p className='text-muted-foreground text-sm'>
+              从节点管理中选择节点，快速生成 Clash 订阅配置
+            </p>
           </div>
+          <Button
+            type='button'
+            onClick={() => {
+              setSubscribeNameError('')
+              setIsPermanentSubscribe(true)
+              setSaveDialogOpen(true)
+            }}
+          >
+            <InfinityIcon className='mr-2 h-4 w-4' />
+            生成永久订阅
+          </Button>
+        </div>
 
-          {isUserConfigError && (
-            <Alert variant='destructive'>
-              <AlertCircle className='h-4 w-4' />
-              <AlertTitle>加载用户配置失败</AlertTitle>
-              <AlertDescription className='flex flex-wrap items-center justify-between gap-2'>
-                <span>
-                  {getQueryErrorMessage(
-                    userConfigError,
-                    '无法获取模板版本与节点排序设置，当前使用默认配置。'
-                  )}
-                </span>
-                <Button
-                  type='button'
-                  variant='outline'
-                  size='sm'
-                  onClick={() => void refetchUserConfig()}
-                >
-                  <RefreshCw className='mr-1.5 h-3.5 w-3.5' />
-                  重试
-                </Button>
-              </AlertDescription>
-            </Alert>
-          )}
-
-          {/* 两栏工作台：桌面端左 8 列 / 右 4 列吸顶摘要栏，窄屏自然堆叠 */}
-          <div className='grid grid-cols-1 items-start gap-6 lg:grid-cols-12'>
-            {/* 左侧三步主工作区 */}
-            <div className='space-y-5 lg:col-span-8'>
-              {/* 三步进度导航 */}
-              <nav
-                aria-label='配置步骤'
-                className='bg-card rounded-lg border px-4 py-3 shadow-xs'
+        {isUserConfigError && (
+          <Alert variant='destructive'>
+            <AlertCircle className='h-4 w-4' />
+            <AlertTitle>加载用户配置失败</AlertTitle>
+            <AlertDescription className='flex flex-wrap items-center justify-between gap-2'>
+              <span>
+                {getQueryErrorMessage(
+                  userConfigError,
+                  '无法获取模板版本与节点排序设置，当前使用默认配置。'
+                )}
+              </span>
+              <Button
+                type='button'
+                variant='outline'
+                size='sm'
+                onClick={() => void refetchUserConfig()}
               >
-                <ol className='flex flex-wrap items-center justify-between gap-2 text-sm sm:flex-nowrap'>
-                  <li>
-                    <button
-                      type='button'
-                      onClick={() => scrollToSection('generator-step-nodes')}
-                      className={`flex items-center gap-2 font-medium transition-colors ${
-                        activeStep === 1
-                          ? 'text-primary font-semibold'
-                          : isStep1Complete
-                            ? 'text-foreground'
-                            : 'text-muted-foreground'
-                      }`}
-                    >
-                      <span
-                        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
-                          isStep1Complete && activeStep !== 1
-                            ? 'border border-emerald-200 bg-emerald-50 text-emerald-600 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-400'
-                            : activeStep === 1
-                              ? 'bg-primary text-primary-foreground'
-                              : 'bg-muted text-muted-foreground border'
-                        }`}
-                      >
-                        {isStep1Complete && activeStep !== 1 ? (
-                          <Check className='h-3.5 w-3.5' />
-                        ) : (
-                          '1'
-                        )}
-                      </span>
-                      <span>1. 选择节点</span>
-                    </button>
-                  </li>
-                  <li
-                    aria-hidden='true'
-                    className='bg-border mx-2 hidden h-px flex-1 sm:block'
-                  />
-                  <li>
-                    <button
-                      type='button'
-                      onClick={() => scrollToSection('generator-step-rules')}
-                      className={`flex items-center gap-2 font-medium transition-colors ${
-                        activeStep === 2
-                          ? 'text-primary font-semibold'
-                          : clashConfig
-                            ? 'text-foreground'
-                            : 'text-muted-foreground'
-                      }`}
-                    >
-                      <span
-                        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
-                          clashConfig
-                            ? 'border border-emerald-200 bg-emerald-50 text-emerald-600 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-400'
-                            : activeStep === 2
-                              ? 'bg-primary text-primary-foreground'
-                              : 'bg-muted text-muted-foreground border'
-                        }`}
-                      >
-                        {clashConfig ? <Check className='h-3.5 w-3.5' /> : '2'}
-                      </span>
-                      <span>2. 规则配置</span>
-                    </button>
-                  </li>
-                  <li
-                    aria-hidden='true'
-                    className='bg-border mx-2 hidden h-px flex-1 sm:block'
-                  />
-                  <li>
-                    <button
-                      type='button'
-                      onClick={() => scrollToSection('generator-step-output')}
-                      className={`flex items-center gap-2 font-medium transition-colors ${
-                        activeStep === 3
-                          ? 'text-primary font-semibold'
+                <RefreshCw className='mr-1.5 h-3.5 w-3.5' />
+                重试
+              </Button>
+            </AlertDescription>
+          </Alert>
+        )}
+
+        {/* 两栏工作台：桌面端左 8 列 / 右 4 列吸顶摘要栏，窄屏自然堆叠 */}
+        <div className='grid grid-cols-1 items-start gap-6 lg:grid-cols-12'>
+          {/* 左侧三步主工作区 */}
+          <div className='space-y-5 lg:col-span-8'>
+            {/* 三步进度导航 */}
+            <nav
+              aria-label='配置步骤'
+              className='bg-card rounded-lg border px-4 py-3 shadow-xs'
+            >
+              <ol className='flex flex-wrap items-center justify-between gap-2 text-sm sm:flex-nowrap'>
+                <li>
+                  <button
+                    type='button'
+                    onClick={() => scrollToSection('generator-step-nodes')}
+                    className={`flex items-center gap-2 font-medium transition-colors ${
+                      activeStep === 1
+                        ? 'text-primary font-semibold'
+                        : isStep1Complete
+                          ? 'text-foreground'
                           : 'text-muted-foreground'
-                      }`}
-                    >
-                      <span
-                        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
-                          activeStep === 3
+                    }`}
+                  >
+                    <span
+                      className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
+                        isStep1Complete && activeStep !== 1
+                          ? 'border border-emerald-200 bg-emerald-50 text-emerald-600 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-400'
+                          : activeStep === 1
                             ? 'bg-primary text-primary-foreground'
                             : 'bg-muted text-muted-foreground border'
-                        }`}
-                      >
-                        3
-                      </span>
-                      <span>3. 生成与保存</span>
-                    </button>
-                  </li>
-                </ol>
-              </nav>
+                      }`}
+                    >
+                      {isStep1Complete && activeStep !== 1 ? (
+                        <Check className='h-3.5 w-3.5' />
+                      ) : (
+                        '1'
+                      )}
+                    </span>
+                    <span>1. 选择节点</span>
+                  </button>
+                </li>
+                <li
+                  aria-hidden='true'
+                  className='bg-border mx-2 hidden h-px flex-1 sm:block'
+                />
+                <li>
+                  <button
+                    type='button'
+                    onClick={() => scrollToSection('generator-step-rules')}
+                    className={`flex items-center gap-2 font-medium transition-colors ${
+                      activeStep === 2
+                        ? 'text-primary font-semibold'
+                        : clashConfig
+                          ? 'text-foreground'
+                          : 'text-muted-foreground'
+                    }`}
+                  >
+                    <span
+                      className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
+                        clashConfig
+                          ? 'border border-emerald-200 bg-emerald-50 text-emerald-600 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-400'
+                          : activeStep === 2
+                            ? 'bg-primary text-primary-foreground'
+                            : 'bg-muted text-muted-foreground border'
+                      }`}
+                    >
+                      {clashConfig ? <Check className='h-3.5 w-3.5' /> : '2'}
+                    </span>
+                    <span>2. 规则配置</span>
+                  </button>
+                </li>
+                <li
+                  aria-hidden='true'
+                  className='bg-border mx-2 hidden h-px flex-1 sm:block'
+                />
+                <li>
+                  <button
+                    type='button'
+                    onClick={() => scrollToSection('generator-step-output')}
+                    className={`flex items-center gap-2 font-medium transition-colors ${
+                      activeStep === 3
+                        ? 'text-primary font-semibold'
+                        : 'text-muted-foreground'
+                    }`}
+                  >
+                    <span
+                      className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
+                        activeStep === 3
+                          ? 'bg-primary text-primary-foreground'
+                          : 'bg-muted text-muted-foreground border'
+                      }`}
+                    >
+                      3
+                    </span>
+                    <span>3. 生成与保存</span>
+                  </button>
+                </li>
+              </ol>
+            </nav>
 
-              {/* 步骤 1：选择节点 */}
-              <Card id='generator-step-nodes' className='scroll-mt-24'>
-                <CardHeader className='pb-3'>
-                  <div className='flex flex-wrap items-center justify-between gap-2'>
-                    <div className='flex items-center gap-2.5'>
-                      <CardTitle className='text-base'>选择节点</CardTitle>
-                      <Badge variant='secondary' className='font-medium'>
-                        已选择 {selectedNodeIds.size} 个
-                      </Badge>
+            {/* 步骤 1：选择节点 */}
+            <Card id='generator-step-nodes' className='scroll-mt-24'>
+              <CardHeader className='pb-3'>
+                <div className='flex flex-wrap items-center justify-between gap-2'>
+                  <div className='flex items-center gap-2.5'>
+                    <CardTitle className='text-base'>选择节点</CardTitle>
+                    <Badge variant='secondary' className='font-medium'>
+                      已选择 {selectedNodeIds.size} 个
+                    </Badge>
+                  </div>
+                  <div className='flex items-center gap-2'>
+                    {filteredNodes.length > 0 && (
+                      <Button
+                        type='button'
+                        variant='ghost'
+                        size='sm'
+                        className='h-7 px-2 text-xs'
+                        onClick={handleToggleAll}
+                      >
+                        {allFilteredSelected
+                          ? '取消当前筛选'
+                          : `全选当前 (${filteredNodes.length})`}
+                      </Button>
+                    )}
+                    {selectedNodeIds.size > 0 && (
+                      <Button
+                        type='button'
+                        variant='ghost'
+                        size='sm'
+                        className='text-muted-foreground hover:text-foreground h-7 px-2 text-xs'
+                        onClick={() => setSelectedNodeIds(new Set())}
+                      >
+                        清空已选
+                      </Button>
+                    )}
+                  </div>
+                </div>
+                <CardDescription>
+                  支持按名称、地址、协议与标签组合筛选节点
+                </CardDescription>
+              </CardHeader>
+              <CardContent className='space-y-4'>
+                {isNodesLoading || (isUserConfigLoading && !nodesData) ? (
+                  <div className='space-y-3' aria-busy='true'>
+                    <Skeleton className='h-9 w-full' />
+                    <div className='flex flex-wrap gap-2'>
+                      <Skeleton className='h-7 w-20' />
+                      <Skeleton className='h-7 w-20' />
+                      <Skeleton className='h-7 w-24' />
+                      <Skeleton className='h-7 w-16' />
                     </div>
-                    <div className='flex items-center gap-2'>
-                      {filteredNodes.length > 0 && (
-                        <Button
-                          type='button'
-                          variant='ghost'
-                          size='sm'
-                          className='h-7 px-2 text-xs'
-                          onClick={handleToggleAll}
-                        >
-                          {allFilteredSelected
-                            ? '取消当前筛选'
-                            : `全选当前 (${filteredNodes.length})`}
-                        </Button>
-                      )}
-                      {selectedNodeIds.size > 0 && (
-                        <Button
-                          type='button'
-                          variant='ghost'
-                          size='sm'
-                          className='text-muted-foreground hover:text-foreground h-7 px-2 text-xs'
-                          onClick={() => setSelectedNodeIds(new Set())}
-                        >
-                          清空已选
-                        </Button>
-                      )}
+                    <div className='space-y-2'>
+                      <Skeleton className='h-11 w-full' />
+                      <Skeleton className='h-11 w-full' />
+                      <Skeleton className='h-11 w-full' />
+                      <Skeleton className='h-11 w-full' />
                     </div>
                   </div>
-                  <CardDescription>
-                    支持按名称、地址、协议与标签组合筛选节点
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className='space-y-4'>
-                  {isNodesLoading || (isUserConfigLoading && !nodesData) ? (
-                    <div className='space-y-3' aria-busy='true'>
-                      <Skeleton className='h-9 w-full' />
-                      <div className='flex flex-wrap gap-2'>
-                        <Skeleton className='h-7 w-20' />
-                        <Skeleton className='h-7 w-20' />
-                        <Skeleton className='h-7 w-24' />
-                        <Skeleton className='h-7 w-16' />
-                      </div>
-                      <div className='space-y-2'>
-                        <Skeleton className='h-11 w-full' />
-                        <Skeleton className='h-11 w-full' />
-                        <Skeleton className='h-11 w-full' />
-                        <Skeleton className='h-11 w-full' />
-                      </div>
-                    </div>
-                  ) : isNodesError ? (
-                    <Alert variant='destructive'>
-                      <AlertCircle className='h-4 w-4' />
-                      <AlertTitle>加载节点列表失败</AlertTitle>
-                      <AlertDescription className='flex flex-wrap items-center justify-between gap-2'>
-                        <span>
-                          {getQueryErrorMessage(
-                            nodesError,
-                            '请求节点数据时出错，请检查网络或服务状态后重试。'
-                          )}
-                        </span>
+                ) : isNodesError ? (
+                  <Alert variant='destructive'>
+                    <AlertCircle className='h-4 w-4' />
+                    <AlertTitle>加载节点列表失败</AlertTitle>
+                    <AlertDescription className='flex flex-wrap items-center justify-between gap-2'>
+                      <span>
+                        {getQueryErrorMessage(
+                          nodesError,
+                          '请求节点数据时出错，请检查网络或服务状态后重试。'
+                        )}
+                      </span>
+                      <Button
+                        type='button'
+                        variant='outline'
+                        size='sm'
+                        onClick={() => void refetchNodes()}
+                      >
+                        <RefreshCw className='mr-1.5 h-3.5 w-3.5' />
+                        重试
+                      </Button>
+                    </AlertDescription>
+                  </Alert>
+                ) : sortedEnabledNodes.length === 0 ? (
+                  <div className='flex flex-col items-center justify-center gap-3 rounded-lg border border-dashed py-8 text-center'>
+                    <p className='text-muted-foreground text-sm'>
+                      暂无可用节点，请先在节点管理中添加并启用节点
+                    </p>
+                    <Button type='button' variant='outline' size='sm' asChild>
+                      <Link to='/nodes' search={{ action: undefined }}>
+                        前往节点管理
+                      </Link>
+                    </Button>
+                  </div>
+                ) : (
+                  <>
+                    {/* 节点搜索框 */}
+                    <div className='relative'>
+                      <Search className='text-muted-foreground pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2' />
+                      <Input
+                        type='text'
+                        value={nodeSearchQuery}
+                        onChange={(e) => setNodeSearchQuery(e.target.value)}
+                        placeholder='搜索节点名称、服务器地址、协议或标签...'
+                        aria-label='搜索节点'
+                        className='pr-9 pl-9'
+                      />
+                      {nodeSearchQuery && (
                         <Button
                           type='button'
-                          variant='outline'
-                          size='sm'
-                          onClick={() => void refetchNodes()}
+                          variant='ghost'
+                          size='icon'
+                          className='absolute top-1/2 right-1 h-7 w-7 -translate-y-1/2'
+                          onClick={() => setNodeSearchQuery('')}
+                          aria-label='清除搜索关键词'
                         >
-                          <RefreshCw className='mr-1.5 h-3.5 w-3.5' />
-                          重试
+                          <X className='h-3.5 w-3.5' />
                         </Button>
-                      </AlertDescription>
-                    </Alert>
-                  ) : sortedEnabledNodes.length === 0 ? (
-                    <div className='text-muted-foreground rounded-lg border border-dashed py-8 text-center text-sm'>
-                      暂无可用节点，请先在节点管理中添加并启用节点
+                      )}
                     </div>
-                  ) : (
-                    <>
-                      {/* 节点搜索框 */}
-                      <div className='relative'>
-                        <Search className='text-muted-foreground pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2' />
-                        <Input
-                          type='text'
-                          value={nodeSearchQuery}
-                          onChange={(e) => setNodeSearchQuery(e.target.value)}
-                          placeholder='搜索节点名称、服务器地址、协议或标签...'
-                          aria-label='搜索节点'
-                          className='pr-9 pl-9'
-                        />
-                        {nodeSearchQuery && (
+
+                    {/* 组合筛选栏（协议 AND 标签 AND 搜索词） */}
+                    <div className='flex flex-wrap items-center gap-2 border-b pb-3.5'>
+                      <span className='text-muted-foreground text-xs'>
+                        筛选:
+                      </span>
+                      {protocols.map((protocol) => {
+                        const count = sortedEnabledNodes.filter(
+                          (n) => n.protocol.toLowerCase() === protocol
+                        ).length
+                        const isProtocolSelected =
+                          selectedProtocols.has(protocol)
+                        return (
                           <Button
+                            key={protocol}
                             type='button'
-                            variant='ghost'
-                            size='icon'
-                            className='absolute top-1/2 right-1 h-7 w-7 -translate-y-1/2'
-                            onClick={() => setNodeSearchQuery('')}
-                            aria-label='清除搜索关键词'
+                            variant={isProtocolSelected ? 'default' : 'outline'}
+                            size='sm'
+                            className='h-7 px-2.5 text-xs'
+                            onClick={() => {
+                              setSelectedProtocols((prev) => {
+                                const next = new Set(prev)
+                                if (next.has(protocol)) {
+                                  next.delete(protocol)
+                                } else {
+                                  next.add(protocol)
+                                }
+                                return next
+                              })
+                            }}
                           >
-                            <X className='h-3.5 w-3.5' />
+                            {protocol.toUpperCase()} ({count})
                           </Button>
+                        )
+                      })}
+
+                      {tags.length > 0 && (
+                        <>
+                          <span
+                            aria-hidden='true'
+                            className='bg-border mx-0.5 h-4 w-px'
+                          />
+                          {tags.map((tag) => {
+                            const count = sortedEnabledNodes.filter((n) =>
+                              (n.tags?.length ? n.tags : [n.tag]).includes(tag)
+                            ).length
+                            const isTagSelected = selectedTags.has(tag)
+                            return (
+                              <Button
+                                key={tag}
+                                type='button'
+                                variant={isTagSelected ? 'default' : 'outline'}
+                                size='sm'
+                                className='h-7 px-2.5 text-xs'
+                                onClick={() => {
+                                  setSelectedTags((prev) => {
+                                    const next = new Set(prev)
+                                    if (next.has(tag)) {
+                                      next.delete(tag)
+                                    } else {
+                                      next.add(tag)
+                                    }
+                                    return next
+                                  })
+                                }}
+                              >
+                                {tag} ({count})
+                              </Button>
+                            )
+                          })}
+                        </>
+                      )}
+
+                      {hasActiveNodeFilters && (
+                        <Button
+                          type='button'
+                          variant='ghost'
+                          size='sm'
+                          className='text-muted-foreground hover:text-foreground ml-auto h-7 px-2 text-xs'
+                          onClick={() => {
+                            setNodeSearchQuery('')
+                            setSelectedProtocols(new Set())
+                            setSelectedTags(new Set())
+                          }}
+                        >
+                          重置筛选
+                        </Button>
+                      )}
+                    </div>
+
+                    <div className='text-muted-foreground flex flex-col gap-3 text-sm sm:flex-row sm:items-center sm:justify-between'>
+                      <span>
+                        匹配 {filteredNodes.length} /{' '}
+                        {sortedEnabledNodes.length} 个节点
+                        {filteredNodes.length > 0 && (
+                          <> · 显示 {nodeListRangeLabel}</>
                         )}
-                      </div>
-
-                      {/* 组合筛选栏（协议 AND 标签 AND 搜索词） */}
-                      <div className='flex flex-wrap items-center gap-2 border-b pb-3.5'>
-                        <span className='text-muted-foreground text-xs'>
-                          筛选:
-                        </span>
-                        {protocols.map((protocol) => {
-                          const count = sortedEnabledNodes.filter(
-                            (n) => n.protocol.toLowerCase() === protocol
-                          ).length
-                          const isProtocolSelected =
-                            selectedProtocols.has(protocol)
-                          return (
-                            <Button
-                              key={protocol}
-                              type='button'
-                              variant={
-                                isProtocolSelected ? 'default' : 'outline'
-                              }
-                              size='sm'
-                              className='h-7 px-2.5 text-xs'
-                              onClick={() => {
-                                setSelectedProtocols((prev) => {
-                                  const next = new Set(prev)
-                                  if (next.has(protocol)) {
-                                    next.delete(protocol)
-                                  } else {
-                                    next.add(protocol)
-                                  }
-                                  return next
-                                })
-                              }}
-                            >
-                              {protocol.toUpperCase()} ({count})
-                            </Button>
-                          )
-                        })}
-
-                        {tags.length > 0 && (
+                        {filteredNodes.length > 0 && (
                           <>
-                            <span
-                              aria-hidden='true'
-                              className='bg-border mx-0.5 h-4 w-px'
-                            />
-                            {tags.map((tag) => {
-                              const count = sortedEnabledNodes.filter((n) =>
-                                (n.tags?.length ? n.tags : [n.tag]).includes(
-                                  tag
-                                )
-                              ).length
-                              const isTagSelected = selectedTags.has(tag)
-                              return (
-                                <Button
-                                  key={tag}
-                                  type='button'
-                                  variant={
-                                    isTagSelected ? 'default' : 'outline'
-                                  }
-                                  size='sm'
-                                  className='h-7 px-2.5 text-xs'
-                                  onClick={() => {
-                                    setSelectedTags((prev) => {
-                                      const next = new Set(prev)
-                                      if (next.has(tag)) {
-                                        next.delete(tag)
-                                      } else {
-                                        next.add(tag)
-                                      }
-                                      return next
-                                    })
-                                  }}
-                                >
-                                  {tag} ({count})
-                                </Button>
-                              )
-                            })}
+                            {' '}
+                            · 第 {nodeListPage}/{nodeListTotalPages} 页
                           </>
                         )}
-
-                        {hasActiveNodeFilters && (
-                          <Button
-                            type='button'
-                            variant='ghost'
-                            size='sm'
-                            className='text-muted-foreground hover:text-foreground ml-auto h-7 px-2 text-xs'
-                            onClick={() => {
-                              setNodeSearchQuery('')
-                              setSelectedProtocols(new Set())
-                              setSelectedTags(new Set())
-                            }}
-                          >
-                            重置筛选
-                          </Button>
-                        )}
-                      </div>
-
-                      <div className='text-muted-foreground flex flex-col gap-3 text-sm sm:flex-row sm:items-center sm:justify-between'>
-                        <span>
-                          匹配 {filteredNodes.length} /{' '}
-                          {sortedEnabledNodes.length} 个节点
-                          {filteredNodes.length > 0 && (
-                            <> · 显示 {nodeListRangeLabel}</>
-                          )}
-                          {filteredNodes.length > 0 && (
-                            <>
-                              {' '}
-                              · 第 {nodeListPage}/{nodeListTotalPages} 页
-                            </>
-                          )}
-                        </span>
-                        <div className='flex flex-wrap items-center gap-2'>
-                          <span>每页</span>
-                          <Select
-                            value={String(nodeListPageSize)}
-                            onValueChange={(v) => {
-                              setNodeListPageSize(Number(v))
-                              setNodeListPage(1)
-                            }}
-                          >
-                            <SelectTrigger className='h-8 w-[96px]'>
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {[20, 50, 100, 200].map((size) => (
-                                <SelectItem key={size} value={String(size)}>
-                                  {size}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                          {filteredNodes.length > 0 && (
-                            <div className='flex flex-wrap items-center gap-1'>
-                              <Button
-                                type='button'
-                                variant='outline'
-                                size='icon'
-                                className='h-8 w-8'
-                                disabled={nodeListPage <= 1}
-                                onClick={() => setNodeListPage(1)}
-                                title='第一页'
-                              >
-                                <ChevronsLeft className='h-4 w-4' />
-                              </Button>
-                              <Button
-                                type='button'
-                                variant='outline'
-                                size='icon'
-                                className='h-8 w-8'
-                                disabled={nodeListPage <= 1}
-                                onClick={() =>
-                                  setNodeListPage((p) => Math.max(1, p - 1))
-                                }
-                                title='上一页'
-                              >
-                                <ChevronLeft className='h-4 w-4' />
-                              </Button>
-                              {getPageNumbers(
-                                nodeListPage,
-                                nodeListTotalPages
-                              ).map((page, idx) =>
-                                page === '...' ? (
-                                  <span
-                                    key={`top-ellipsis-${idx}`}
-                                    className='text-muted-foreground px-1'
-                                  >
-                                    ...
-                                  </span>
-                                ) : (
-                                  <Button
-                                    key={`top-${page}`}
-                                    type='button'
-                                    variant={
-                                      page === nodeListPage
-                                        ? 'default'
-                                        : 'outline'
-                                    }
-                                    size='sm'
-                                    className='h-8 min-w-8 px-2'
-                                    onClick={() =>
-                                      setNodeListPage(page as number)
-                                    }
-                                  >
-                                    {page}
-                                  </Button>
-                                )
-                              )}
-                              <Button
-                                type='button'
-                                variant='outline'
-                                size='icon'
-                                className='h-8 w-8'
-                                disabled={nodeListPage >= nodeListTotalPages}
-                                onClick={() =>
-                                  setNodeListPage((p) =>
-                                    Math.min(nodeListTotalPages, p + 1)
-                                  )
-                                }
-                                title='下一页'
-                              >
-                                <ChevronRight className='h-4 w-4' />
-                              </Button>
-                              <Button
-                                type='button'
-                                variant='outline'
-                                size='icon'
-                                className='h-8 w-8'
-                                disabled={nodeListPage >= nodeListTotalPages}
-                                onClick={() =>
-                                  setNodeListPage(nodeListTotalPages)
-                                }
-                                title='最后一页'
-                              >
-                                <ChevronsRight className='h-4 w-4' />
-                              </Button>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-
-                      <DataTable
-                        data={paginatedNodes}
-                        getRowKey={(node) => node.id}
-                        emptyText='没有找到匹配的节点，请调整搜索词或筛选条件'
-                        containerClassName='max-h-[420px] overflow-y-auto'
-                        onRowClick={(node) => handleToggleNode(node.id)}
-                        rowClassName={(node) =>
-                          selectedNodeIds.has(node.id) ? 'bg-accent' : ''
-                        }
-                        columns={
-                          [
-                            {
-                              header: (
-                                <Checkbox
-                                  aria-label='全选当前筛选节点'
-                                  checked={allFilteredSelected}
-                                  onCheckedChange={handleToggleAll}
-                                />
-                              ),
-                              cell: (node) => (
-                                <Checkbox
-                                  aria-label={`选择节点 ${node.node_name}`}
-                                  checked={selectedNodeIds.has(node.id)}
-                                  onCheckedChange={() =>
-                                    handleToggleNode(node.id)
-                                  }
-                                />
-                              ),
-                              width: '50px',
-                            },
-                            {
-                              header: '节点名称',
-                              cell: (node) => (
-                                <Twemoji>{node.node_name}</Twemoji>
-                              ),
-                              cellClassName: 'font-medium',
-                            },
-                            {
-                              header: '协议',
-                              cell: (node) => (
-                                <Badge
-                                  variant='outline'
-                                  className={getProtocolColor(node.protocol)}
-                                >
-                                  {node.protocol.toUpperCase()}
-                                </Badge>
-                              ),
-                              width: '100px',
-                            },
-                            {
-                              header: '服务器地址',
-                              cell: (node) => (
-                                <span className='font-mono text-sm'>
-                                  {getNodeServerAddress(node)}
-                                </span>
-                              ),
-                              headerClassName: 'min-w-[150px]',
-                            },
-                            {
-                              header: '标签',
-                              cell: (node) => (
-                                <div className='flex flex-wrap gap-1'>
-                                  {(node.tags?.length
-                                    ? node.tags
-                                    : node.tag
-                                      ? [node.tag]
-                                      : []
-                                  ).map((t) => (
-                                    <Badge
-                                      key={t}
-                                      variant='secondary'
-                                      className='text-xs'
-                                    >
-                                      {t}
-                                    </Badge>
-                                  ))}
-                                  {node.probe_server && (
-                                    <Badge
-                                      variant='secondary'
-                                      className='flex items-center gap-1 text-xs'
-                                    >
-                                      <Activity className='size-3' />
-                                      {node.probe_server}
-                                    </Badge>
-                                  )}
-                                </div>
-                              ),
-                              width: '100px',
-                            },
-                          ] as DataTableColumn<SavedNode>[]
-                        }
-                        mobileCard={{
-                          header: (node) => (
-                            <div className='space-y-1'>
-                              <div className='flex items-center gap-2'>
-                                <Checkbox
-                                  className='hidden shrink-0 md:flex'
-                                  checked={selectedNodeIds.has(node.id)}
-                                  onCheckedChange={() =>
-                                    handleToggleNode(node.id)
-                                  }
-                                />
-                                <Badge
-                                  variant='outline'
-                                  className={`shrink-0 ${getProtocolColor(node.protocol)}`}
-                                >
-                                  {node.protocol.toUpperCase()}
-                                </Badge>
-                                <div className='min-w-0 flex-1 truncate text-sm font-medium'>
-                                  <Twemoji>{node.node_name}</Twemoji>
-                                </div>
-                              </div>
-                              <div className='flex items-center gap-2 text-xs'>
-                                {(node.tags?.length ||
-                                  node.tag ||
-                                  node.probe_server) && (
-                                  <div className='flex shrink-0 items-center gap-1'>
-                                    {(node.tags?.length
-                                      ? node.tags
-                                      : node.tag
-                                        ? [node.tag]
-                                        : []
-                                    ).map((t) => (
-                                      <Badge
-                                        key={t}
-                                        variant='secondary'
-                                        className='text-xs'
-                                      >
-                                        {t}
-                                      </Badge>
-                                    ))}
-                                    {node.probe_server && (
-                                      <Badge
-                                        variant='secondary'
-                                        className='flex items-center gap-1 text-xs'
-                                      >
-                                        <Activity className='size-3' />
-                                        {node.probe_server}
-                                      </Badge>
-                                    )}
-                                  </div>
-                                )}
-                                <span className='text-muted-foreground min-w-0 flex-1 truncate font-mono'>
-                                  {getNodeServerAddress(node)}
-                                </span>
-                              </div>
-                            </div>
-                          ),
-                          fields: [],
-                        }}
-                      />
-
-                      {filteredNodes.length > 0 && (
-                        <div className='flex flex-col gap-3 border-t pt-3 sm:flex-row sm:items-center sm:justify-between'>
-                          <span className='text-muted-foreground text-sm'>
-                            第 {nodeListPage}/{nodeListTotalPages} 页 · 共{' '}
-                            {filteredNodes.length} 个
-                          </span>
+                      </span>
+                      <div className='flex flex-wrap items-center gap-2'>
+                        <span>每页</span>
+                        <Select
+                          value={String(nodeListPageSize)}
+                          onValueChange={(v) => {
+                            setNodeListPageSize(Number(v))
+                            setNodeListPage(1)
+                          }}
+                        >
+                          <SelectTrigger className='h-8 w-[96px]'>
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {[20, 50, 100, 200].map((size) => (
+                              <SelectItem key={size} value={String(size)}>
+                                {size}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                        {filteredNodes.length > 0 && (
                           <div className='flex flex-wrap items-center gap-1'>
                             <Button
                               type='button'
@@ -2805,14 +2584,14 @@ export function GeneratorView() {
                             ).map((page, idx) =>
                               page === '...' ? (
                                 <span
-                                  key={`ellipsis-${idx}`}
+                                  key={`top-ellipsis-${idx}`}
                                   className='text-muted-foreground px-1'
                                 >
                                   ...
                                 </span>
                               ) : (
                                 <Button
-                                  key={page}
+                                  key={`top-${page}`}
                                   type='button'
                                   variant={
                                     page === nodeListPage
@@ -2858,868 +2637,1082 @@ export function GeneratorView() {
                               <ChevronsRight className='h-4 w-4' />
                             </Button>
                           </div>
-                        </div>
-                      )}
-                    </>
-                  )}
-                </CardContent>
-              </Card>
-
-              {/* 步骤 2：规则配置 */}
-              <Card id='generator-step-rules' className='scroll-mt-24'>
-                <CardHeader className='pb-3'>
-                  <CardTitle className='text-base'>规则配置</CardTitle>
-                  <CardDescription>选择分流规则模式或预设模板</CardDescription>
-                </CardHeader>
-                <CardContent className='space-y-4'>
-                  {/* 规则模式选择 */}
-                  <div className='space-y-2'>
-                    <Label>规则模式</Label>
-                    <div className='grid grid-cols-2 gap-3'>
-                      <Button
-                        type='button'
-                        variant={ruleMode === 'custom' ? 'default' : 'outline'}
-                        onClick={() => {
-                          setRuleMode('custom')
-                          setInlineValidationMessage(null)
-                        }}
-                      >
-                        自定义规则
-                      </Button>
-                      <Button
-                        type='button'
-                        variant={
-                          ruleMode === 'template' ? 'default' : 'outline'
-                        }
-                        onClick={() => {
-                          setRuleMode('template')
-                          setInlineValidationMessage(null)
-                        }}
-                      >
-                        使用模板
-                      </Button>
-                    </div>
-                  </div>
-
-                  {/* 自定义规则模式 */}
-                  {ruleMode === 'custom' && (
-                    <div className='space-y-3'>
-                      <RuleSelector
-                        ruleSet={ruleSet}
-                        onRuleSetChange={setRuleSet}
-                        selectedCategories={selectedCategories}
-                        onCategoriesChange={setSelectedCategories}
-                      />
-
-                      <Collapsible
-                        open={customRulesOpen}
-                        onOpenChange={setCustomRulesOpen}
-                      >
-                        <div className='bg-muted/30 rounded-lg border'>
-                          <CollapsibleTrigger asChild>
-                            <Button
-                              type='button'
-                              variant='ghost'
-                              className='flex h-auto w-full items-center justify-between px-3.5 py-2.5 text-sm font-medium'
-                              aria-label={
-                                customRulesOpen
-                                  ? '收起自定义规则编辑器'
-                                  : '展开自定义规则编辑器'
-                              }
-                            >
-                              <span>自定义规则 ({customRules.length} 条)</span>
-                              {customRulesOpen ? (
-                                <ChevronUp className='text-muted-foreground h-4 w-4 shrink-0' />
-                              ) : (
-                                <ChevronDown className='text-muted-foreground h-4 w-4 shrink-0' />
-                              )}
-                            </Button>
-                          </CollapsibleTrigger>
-                          <CollapsibleContent className='border-t px-3.5 py-3'>
-                            <Suspense
-                              fallback={
-                                <Skeleton className='h-12 w-full rounded-md' />
-                              }
-                            >
-                              <CustomRulesEditor
-                                rules={customRules}
-                                onChange={setCustomRules}
-                              />
-                            </Suspense>
-                            <p className='text-muted-foreground text-xs'>
-                              系统级自定义分流规则会在生成配置时自动合并应用。
-                            </p>
-                          </CollapsibleContent>
-                        </div>
-                      </Collapsible>
-                    </div>
-                  )}
-
-                  {/* 模板模式（V1 / V2） */}
-                  {ruleMode === 'template' && !isV3Mode && (
-                    <div className='space-y-4'>
-                      <div className='space-y-1.5'>
-                        <Label htmlFor='template-select'>选择模板</Label>
-                        <p className='text-muted-foreground text-xs'>
-                          使用 ACL4SSR 规则模板生成配置，自动解析代理组和规则。
-                        </p>
+                        )}
                       </div>
+                    </div>
 
-                      {isTemplatesLoading ? (
-                        <div className='space-y-2' aria-busy='true'>
-                          <Skeleton className='h-9 w-full' />
-                          <Skeleton className='h-9 w-full' />
-                        </div>
-                      ) : isTemplatesError ? (
-                        <Alert variant='destructive'>
-                          <AlertCircle className='h-4 w-4' />
-                          <AlertTitle>加载模板列表失败</AlertTitle>
-                          <AlertDescription className='flex flex-wrap items-center justify-between gap-2'>
-                            <span>
-                              {getQueryErrorMessage(
-                                templatesError,
-                                '无法获取模板列表，请稍后重试。'
-                              )}
-                            </span>
-                            <Button
-                              type='button'
-                              variant='outline'
-                              size='sm'
-                              onClick={() => void refetchActiveTemplates()}
-                            >
-                              <RefreshCw className='mr-1.5 h-3.5 w-3.5' />
-                              重试
-                            </Button>
-                          </AlertDescription>
-                        </Alert>
-                      ) : (
-                        <div className='space-y-3'>
-                          <div className='flex gap-2'>
-                            <Select
-                              value={selectedTemplateUrl}
-                              onValueChange={(value) => {
-                                setSelectedTemplateUrl(value)
-                                setInlineValidationMessage(null)
-                              }}
-                            >
-                              <SelectTrigger
-                                id='template-select'
-                                className='flex-1'
+                    <DataTable
+                      data={paginatedNodes}
+                      getRowKey={(node) => node.id}
+                      emptyText='没有找到匹配的节点，请调整搜索词或筛选条件'
+                      containerClassName='max-h-[420px] overflow-y-auto'
+                      onRowClick={(node) => handleToggleNode(node.id)}
+                      rowClassName={(node) =>
+                        selectedNodeIds.has(node.id) ? 'bg-accent' : ''
+                      }
+                      columns={
+                        [
+                          {
+                            header: (
+                              <Checkbox
+                                aria-label='全选当前筛选节点'
+                                checked={allFilteredSelected}
+                                onCheckedChange={handleToggleAll}
+                              />
+                            ),
+                            cell: (node) => (
+                              <Checkbox
+                                aria-label={`选择节点 ${node.node_name}`}
+                                checked={selectedNodeIds.has(node.id)}
+                                onCheckedChange={() =>
+                                  handleToggleNode(node.id)
+                                }
+                              />
+                            ),
+                            width: '50px',
+                          },
+                          {
+                            header: '节点名称',
+                            cell: (node) => <Twemoji>{node.node_name}</Twemoji>,
+                            cellClassName: 'font-medium',
+                          },
+                          {
+                            header: '协议',
+                            cell: (node) => (
+                              <Badge
+                                variant='outline'
+                                className={getProtocolColor(node.protocol)}
                               >
-                                <SelectValue placeholder='请选择模板' />
-                              </SelectTrigger>
-                              <SelectContent>
-                                {allTemplates.map((template) => (
-                                  <SelectItem
-                                    key={template.name}
-                                    value={template.url}
+                                {node.protocol.toUpperCase()}
+                              </Badge>
+                            ),
+                            width: '100px',
+                          },
+                          {
+                            header: '服务器地址',
+                            cell: (node) => (
+                              <span className='font-mono text-sm'>
+                                {getNodeServerAddress(node)}
+                              </span>
+                            ),
+                            headerClassName: 'min-w-[150px]',
+                          },
+                          {
+                            header: '标签',
+                            cell: (node) => (
+                              <div className='flex flex-wrap gap-1'>
+                                {(node.tags?.length
+                                  ? node.tags
+                                  : node.tag
+                                    ? [node.tag]
+                                    : []
+                                ).map((t) => (
+                                  <Badge
+                                    key={t}
+                                    variant='secondary'
+                                    className='text-xs'
                                   >
-                                    {template.label}
-                                  </SelectItem>
+                                    {t}
+                                  </Badge>
                                 ))}
-                              </SelectContent>
-                            </Select>
-                            <Button
-                              type='button'
-                              variant='outline'
-                              size='icon'
-                              onClick={handlePreviewSelectedSource}
-                              disabled={!selectedTemplateUrl}
-                              title='查看源文件'
-                              aria-label='查看模板源文件'
-                            >
-                              <FileText className='h-4 w-4' />
-                            </Button>
-                            {useNewTemplateSystem ? (
-                              <Button
-                                type='button'
-                                variant='outline'
-                                size='icon'
-                                onClick={() =>
-                                  setTemplateManageDialogOpen(true)
+                                {node.probe_server && (
+                                  <Badge
+                                    variant='secondary'
+                                    className='flex items-center gap-1 text-xs'
+                                  >
+                                    <Activity className='size-3' />
+                                    {node.probe_server}
+                                  </Badge>
+                                )}
+                              </div>
+                            ),
+                            width: '100px',
+                          },
+                        ] as DataTableColumn<SavedNode>[]
+                      }
+                      mobileCard={{
+                        header: (node) => (
+                          <div className='space-y-1'>
+                            <div className='flex items-center gap-2'>
+                              <Checkbox
+                                className='hidden shrink-0 md:flex'
+                                checked={selectedNodeIds.has(node.id)}
+                                onCheckedChange={() =>
+                                  handleToggleNode(node.id)
                                 }
-                                title='模板管理'
-                                aria-label='打开模板管理'
-                              >
-                                <Settings className='h-4 w-4' />
-                              </Button>
-                            ) : (
-                              <Button
-                                type='button'
+                              />
+                              <Badge
                                 variant='outline'
-                                size='icon'
-                                onClick={() =>
-                                  setOldTemplateManageDialogOpen(true)
-                                }
-                                title='模板管理'
-                                aria-label='打开模板管理'
+                                className={`shrink-0 ${getProtocolColor(node.protocol)}`}
                               >
-                                <Settings className='h-4 w-4' />
-                              </Button>
-                            )}
+                                {node.protocol.toUpperCase()}
+                              </Badge>
+                              <div className='min-w-0 flex-1 truncate text-sm font-medium'>
+                                <Twemoji>{node.node_name}</Twemoji>
+                              </div>
+                            </div>
+                            <div className='flex items-center gap-2 text-xs'>
+                              {(node.tags?.length ||
+                                node.tag ||
+                                node.probe_server) && (
+                                <div className='flex shrink-0 items-center gap-1'>
+                                  {(node.tags?.length
+                                    ? node.tags
+                                    : node.tag
+                                      ? [node.tag]
+                                      : []
+                                  ).map((t) => (
+                                    <Badge
+                                      key={t}
+                                      variant='secondary'
+                                      className='text-xs'
+                                    >
+                                      {t}
+                                    </Badge>
+                                  ))}
+                                  {node.probe_server && (
+                                    <Badge
+                                      variant='secondary'
+                                      className='flex items-center gap-1 text-xs'
+                                    >
+                                      <Activity className='size-3' />
+                                      {node.probe_server}
+                                    </Badge>
+                                  )}
+                                </div>
+                              )}
+                              <span className='text-muted-foreground min-w-0 flex-1 truncate font-mono'>
+                                {getNodeServerAddress(node)}
+                              </span>
+                            </div>
                           </div>
-                          {!canGenerateOrLoad && (
-                            <p className='text-muted-foreground text-xs'>
-                              {selectedNodeIds.size === 0
-                                ? '请先在步骤 1 选择至少一个节点后再加载模板。'
-                                : '请先选择一个规则模板。'}
-                            </p>
-                          )}
+                        ),
+                        fields: [],
+                      }}
+                    />
+
+                    {filteredNodes.length > 0 && (
+                      <div className='flex flex-col gap-3 border-t pt-3 sm:flex-row sm:items-center sm:justify-between'>
+                        <span className='text-muted-foreground text-sm'>
+                          第 {nodeListPage}/{nodeListTotalPages} 页 · 共{' '}
+                          {filteredNodes.length} 个
+                        </span>
+                        <div className='flex flex-wrap items-center gap-1'>
                           <Button
                             type='button'
-                            className='w-full'
-                            onClick={handleLoadTemplate}
-                            disabled={loading || !canGenerateOrLoad}
+                            variant='outline'
+                            size='icon'
+                            className='h-8 w-8'
+                            disabled={nodeListPage <= 1}
+                            onClick={() => setNodeListPage(1)}
+                            title='第一页'
                           >
-                            {loading && (
-                              <Loader2 className='mr-2 h-4 w-4 animate-spin' />
-                            )}
-                            {loading ? '加载中...' : '加载模板'}
+                            <ChevronsLeft className='h-4 w-4' />
                           </Button>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* V3 模板模式 */}
-                  {ruleMode === 'template' && isV3Mode && (
-                    <div className='space-y-4'>
-                      <div className='space-y-1.5'>
-                        <Label htmlFor='v3-template-select'>选择 V3 模板</Label>
-                        <p className='text-muted-foreground text-xs'>
-                          使用 V3 模板生成配置，支持按标签筛选节点。
-                        </p>
-                      </div>
-
-                      {isV3TemplatesLoading ? (
-                        <div className='space-y-2' aria-busy='true'>
-                          <Skeleton className='h-9 w-full' />
-                          <Skeleton className='h-9 w-full' />
-                        </div>
-                      ) : isV3TemplatesError ? (
-                        <Alert variant='destructive'>
-                          <AlertCircle className='h-4 w-4' />
-                          <AlertTitle>加载 V3 模板列表失败</AlertTitle>
-                          <AlertDescription className='flex flex-wrap items-center justify-between gap-2'>
-                            <span>
-                              {getQueryErrorMessage(
-                                v3TemplatesError,
-                                '无法获取 V3 模板列表，请稍后重试。'
-                              )}
-                            </span>
-                            <Button
-                              type='button'
-                              variant='outline'
-                              size='sm'
-                              onClick={() => void refetchV3Templates()}
-                            >
-                              <RefreshCw className='mr-1.5 h-3.5 w-3.5' />
-                              重试
-                            </Button>
-                          </AlertDescription>
-                        </Alert>
-                      ) : (
-                        <>
-                          <Select
-                            value={selectedV3Template}
-                            onValueChange={(value) => {
-                              setSelectedV3Template(value)
-                              setInlineValidationMessage(null)
-                            }}
+                          <Button
+                            type='button'
+                            variant='outline'
+                            size='icon'
+                            className='h-8 w-8'
+                            disabled={nodeListPage <= 1}
+                            onClick={() =>
+                              setNodeListPage((p) => Math.max(1, p - 1))
+                            }
+                            title='上一页'
                           >
-                            <SelectTrigger id='v3-template-select'>
-                              <SelectValue placeholder='请选择 V3 模板' />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {v3Templates.map((template) => (
-                                <SelectItem
-                                  key={template.filename}
-                                  value={template.filename}
+                            <ChevronLeft className='h-4 w-4' />
+                          </Button>
+                          {getPageNumbers(nodeListPage, nodeListTotalPages).map(
+                            (page, idx) =>
+                              page === '...' ? (
+                                <span
+                                  key={`ellipsis-${idx}`}
+                                  className='text-muted-foreground px-1'
                                 >
-                                  {template.name}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-
-                          {/* 选择模板后显示标签选择 */}
-                          {selectedV3Template && (
-                            <div className='space-y-2'>
-                              <Label>选择节点标签</Label>
-                              <p className='text-muted-foreground text-xs'>
-                                选择要包含在订阅中的节点标签（已选择{' '}
-                                {selectedV3Tags.length} 个）
-                              </p>
-                              <div className='flex flex-wrap gap-2'>
+                                  ...
+                                </span>
+                              ) : (
                                 <Button
+                                  key={page}
                                   type='button'
                                   variant={
-                                    selectedV3Tags.length === 0
+                                    page === nodeListPage
                                       ? 'default'
                                       : 'outline'
                                   }
                                   size='sm'
-                                  onClick={() => setSelectedV3Tags([])}
+                                  className='h-8 min-w-8 px-2'
+                                  onClick={() =>
+                                    setNodeListPage(page as number)
+                                  }
                                 >
-                                  全部节点
+                                  {page}
                                 </Button>
-                                {tags.map((tag) => {
-                                  const isSelected =
-                                    selectedV3Tags.includes(tag)
-                                  const count = sortedEnabledNodes.filter((n) =>
-                                    (n.tags?.length
-                                      ? n.tags
-                                      : [n.tag]
-                                    ).includes(tag)
-                                  ).length
-                                  return (
-                                    <Button
-                                      key={tag}
-                                      type='button'
-                                      variant={
-                                        isSelected ? 'default' : 'outline'
-                                      }
-                                      size='sm'
-                                      onClick={() => {
-                                        if (isSelected) {
-                                          setSelectedV3Tags((prev) =>
-                                            prev.filter((t) => t !== tag)
-                                          )
-                                        } else {
-                                          setSelectedV3Tags((prev) => [
-                                            ...prev,
-                                            tag,
-                                          ])
-                                        }
-                                      }}
-                                    >
-                                      {tag} ({count})
-                                    </Button>
-                                  )
-                                })}
-                              </div>
-                            </div>
+                              )
                           )}
-
-                          {!selectedV3Template && (
-                            <p className='text-muted-foreground text-xs'>
-                              请先选择一个 V3 模板后再加载配置。
-                            </p>
-                          )}
-
                           <Button
                             type='button'
-                            className='w-full'
-                            onClick={handleLoadTemplate}
-                            disabled={loading || !selectedV3Template}
+                            variant='outline'
+                            size='icon'
+                            className='h-8 w-8'
+                            disabled={nodeListPage >= nodeListTotalPages}
+                            onClick={() =>
+                              setNodeListPage((p) =>
+                                Math.min(nodeListTotalPages, p + 1)
+                              )
+                            }
+                            title='下一页'
                           >
-                            {loading && (
-                              <Loader2 className='mr-2 h-4 w-4 animate-spin' />
-                            )}
-                            {loading ? '加载中...' : '加载模板'}
+                            <ChevronRight className='h-4 w-4' />
                           </Button>
-                        </>
-                      )}
-                    </div>
-                  )}
+                          <Button
+                            type='button'
+                            variant='outline'
+                            size='icon'
+                            className='h-8 w-8'
+                            disabled={nodeListPage >= nodeListTotalPages}
+                            onClick={() => setNodeListPage(nodeListTotalPages)}
+                            title='最后一页'
+                          >
+                            <ChevronsRight className='h-4 w-4' />
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )}
+              </CardContent>
+            </Card>
 
-                  {ruleMode === 'custom' && (
-                    <div className='space-y-2 pt-1'>
-                      {selectedNodeIds.size === 0 && (
-                        <p className='text-muted-foreground text-xs'>
-                          请先在步骤 1 选择至少一个节点后再生成订阅文件。
-                        </p>
-                      )}
-                      <div className='flex gap-2'>
+            {/* 步骤 2：规则配置 */}
+            <Card id='generator-step-rules' className='scroll-mt-24'>
+              <CardHeader className='pb-3'>
+                <CardTitle className='text-base'>规则配置</CardTitle>
+                <CardDescription>选择分流规则模式或预设模板</CardDescription>
+              </CardHeader>
+              <CardContent className='space-y-4'>
+                {/* 规则模式选择 */}
+                <div className='space-y-2'>
+                  <Label>规则模式</Label>
+                  <div className='grid grid-cols-2 gap-3'>
+                    <Button
+                      type='button'
+                      variant={ruleMode === 'custom' ? 'default' : 'outline'}
+                      onClick={() => {
+                        setRuleMode('custom')
+                        setInlineValidationMessage(null)
+                      }}
+                    >
+                      自定义规则
+                    </Button>
+                    <Button
+                      type='button'
+                      variant={ruleMode === 'template' ? 'default' : 'outline'}
+                      onClick={() => {
+                        setRuleMode('template')
+                        setInlineValidationMessage(null)
+                      }}
+                    >
+                      使用模板
+                    </Button>
+                  </div>
+                </div>
+
+                {/* 自定义规则模式 */}
+                {ruleMode === 'custom' && (
+                  <div className='space-y-3'>
+                    <RuleSelector
+                      ruleSet={ruleSet}
+                      onRuleSetChange={setRuleSet}
+                      selectedCategories={selectedCategories}
+                      onCategoriesChange={setSelectedCategories}
+                    />
+
+                    <Collapsible
+                      open={customRulesOpen}
+                      onOpenChange={setCustomRulesOpen}
+                    >
+                      <div className='bg-muted/30 rounded-lg border'>
+                        <CollapsibleTrigger asChild>
+                          <Button
+                            type='button'
+                            variant='ghost'
+                            className='flex h-auto w-full items-center justify-between px-3.5 py-2.5 text-sm font-medium'
+                            aria-label={
+                              customRulesOpen
+                                ? '收起自定义规则编辑器'
+                                : '展开自定义规则编辑器'
+                            }
+                          >
+                            <span>自定义规则 ({customRules.length} 条)</span>
+                            {customRulesOpen ? (
+                              <ChevronUp className='text-muted-foreground h-4 w-4 shrink-0' />
+                            ) : (
+                              <ChevronDown className='text-muted-foreground h-4 w-4 shrink-0' />
+                            )}
+                          </Button>
+                        </CollapsibleTrigger>
+                        <CollapsibleContent className='border-t px-3.5 py-3'>
+                          <Suspense
+                            fallback={
+                              <Skeleton className='h-12 w-full rounded-md' />
+                            }
+                          >
+                            <CustomRulesEditor
+                              rules={customRules}
+                              onChange={setCustomRules}
+                            />
+                          </Suspense>
+                          <p className='text-muted-foreground text-xs'>
+                            系统级自定义分流规则会在生成配置时自动合并应用。
+                          </p>
+                        </CollapsibleContent>
+                      </div>
+                    </Collapsible>
+                  </div>
+                )}
+
+                {/* 模板模式（V1 / V2） */}
+                {ruleMode === 'template' && !isV3Mode && (
+                  <div className='space-y-4'>
+                    <div className='space-y-1.5'>
+                      <Label htmlFor='template-select'>选择模板</Label>
+                      <p className='text-muted-foreground text-xs'>
+                        使用 ACL4SSR 规则模板生成配置，自动解析代理组和规则。
+                      </p>
+                    </div>
+
+                    {isTemplatesLoading ? (
+                      <div className='space-y-2' aria-busy='true'>
+                        <Skeleton className='h-9 w-full' />
+                        <Skeleton className='h-9 w-full' />
+                      </div>
+                    ) : isTemplatesError ? (
+                      <Alert variant='destructive'>
+                        <AlertCircle className='h-4 w-4' />
+                        <AlertTitle>加载模板列表失败</AlertTitle>
+                        <AlertDescription className='flex flex-wrap items-center justify-between gap-2'>
+                          <span>
+                            {getQueryErrorMessage(
+                              templatesError,
+                              '无法获取模板列表，请稍后重试。'
+                            )}
+                          </span>
+                          <Button
+                            type='button'
+                            variant='outline'
+                            size='sm'
+                            onClick={() => void refetchActiveTemplates()}
+                          >
+                            <RefreshCw className='mr-1.5 h-3.5 w-3.5' />
+                            重试
+                          </Button>
+                        </AlertDescription>
+                      </Alert>
+                    ) : (
+                      <div className='space-y-3'>
+                        <div className='flex gap-2'>
+                          <Select
+                            value={selectedTemplateUrl}
+                            onValueChange={(value) => {
+                              setSelectedTemplateUrl(value)
+                              setInlineValidationMessage(null)
+                            }}
+                          >
+                            <SelectTrigger
+                              id='template-select'
+                              className='flex-1'
+                            >
+                              <SelectValue placeholder='请选择模板' />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {allTemplates.map((template) => (
+                                <SelectItem
+                                  key={template.name}
+                                  value={template.url}
+                                >
+                                  {template.label}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                          <Button
+                            type='button'
+                            variant='outline'
+                            size='icon'
+                            onClick={handlePreviewSelectedSource}
+                            disabled={!selectedTemplateUrl}
+                            title='查看源文件'
+                            aria-label='查看模板源文件'
+                          >
+                            <FileText className='h-4 w-4' />
+                          </Button>
+                          <Button
+                            type='button'
+                            variant='outline'
+                            size='sm'
+                            className='shrink-0'
+                            asChild
+                          >
+                            <Link to='/templates-v3'>
+                              <FileStack className='mr-1.5 h-4 w-4' />
+                              管理模板
+                            </Link>
+                          </Button>
+                        </div>
+                        {!canGenerateOrLoad && (
+                          <p className='text-muted-foreground text-xs'>
+                            {selectedNodeIds.size === 0
+                              ? '请先在步骤 1 选择至少一个节点后再加载模板。'
+                              : '请先选择一个规则模板。'}
+                          </p>
+                        )}
                         <Button
                           type='button'
-                          onClick={handleGenerate}
-                          disabled={loading || selectedNodeIds.size === 0}
-                          className='flex-1'
+                          className='w-full'
+                          onClick={handleLoadTemplate}
+                          disabled={loading || !canGenerateOrLoad}
                         >
                           {loading && (
                             <Loader2 className='mr-2 h-4 w-4 animate-spin' />
                           )}
-                          {loading ? '生成中...' : '生成订阅文件'}
-                        </Button>
-                        <Button
-                          type='button'
-                          variant='outline'
-                          onClick={handleClear}
-                        >
-                          清空
+                          {loading ? '加载中...' : '加载模板'}
                         </Button>
                       </div>
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
+                    )}
+                  </div>
+                )}
 
-              {/* 步骤 3：生成与保存 */}
-              <div
-                id='generator-step-output'
-                ref={outputSectionRef}
-                tabIndex={-1}
-                className='scroll-mt-24 space-y-5 outline-none'
-              >
-                {enableProxyProvider &&
-                  (isProxyProvidersLoading ||
-                    isProxyProvidersError ||
-                    isUserTokenLoading ||
-                    isUserTokenError) && (
-                    <div className='space-y-2'>
-                      {(isProxyProvidersLoading || isUserTokenLoading) && (
-                        <Skeleton className='h-10 w-full rounded-lg' />
-                      )}
-                      {isProxyProvidersError && (
-                        <Alert variant='destructive'>
-                          <AlertCircle className='h-4 w-4' />
-                          <AlertTitle>加载代理集合配置失败</AlertTitle>
-                          <AlertDescription className='flex flex-wrap items-center justify-between gap-2'>
-                            <span>
-                              {getQueryErrorMessage(
-                                proxyProvidersError,
-                                '手动分组中的代理集合选项可能不完整。'
-                              )}
-                            </span>
-                            <Button
-                              type='button'
-                              variant='outline'
-                              size='sm'
-                              onClick={() => void refetchProxyProviders()}
-                            >
-                              <RefreshCw className='mr-1.5 h-3.5 w-3.5' />
-                              重试
-                            </Button>
-                          </AlertDescription>
-                        </Alert>
-                      )}
-                      {isUserTokenError && (
-                        <Alert variant='destructive'>
-                          <AlertCircle className='h-4 w-4' />
-                          <AlertTitle>加载订阅 Token 失败</AlertTitle>
-                          <AlertDescription className='flex flex-wrap items-center justify-between gap-2'>
-                            <span>
-                              {getQueryErrorMessage(
-                                userTokenError,
-                                '无法获取用户订阅 Token，代理集合链接可能缺少认证参数。'
-                              )}
-                            </span>
-                            <Button
-                              type='button'
-                              variant='outline'
-                              size='sm'
-                              onClick={() => void refetchUserToken()}
-                            >
-                              <RefreshCw className='mr-1.5 h-3.5 w-3.5' />
-                              重试
-                            </Button>
-                          </AlertDescription>
-                        </Alert>
-                      )}
+                {/* V3 模板模式 */}
+                {ruleMode === 'template' && isV3Mode && (
+                  <div className='space-y-4'>
+                    <div className='space-y-1.5'>
+                      <Label htmlFor='v3-template-select'>选择 V3 模板</Label>
+                      <p className='text-muted-foreground text-xs'>
+                        使用 V3 模板生成配置，支持按标签筛选节点。
+                      </p>
                     </div>
-                  )}
 
-                {clashConfig ? (
-                  <>
-                    <Card>
-                      <CardHeader>
-                        <div className='flex flex-col gap-2 md:flex-row md:items-center md:justify-between'>
-                          <div>
-                            <CardTitle className='text-base'>
-                              生成的 Clash 配置
-                            </CardTitle>
-                            <CardDescription>
-                              大配置默认虚拟滚动预览；编辑中的 YAML
-                              会在保存或分组时自动应用
-                            </CardDescription>
-                          </div>
-                          <ButtonGroup mode='responsive' hideIconOnMobile>
-                            {(!isV3Mode || ruleMode === 'custom') && (
-                              <>
-                                <Button
-                                  type='button'
-                                  variant='outline'
-                                  size='sm'
-                                  onClick={handleAutoGroupByRegion}
-                                >
-                                  <MapPin className='h-4 w-4' />
-                                  地域分组
-                                </Button>
-                                <Button
-                                  type='button'
-                                  variant='outline'
-                                  size='sm'
-                                  onClick={handleOpenGroupDialog}
-                                >
-                                  <Layers className='h-4 w-4' />
-                                  手动分组
-                                </Button>
-                              </>
+                    {isV3TemplatesLoading ? (
+                      <div className='space-y-2' aria-busy='true'>
+                        <Skeleton className='h-9 w-full' />
+                        <Skeleton className='h-9 w-full' />
+                      </div>
+                    ) : isV3TemplatesError ? (
+                      <Alert variant='destructive'>
+                        <AlertCircle className='h-4 w-4' />
+                        <AlertTitle>加载 V3 模板列表失败</AlertTitle>
+                        <AlertDescription className='flex flex-wrap items-center justify-between gap-2'>
+                          <span>
+                            {getQueryErrorMessage(
+                              v3TemplatesError,
+                              '无法获取 V3 模板列表，请稍后重试。'
                             )}
-                            <Button
-                              type='button'
-                              size='sm'
-                              onClick={handleOpenSaveDialog}
-                              disabled={!canSaveSubscription}
-                            >
-                              <Save className='h-4 w-4' />
-                              保存订阅
-                            </Button>
-                          </ButtonGroup>
-                        </div>
-                      </CardHeader>
-                      <CardContent>
-                        <Suspense
-                          fallback={
-                            <div className='text-muted-foreground flex h-[400px] items-center justify-center rounded-md border text-sm'>
-                              正在加载配置编辑器...
-                            </div>
-                          }
+                          </span>
+                          <Button
+                            type='button'
+                            variant='outline'
+                            size='sm'
+                            onClick={() => void refetchV3Templates()}
+                          >
+                            <RefreshCw className='mr-1.5 h-3.5 w-3.5' />
+                            重试
+                          </Button>
+                        </AlertDescription>
+                      </Alert>
+                    ) : (
+                      <>
+                        <Select
+                          value={selectedV3Template}
+                          onValueChange={(value) => {
+                            setSelectedV3Template(value)
+                            setInlineValidationMessage(null)
+                          }}
                         >
-                          <ClashConfigViewer
-                            ref={configViewerRef}
-                            value={clashConfig}
-                            onChange={setClashConfig}
-                            onDirtyChange={setHasUncommittedYamlDraft}
-                            height={400}
-                          />
-                        </Suspense>
-                        <div className='mt-4 flex flex-wrap justify-end gap-2'>
+                          <SelectTrigger id='v3-template-select'>
+                            <SelectValue placeholder='请选择 V3 模板' />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {v3Templates.map((template) => (
+                              <SelectItem
+                                key={template.filename}
+                                value={template.filename}
+                              >
+                                {template.name}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+
+                        {/* 选择模板后显示标签选择 */}
+                        {selectedV3Template && (
+                          <div className='space-y-2'>
+                            <Label>选择节点标签</Label>
+                            <p className='text-muted-foreground text-xs'>
+                              选择要包含在订阅中的节点标签（已选择{' '}
+                              {selectedV3Tags.length} 个）
+                            </p>
+                            <div className='flex flex-wrap gap-2'>
+                              <Button
+                                type='button'
+                                variant={
+                                  selectedV3Tags.length === 0
+                                    ? 'default'
+                                    : 'outline'
+                                }
+                                size='sm'
+                                onClick={() => setSelectedV3Tags([])}
+                              >
+                                全部节点
+                              </Button>
+                              {tags.map((tag) => {
+                                const isSelected = selectedV3Tags.includes(tag)
+                                const count = sortedEnabledNodes.filter((n) =>
+                                  (n.tags?.length ? n.tags : [n.tag]).includes(
+                                    tag
+                                  )
+                                ).length
+                                return (
+                                  <Button
+                                    key={tag}
+                                    type='button'
+                                    variant={isSelected ? 'default' : 'outline'}
+                                    size='sm'
+                                    onClick={() => {
+                                      if (isSelected) {
+                                        setSelectedV3Tags((prev) =>
+                                          prev.filter((t) => t !== tag)
+                                        )
+                                      } else {
+                                        setSelectedV3Tags((prev) => [
+                                          ...prev,
+                                          tag,
+                                        ])
+                                      }
+                                    }}
+                                  >
+                                    {tag} ({count})
+                                  </Button>
+                                )
+                              })}
+                            </div>
+                          </div>
+                        )}
+
+                        {!selectedV3Template && (
+                          <p className='text-muted-foreground text-xs'>
+                            请先选择一个 V3 模板后再加载配置。
+                          </p>
+                        )}
+
+                        <Button
+                          type='button'
+                          className='w-full'
+                          onClick={handleLoadTemplate}
+                          disabled={loading || !selectedV3Template}
+                        >
+                          {loading && (
+                            <Loader2 className='mr-2 h-4 w-4 animate-spin' />
+                          )}
+                          {loading ? '加载中...' : '加载模板'}
+                        </Button>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {ruleMode === 'custom' && (
+                  <div className='space-y-2 pt-1'>
+                    {selectedNodeIds.size === 0 && (
+                      <p className='text-muted-foreground text-xs'>
+                        请先在步骤 1 选择至少一个节点后再生成订阅文件。
+                      </p>
+                    )}
+                    <div className='flex gap-2'>
+                      <Button
+                        type='button'
+                        onClick={handleGenerate}
+                        disabled={loading || selectedNodeIds.size === 0}
+                        className='flex-1'
+                      >
+                        {loading && (
+                          <Loader2 className='mr-2 h-4 w-4 animate-spin' />
+                        )}
+                        {loading ? '生成中...' : '生成订阅文件'}
+                      </Button>
+                      <Button
+                        type='button'
+                        variant='outline'
+                        onClick={handleClear}
+                      >
+                        清空
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+
+            {/* 步骤 3：生成与保存 */}
+            <div
+              id='generator-step-output'
+              ref={outputSectionRef}
+              tabIndex={-1}
+              className='scroll-mt-24 space-y-5 outline-none'
+            >
+              {enableProxyProvider &&
+                (isProxyProvidersLoading ||
+                  isProxyProvidersError ||
+                  isUserTokenLoading ||
+                  isUserTokenError) && (
+                  <div className='space-y-2'>
+                    {(isProxyProvidersLoading || isUserTokenLoading) && (
+                      <Skeleton className='h-10 w-full rounded-lg' />
+                    )}
+                    {isProxyProvidersError && (
+                      <Alert variant='destructive'>
+                        <AlertCircle className='h-4 w-4' />
+                        <AlertTitle>加载代理集合配置失败</AlertTitle>
+                        <AlertDescription className='flex flex-wrap items-center justify-between gap-2'>
+                          <span>
+                            {getQueryErrorMessage(
+                              proxyProvidersError,
+                              '手动分组中的代理集合选项可能不完整。'
+                            )}
+                          </span>
+                          <Button
+                            type='button'
+                            variant='outline'
+                            size='sm'
+                            onClick={() => void refetchProxyProviders()}
+                          >
+                            <RefreshCw className='mr-1.5 h-3.5 w-3.5' />
+                            重试
+                          </Button>
+                        </AlertDescription>
+                      </Alert>
+                    )}
+                    {isUserTokenError && (
+                      <Alert variant='destructive'>
+                        <AlertCircle className='h-4 w-4' />
+                        <AlertTitle>加载订阅 Token 失败</AlertTitle>
+                        <AlertDescription className='flex flex-wrap items-center justify-between gap-2'>
+                          <span>
+                            {getQueryErrorMessage(
+                              userTokenError,
+                              '无法获取用户订阅 Token，代理集合链接可能缺少认证参数。'
+                            )}
+                          </span>
+                          <Button
+                            type='button'
+                            variant='outline'
+                            size='sm'
+                            onClick={() => void refetchUserToken()}
+                          >
+                            <RefreshCw className='mr-1.5 h-3.5 w-3.5' />
+                            重试
+                          </Button>
+                        </AlertDescription>
+                      </Alert>
+                    )}
+                  </div>
+                )}
+
+              {clashConfig ? (
+                <>
+                  <Card>
+                    <CardHeader>
+                      <div className='flex flex-col gap-2 md:flex-row md:items-center md:justify-between'>
+                        <div>
+                          <CardTitle className='text-base'>
+                            生成的 Clash 配置
+                          </CardTitle>
+                          <CardDescription>
+                            大配置默认虚拟滚动预览；编辑中的 YAML
+                            会在保存或分组时自动应用
+                          </CardDescription>
+                        </div>
+                        <ButtonGroup mode='responsive' hideIconOnMobile>
                           {(!isV3Mode || ruleMode === 'custom') && (
                             <>
                               <Button
                                 type='button'
                                 variant='outline'
+                                size='sm'
                                 onClick={handleAutoGroupByRegion}
                               >
-                                <MapPin className='mr-2 h-4 w-4' />
+                                <MapPin className='h-4 w-4' />
                                 地域分组
                               </Button>
                               <Button
                                 type='button'
                                 variant='outline'
+                                size='sm'
                                 onClick={handleOpenGroupDialog}
                               >
-                                <Layers className='mr-2 h-4 w-4' />
+                                <Layers className='h-4 w-4' />
                                 手动分组
                               </Button>
                             </>
                           )}
                           <Button
                             type='button'
+                            size='sm'
                             onClick={handleOpenSaveDialog}
                             disabled={!canSaveSubscription}
                           >
-                            <Save className='mr-2 h-4 w-4' />
+                            <Save className='h-4 w-4' />
                             保存订阅
                           </Button>
-                        </div>
-                        <div className='bg-muted/50 mt-4 rounded-lg border p-4'>
-                          <h3 className='mb-2 text-sm font-semibold'>
-                            使用说明
-                          </h3>
-                          <ul className='text-muted-foreground space-y-1 text-xs sm:text-sm'>
-                            <li>
-                              • 点击「保存订阅」将当前配置保存为 Clash YAML
-                              订阅文件
-                            </li>
-                            <li>
-                              • 在「订阅链接」页面将订阅地址导入 Clash
-                              客户端即可使用
-                            </li>
-                            <li>• 支持 Clash、Clash Meta、Mihomo 等客户端</li>
-                          </ul>
-                        </div>
-                      </CardContent>
-                    </Card>
-
-                    <Card>
-                      <CardHeader>
-                        <CardTitle className='flex items-center gap-2 text-base'>
-                          <Activity className='h-4 w-4' />
-                          流量配置
-                        </CardTitle>
-                        <CardDescription>
-                          设置订阅的总流量上限和统计服务器（可选，保存订阅时生效）
-                        </CardDescription>
-                      </CardHeader>
-                      <CardContent className='space-y-4'>
-                        <p className='text-destructive text-xs'>
-                          请注意，妙妙屋不能管理节点的已用流量，已用流量来自探针的已用流量
-                        </p>
-                        <div className='space-y-2'>
-                          <Label htmlFor='traffic-limit-input'>
-                            总流量上限 (GB)
-                          </Label>
-                          <Input
-                            id='traffic-limit-input'
-                            type='number'
-                            min='0'
-                            step='0.01'
-                            placeholder='留空则跟随探针总流量'
-                            value={trafficLimit}
-                            onChange={(e) => setTrafficLimit(e.target.value)}
-                          />
-                          <p className='text-muted-foreground text-xs'>
-                            手动指定总流量上限，留空表示使用探针返回的总流量
-                          </p>
-                        </div>
-                        {isProbeConfigLoading ? (
-                          <div className='space-y-2' aria-busy='true'>
-                            <Skeleton className='h-4 w-24' />
-                            <div className='flex flex-wrap gap-2'>
-                              <Skeleton className='h-8 w-24' />
-                              <Skeleton className='h-8 w-24' />
-                            </div>
+                        </ButtonGroup>
+                      </div>
+                    </CardHeader>
+                    <CardContent>
+                      <Suspense
+                        fallback={
+                          <div className='text-muted-foreground flex h-[400px] items-center justify-center rounded-md border text-sm'>
+                            正在加载配置编辑器...
                           </div>
-                        ) : isProbeConfigError ? (
-                          <Alert variant='destructive'>
-                            <AlertCircle className='h-4 w-4' />
-                            <AlertTitle>加载探针服务器列表失败</AlertTitle>
-                            <AlertDescription className='flex flex-wrap items-center justify-between gap-2'>
-                              <span>
-                                {getQueryErrorMessage(
-                                  probeConfigError,
-                                  '无法获取探针统计服务器，请稍后重试。'
-                                )}
-                              </span>
-                              <Button
-                                type='button'
-                                variant='outline'
-                                size='sm'
-                                onClick={() => void refetchProbeConfig()}
-                              >
-                                <RefreshCw className='mr-1.5 h-3.5 w-3.5' />
-                                重试
-                              </Button>
-                            </AlertDescription>
-                          </Alert>
-                        ) : (
-                          probeServers.length > 0 && (
-                            <div className='space-y-2'>
-                              <Label>统计服务器</Label>
-                              <div className='flex flex-wrap gap-2'>
-                                {probeServers.map((server) => {
-                                  const isSelected = statsServerIds.includes(
-                                    server.server_id
-                                  )
-                                  return (
-                                    <Button
-                                      key={server.server_id}
-                                      type='button'
-                                      variant={
-                                        isSelected ? 'default' : 'outline'
-                                      }
-                                      size='sm'
-                                      onClick={() => {
-                                        setStatsServerIds((prev) =>
-                                          isSelected
-                                            ? prev.filter(
-                                                (id) => id !== server.server_id
-                                              )
-                                            : [...prev, server.server_id]
-                                        )
-                                      }}
-                                    >
-                                      {server.name}
-                                    </Button>
-                                  )
-                                })}
-                              </div>
-                              <p className='text-muted-foreground text-xs'>
-                                选择用于统计已用流量的探针服务器，不选则使用所有服务器
-                              </p>
-                            </div>
-                          )
+                        }
+                      >
+                        <ClashConfigViewer
+                          ref={configViewerRef}
+                          value={clashConfig}
+                          onChange={setClashConfig}
+                          onDirtyChange={setHasUncommittedYamlDraft}
+                          height={400}
+                        />
+                      </Suspense>
+                      <div className='mt-4 flex flex-wrap justify-end gap-2'>
+                        {(!isV3Mode || ruleMode === 'custom') && (
+                          <>
+                            <Button
+                              type='button'
+                              variant='outline'
+                              onClick={handleAutoGroupByRegion}
+                            >
+                              <MapPin className='mr-2 h-4 w-4' />
+                              地域分组
+                            </Button>
+                            <Button
+                              type='button'
+                              variant='outline'
+                              onClick={handleOpenGroupDialog}
+                            >
+                              <Layers className='mr-2 h-4 w-4' />
+                              手动分组
+                            </Button>
+                          </>
                         )}
-                      </CardContent>
-                    </Card>
-                  </>
-                ) : (
-                  <Card className='border-dashed'>
-                    <CardHeader className='pb-3'>
-                      <CardTitle className='text-base'>3. 生成与保存</CardTitle>
+                        <Button
+                          type='button'
+                          onClick={handleOpenSaveDialog}
+                          disabled={!canSaveSubscription}
+                        >
+                          <Save className='mr-2 h-4 w-4' />
+                          保存订阅
+                        </Button>
+                      </div>
+                      <div className='bg-muted/50 mt-4 rounded-lg border p-4'>
+                        <h3 className='mb-2 text-sm font-semibold'>使用说明</h3>
+                        <ul className='text-muted-foreground space-y-1 text-xs sm:text-sm'>
+                          <li>
+                            • 点击「保存订阅」将当前配置保存为 Clash YAML
+                            订阅文件
+                          </li>
+                          <li>
+                            • 在「订阅链接」页面将订阅地址导入 Clash
+                            客户端即可使用
+                          </li>
+                          <li>• 支持 Clash、Clash Meta、Mihomo 等客户端</li>
+                        </ul>
+                      </div>
+                    </CardContent>
+                  </Card>
+
+                  <Card>
+                    <CardHeader>
+                      <CardTitle className='flex items-center gap-2 text-base'>
+                        <Activity className='h-4 w-4' />
+                        流量配置
+                      </CardTitle>
                       <CardDescription>
-                        完成上方节点与规则配置后，点击「
-                        {ruleMode === 'custom' ? '生成订阅文件' : '加载模板'}
-                        」即可在此预览、编辑并保存 Clash 配置。
+                        设置订阅的总流量上限和统计服务器（可选，保存订阅时生效）
                       </CardDescription>
                     </CardHeader>
-                  </Card>
-                )}
-              </div>
-            </div>
-
-            {/* 右侧吸顶摘要与操作栏 */}
-            <aside
-              aria-label='配置摘要与操作'
-              className='lg:sticky lg:top-20 lg:col-span-4'
-            >
-              <Card>
-                <CardHeader className='border-b pb-3'>
-                  <CardTitle className='text-base'>配置摘要与操作</CardTitle>
-                </CardHeader>
-                <CardContent className='space-y-4 pt-4'>
-                  {/* 摘要信息 */}
-                  <div className='space-y-2.5 text-sm'>
-                    <div className='flex items-center justify-between gap-2'>
-                      <span className='text-muted-foreground'>已选节点:</span>
-                      <span className='text-right font-medium'>
-                        {selectedNodesSummary}
-                      </span>
-                    </div>
-                    <div className='flex items-center justify-between gap-2'>
-                      <span className='text-muted-foreground'>
-                        {ruleMode === 'custom' ? '规则预设:' : '所选模板:'}
-                      </span>
-                      <span className='truncate text-right font-medium'>
-                        {ruleSummaryLabel}
-                      </span>
-                    </div>
-                    <div className='flex items-center justify-between gap-2'>
-                      <span className='text-muted-foreground'>配置状态:</span>
-                      <span className='font-medium'>
-                        {clashConfig ? '已生成，可保存' : '待生成'}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* 内联就绪检查清单 */}
-                  <div className='bg-muted/40 space-y-2 rounded-lg border p-3'>
-                    <div className='flex items-center gap-2 text-xs font-medium'>
-                      {isStep1Complete ? (
-                        <Check className='h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400' />
-                      ) : (
-                        <AlertCircle className='h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400' />
-                      )}
-                      <span>
-                        {needsNodeSelection
-                          ? isStep1Complete
-                            ? `已选择 ${selectedNodeIds.size} 个可用节点`
-                            : '请先在步骤 1 选择至少一个节点'
-                          : 'V3 模板将按所选标签自动匹配节点'}
-                      </span>
-                    </div>
-                    <div className='flex items-center gap-2 text-xs font-medium'>
-                      {isTemplateReady ? (
-                        <Check className='h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400' />
-                      ) : (
-                        <AlertCircle className='h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400' />
-                      )}
-                      <span>
-                        {isTemplateReady
-                          ? '规则配置就绪'
-                          : isV3Mode
-                            ? '请先选择一个 V3 模板'
-                            : '请先选择一个规则模板'}
-                      </span>
-                    </div>
-                    {clashConfig && ruleMode === 'template' && isV1Mode && (
-                      <div className='flex items-center gap-2 text-xs font-medium'>
-                        {hasManuallyGrouped ? (
-                          <Check className='h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400' />
-                        ) : (
-                          <AlertCircle className='h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400' />
-                        )}
-                        <span>
-                          {hasManuallyGrouped
-                            ? '已完成 V1 手动分组'
-                            : '保存前需先执行手动分组'}
-                        </span>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* 未提交 YAML 草稿提示 */}
-                  {hasUncommittedYamlDraft && (
-                    <div
-                      role='status'
-                      className='space-y-1.5 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-200'
-                    >
-                      <p className='leading-relaxed'>
-                        YAML 编辑中有未提交更改，点击保存或分组将自动应用
+                    <CardContent className='space-y-4'>
+                      <p className='text-destructive text-xs'>
+                        请注意，妙妙屋不能管理节点的已用流量，已用流量来自探针的已用流量
                       </p>
-                      <button
-                        type='button'
-                        onClick={scrollToOutput}
-                        className='text-primary inline-flex items-center gap-1 font-medium hover:underline'
-                      >
-                        <span>预览 / 编辑 YAML</span>
-                        <ChevronRight className='h-3 w-3' />
-                      </button>
+                      <div className='space-y-2'>
+                        <Label htmlFor='traffic-limit-input'>
+                          总流量上限 (GB)
+                        </Label>
+                        <Input
+                          id='traffic-limit-input'
+                          type='number'
+                          min='0'
+                          step='0.01'
+                          placeholder='留空则跟随探针总流量'
+                          value={trafficLimit}
+                          onChange={(e) => setTrafficLimit(e.target.value)}
+                        />
+                        <p className='text-muted-foreground text-xs'>
+                          手动指定总流量上限，留空表示使用探针返回的总流量
+                        </p>
+                      </div>
+                      {isProbeConfigLoading ? (
+                        <div className='space-y-2' aria-busy='true'>
+                          <Skeleton className='h-4 w-24' />
+                          <div className='flex flex-wrap gap-2'>
+                            <Skeleton className='h-8 w-24' />
+                            <Skeleton className='h-8 w-24' />
+                          </div>
+                        </div>
+                      ) : isProbeConfigError ? (
+                        <Alert variant='destructive'>
+                          <AlertCircle className='h-4 w-4' />
+                          <AlertTitle>加载探针服务器列表失败</AlertTitle>
+                          <AlertDescription className='flex flex-wrap items-center justify-between gap-2'>
+                            <span>
+                              {getQueryErrorMessage(
+                                probeConfigError,
+                                '无法获取探针统计服务器，请稍后重试。'
+                              )}
+                            </span>
+                            <Button
+                              type='button'
+                              variant='outline'
+                              size='sm'
+                              onClick={() => void refetchProbeConfig()}
+                            >
+                              <RefreshCw className='mr-1.5 h-3.5 w-3.5' />
+                              重试
+                            </Button>
+                          </AlertDescription>
+                        </Alert>
+                      ) : (
+                        probeServers.length > 0 && (
+                          <div className='space-y-2'>
+                            <Label>统计服务器</Label>
+                            <div className='flex flex-wrap gap-2'>
+                              {probeServers.map((server) => {
+                                const isSelected = statsServerIds.includes(
+                                  server.server_id
+                                )
+                                return (
+                                  <Button
+                                    key={server.server_id}
+                                    type='button'
+                                    variant={isSelected ? 'default' : 'outline'}
+                                    size='sm'
+                                    onClick={() => {
+                                      setStatsServerIds((prev) =>
+                                        isSelected
+                                          ? prev.filter(
+                                              (id) => id !== server.server_id
+                                            )
+                                          : [...prev, server.server_id]
+                                      )
+                                    }}
+                                  >
+                                    {server.name}
+                                  </Button>
+                                )
+                              })}
+                            </div>
+                            <p className='text-muted-foreground text-xs'>
+                              选择用于统计已用流量的探针服务器，不选则使用所有服务器
+                            </p>
+                          </div>
+                        )
+                      )}
+                    </CardContent>
+                  </Card>
+                </>
+              ) : (
+                <Card className='border-dashed'>
+                  <CardHeader className='pb-3'>
+                    <CardTitle className='text-base'>3. 生成与保存</CardTitle>
+                    <CardDescription>
+                      完成上方节点与规则配置后，点击「
+                      {ruleMode === 'custom' ? '生成订阅文件' : '加载模板'}
+                      」即可在此预览、编辑并保存 Clash 配置。
+                    </CardDescription>
+                  </CardHeader>
+                </Card>
+              )}
+            </div>
+          </div>
+
+          {/* 右侧吸顶摘要与操作栏 */}
+          <aside
+            aria-label='配置摘要与操作'
+            className='lg:sticky lg:top-20 lg:col-span-4'
+          >
+            <Card>
+              <CardHeader className='border-b pb-3'>
+                <CardTitle className='text-base'>配置摘要与操作</CardTitle>
+              </CardHeader>
+              <CardContent className='space-y-4 pt-4'>
+                {/* 摘要信息 */}
+                <div className='space-y-2.5 text-sm'>
+                  <div className='flex items-center justify-between gap-2'>
+                    <span className='text-muted-foreground'>已选节点:</span>
+                    <span className='text-right font-medium'>
+                      {selectedNodesSummary}
+                    </span>
+                  </div>
+                  <div className='flex items-center justify-between gap-2'>
+                    <span className='text-muted-foreground'>
+                      {ruleMode === 'custom' ? '规则预设:' : '所选模板:'}
+                    </span>
+                    <span className='truncate text-right font-medium'>
+                      {ruleSummaryLabel}
+                    </span>
+                  </div>
+                  <div className='flex items-center justify-between gap-2'>
+                    <span className='text-muted-foreground'>配置状态:</span>
+                    <span className='font-medium'>
+                      {clashConfig ? '已生成，可保存' : '待生成'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* 内联就绪检查清单 */}
+                <div className='bg-muted/40 space-y-2 rounded-lg border p-3'>
+                  <div className='flex items-center gap-2 text-xs font-medium'>
+                    {isStep1Complete ? (
+                      <Check className='h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400' />
+                    ) : (
+                      <AlertCircle className='h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400' />
+                    )}
+                    <span>
+                      {needsNodeSelection
+                        ? isStep1Complete
+                          ? `已选择 ${selectedNodeIds.size} 个可用节点`
+                          : '请先在步骤 1 选择至少一个节点'
+                        : 'V3 模板将按所选标签自动匹配节点'}
+                    </span>
+                  </div>
+                  <div className='flex items-center gap-2 text-xs font-medium'>
+                    {isTemplateReady ? (
+                      <Check className='h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400' />
+                    ) : (
+                      <AlertCircle className='h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400' />
+                    )}
+                    <span>
+                      {isTemplateReady
+                        ? '规则配置就绪'
+                        : isV3Mode
+                          ? '请先选择一个 V3 模板'
+                          : '请先选择一个规则模板'}
+                    </span>
+                  </div>
+                  {clashConfig && ruleMode === 'template' && isV1Mode && (
+                    <div className='flex items-center gap-2 text-xs font-medium'>
+                      {hasManuallyGrouped ? (
+                        <Check className='h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400' />
+                      ) : (
+                        <AlertCircle className='h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400' />
+                      )}
+                      <span>
+                        {hasManuallyGrouped
+                          ? '已完成 V1 手动分组'
+                          : '保存前需先执行手动分组'}
+                      </span>
                     </div>
                   )}
+                </div>
 
-                  {/* 内联校验提示 */}
-                  {inlineValidationMessage && (
-                    <Alert variant='destructive' className='py-2.5'>
-                      <AlertCircle className='h-4 w-4' />
-                      <AlertDescription className='text-xs'>
-                        {inlineValidationMessage}
-                      </AlertDescription>
-                    </Alert>
-                  )}
-
-                  {/* 主操作按钮 */}
-                  <div className='space-y-2.5 pt-1'>
-                    <Button
+                {/* 未提交 YAML 草稿提示 */}
+                {hasUncommittedYamlDraft && (
+                  <div
+                    role='status'
+                    className='space-y-1.5 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-200'
+                  >
+                    <p className='leading-relaxed'>
+                      YAML 编辑中有未提交更改，点击保存或分组将自动应用
+                    </p>
+                    <button
                       type='button'
-                      className='w-full'
-                      onClick={handlePrimaryGenerateOrLoad}
-                      disabled={loading || !canGenerateOrLoad}
+                      onClick={scrollToOutput}
+                      className='text-primary inline-flex items-center gap-1 font-medium hover:underline'
                     >
-                      {loading && (
-                        <Loader2 className='mr-2 h-4 w-4 animate-spin' />
-                      )}
-                      {loading
-                        ? ruleMode === 'custom'
-                          ? '生成中...'
-                          : '加载中...'
-                        : ruleMode === 'custom'
-                          ? '生成订阅文件'
-                          : '加载模板'}
-                    </Button>
-                    <Button
-                      type='button'
-                      variant='outline'
-                      className='w-full'
-                      onClick={handleOpenSaveDialog}
-                      disabled={!canSaveSubscription}
-                    >
-                      <Save className='mr-2 h-4 w-4' />
-                      保存订阅
-                    </Button>
-
-                    {clashConfig && (!isV3Mode || ruleMode === 'custom') && (
-                      <div className='grid grid-cols-2 gap-2 pt-1'>
-                        <Button
-                          type='button'
-                          variant='outline'
-                          size='sm'
-                          onClick={handleAutoGroupByRegion}
-                        >
-                          <MapPin className='mr-1.5 h-3.5 w-3.5' />
-                          地域分组
-                        </Button>
-                        <Button
-                          type='button'
-                          variant='outline'
-                          size='sm'
-                          onClick={handleOpenGroupDialog}
-                        >
-                          <Layers className='mr-1.5 h-3.5 w-3.5' />
-                          手动分组
-                        </Button>
-                      </div>
-                    )}
+                      <span>预览 / 编辑 YAML</span>
+                      <ChevronRight className='h-3 w-3' />
+                    </button>
                   </div>
-                </CardContent>
-              </Card>
-            </aside>
-          </div>
+                )}
+
+                {/* 内联校验提示 */}
+                {inlineValidationMessage && (
+                  <Alert variant='destructive' className='py-2.5'>
+                    <AlertCircle className='h-4 w-4' />
+                    <AlertDescription className='text-xs'>
+                      {inlineValidationMessage}
+                    </AlertDescription>
+                  </Alert>
+                )}
+
+                {/* 主操作按钮 */}
+                <div className='space-y-2.5 pt-1'>
+                  <Button
+                    type='button'
+                    className='w-full'
+                    onClick={handlePrimaryGenerateOrLoad}
+                    disabled={loading || !canGenerateOrLoad}
+                  >
+                    {loading && (
+                      <Loader2 className='mr-2 h-4 w-4 animate-spin' />
+                    )}
+                    {loading
+                      ? ruleMode === 'custom'
+                        ? '生成中...'
+                        : '加载中...'
+                      : ruleMode === 'custom'
+                        ? '生成订阅文件'
+                        : '加载模板'}
+                  </Button>
+                  <Button
+                    type='button'
+                    variant='outline'
+                    className='w-full'
+                    onClick={handleOpenSaveDialog}
+                    disabled={!canSaveSubscription}
+                  >
+                    <Save className='mr-2 h-4 w-4' />
+                    保存订阅
+                  </Button>
+
+                  {clashConfig && (!isV3Mode || ruleMode === 'custom') && (
+                    <div className='grid grid-cols-2 gap-2 pt-1'>
+                      <Button
+                        type='button'
+                        variant='outline'
+                        size='sm'
+                        onClick={handleAutoGroupByRegion}
+                      >
+                        <MapPin className='mr-1.5 h-3.5 w-3.5' />
+                        地域分组
+                      </Button>
+                      <Button
+                        type='button'
+                        variant='outline'
+                        size='sm'
+                        onClick={handleOpenGroupDialog}
+                      >
+                        <Layers className='mr-1.5 h-3.5 w-3.5' />
+                        手动分组
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              </CardContent>
+            </Card>
+          </aside>
         </div>
-      </main>
+      </div>
 
       {/* 保存订阅对话框（懒加载） */}
       {saveDialogOpen && (
@@ -3799,17 +3792,6 @@ export function GeneratorView() {
         confirmLabel='确认替换'
       />
 
-      {/* 新模板管理对话框集合（懒加载） */}
-      {templateManageDialogOpen && (
-        <Suspense fallback={null}>
-          <V2TemplateDialogs
-            open={templateManageDialogOpen}
-            onOpenChange={setTemplateManageDialogOpen}
-            dbTemplates={dbTemplates}
-          />
-        </Suspense>
-      )}
-
       {/* 独立模板源文件预览对话框（懒加载） */}
       {isSourcePreviewDialogOpen && (
         <Suspense fallback={null}>
@@ -3824,19 +3806,18 @@ export function GeneratorView() {
           />
         </Suspense>
       )}
+    </>
+  )
 
-      {/* 旧模板管理对话框集合（懒加载） */}
-      {(oldTemplateManageDialogOpen || directEditOldTemplate !== null) && (
-        <Suspense fallback={null}>
-          <LegacyTemplateDialogs
-            manageOpen={oldTemplateManageDialogOpen}
-            onManageOpenChange={setOldTemplateManageDialogOpen}
-            oldTemplates={oldTemplates}
-            directEditFilename={directEditOldTemplate}
-            onDirectEditClose={() => setDirectEditOldTemplate(null)}
-          />
-        </Suspense>
-      )}
+  if (embedded) {
+    return dialogsAndContent
+  }
+
+  return (
+    <div className='bg-background flex min-h-screen flex-col'>
+      <main className='mx-auto w-full max-w-7xl px-4 py-8 pt-24 sm:px-6'>
+        {dialogsAndContent}
+      </main>
     </div>
   )
 }

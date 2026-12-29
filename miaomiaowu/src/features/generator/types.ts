@@ -1,20 +1,10 @@
 import type yaml from 'js-yaml'
 import type { ProxyConfig } from '@/lib/sublink/types'
-import type {
-  AdminNodeItem,
-  TemplateItem,
-} from '@/hooks/use-subscription-queries'
+import type { AdminNodeItem } from '@/hooks/use-subscription-queries'
 
 export type SavedNode = AdminNodeItem & {
   chain_proxy_node_id?: number | null
 }
-
-export type Template = TemplateItem
-
-export type TemplateFormData = Omit<
-  Template,
-  'id' | 'created_at' | 'updated_at'
->
 
 // YAML dump 配置：使用双引号风格
 export const YAML_DUMP_OPTIONS: yaml.DumpOptions = {
