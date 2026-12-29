@@ -1,0 +1,69 @@
+name: Verify
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: miaomiaowu/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: miaomiaowu
+        run: npm ci
+
+      - name: Run frontend lint
+        working-directory: miaomiaowu
+        run: npm run lint
+
+      - name: Run frontend format check
+        working-directory: miaomiaowu
+        run: npm run format:check
+
+      - name: Run knip (unused code check)
+        working-directory: miaomiaowu
+        run: npm run knip
+
+      - name: Build frontend
+        working-directory: miaomiaowu
+        run: npm run build
+
+      - name: Go mod verify
+        run: go mod verify
+
+      - name: Check Go formatting
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "The following Go files are not formatted with gofmt:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Go vet
+        run: go vet ./...
+
+      - name: Go test
+        run: go test -race ./...
+
+      - name: Go build
+        run: go build ./cmd/server

@@ -29,7 +29,7 @@ This sets `git config core.hooksPath .githooks` and ensures `.githooks/*` are ex
 
 ## Frontend Verification (`miaomiaowu/`)
 
-The `lint-and-test` job in `.github/workflows/build.yml` enforces all frontend quality checks as blocking gates. Run these commands from the `miaomiaowu/` directory to match `.github/workflows/ci.yml` and `.github/workflows/build.yml`:
+The shared reusable workflow `.github/workflows/_verify.yml` (called by `.github/workflows/ci.yml`, `.github/workflows/build.yml`, and `.github/workflows/docker-ghcr.yml`) enforces all frontend and Go quality checks as blocking gates. Run these commands from the `miaomiaowu/` directory to match `.github/workflows/_verify.yml`:
 
 ```bash
 cd miaomiaowu
@@ -56,7 +56,7 @@ gofmt -l .
 
 # Run static analysis, tests, and build
 go vet ./...
-go test ./...
+go test -race ./...
 go build ./cmd/server
 ```
 
