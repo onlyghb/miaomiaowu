@@ -21,7 +21,7 @@ This sets `git config core.hooksPath .githooks` and ensures `.githooks/*` are ex
   - Runs `scripts/check-no-binaries.sh --staged` to block compiled binaries or oversized files.
   - Runs `gofmt -l` on staged `.go` files and `go vet` on affected Go packages (creating a temporary `internal/web/dist/.pre-commit-placeholder` if `internal/web/dist` is empty/missing so `//go:embed dist/*` in `internal/web/handler.go` succeeds, then cleaning it up on exit).
   - Runs `npx eslint` on staged `.ts`/`.tsx` files and `npx prettier --check` on staged files inside `miaomiaowu/`.
-- `.githooks/post-commit`: Triggers `scripts/release.sh` automatically when a commit message contains `[release]`.
+- `.githooks/post-commit`: Does **not** trigger releases automatically; prints a reminder to run `bash scripts/release.sh` manually if a commit message contains `[release]`.
 
 ## Important Build Order Requirement
 
@@ -76,3 +76,27 @@ CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o b
 ```
 
 You can also run `bash build.sh` from the repository root to build the frontend and all three static binaries together (note that `build.sh` runs `npm install` only when `miaomiaowu/node_modules` is missing; run `npm ci` in `miaomiaowu/` when verifying exact lockfile parity).
+
+## Manual Release Workflow & Release Channels
+
+GitHub Releases are published exclusively by `.github/workflows/build.yml`:
+
+- **Stable channel (`v*` tags)**: Pushing a `v*` tag publishes a non-prerelease GitHub Release marked as `latest` (`/releases/latest`) with `checksums.txt` and build provenance attestations.
+- **Rolling channel (`main` branch)**: Pushes to `main` update the `latest-main` tag and publish a GitHub **prerelease** (`prerelease: true`, `make_latest: false`) so `/releases/latest` always remains on the latest verified `v*` release.
+- **In-app updater channel selection**: Controlled by `MMW_UPDATE_CHANNEL` (`stable` by default, querying `/releases/latest`; set `MMW_UPDATE_CHANNEL=rolling` to opt into `/releases/tags/latest-main`). Both channels enforce mandatory `checksums.txt` SHA-256 verification.
+
+To cut a new versioned release manually (after ensuring all verification checks pass on `main`):
+
+```bash
+# Default patch bump (or pass minor / major / explicit semver)
+bash scripts/release.sh
+# bash scripts/release.sh minor
+```
+
+`scripts/release.sh` validates the `<summary>更新日志</summary>` marker in `README.md`, bumps and syncs version files, updates the changelog, stages only the release files, creates a commit with `.githooks/pre-commit` active, tags `v<version>`, and pushes `main` and the tag so `.github/workflows/build.yml` builds and publishes the GitHub Release.
+
+When modifying shell scripts (`scripts/release.sh`, `.githooks/*`, `install.sh`, `quick-install.sh`), also run shell syntax checks:
+
+```bash
+bash -n scripts/release.sh .githooks/post-commit install.sh quick-install.sh
+```

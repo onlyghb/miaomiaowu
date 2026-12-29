@@ -1,24 +1,49 @@
 #!/bin/bash
-# 自动发布脚本
-# 触发方式：commit message 包含 [release] 时由 post-commit hook 调用
-# 流程：bump version -> 更新 README changelog -> commit -> tag -> push -> 创建 GitHub Release
+# 手动发布脚本
+# 用法：bash scripts/release.sh [patch|minor|major|<version>]
+# 流程：校验 changelog 标记 -> bump version -> 更新 README changelog -> commit (含 pre-commit) -> tag -> push (由 GitHub Actions 创建 Release)
 
-set -e
+set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
 cd "$PROJECT_ROOT"
 
+resolve_github_repo() {
+  if [ -n "${GITHUB_REPO:-}" ]; then
+    echo "$GITHUB_REPO"
+    return
+  fi
+  local remote_url
+  remote_url="$(git remote get-url origin 2>/dev/null || true)"
+  if [[ "$remote_url" =~ github\.com[:/]([^/]+/[^/.]+)(\.git)?$ ]]; then
+    echo "${BASH_REMATCH[1]}"
+    return
+  fi
+  echo "onlyghb/miaomiaowu"
+}
+
+GITHUB_REPO="$(resolve_github_repo)"
+BUMP_TYPE="${1:-patch}"
+
+# 先校验 README.md 是否包含 changelog 插入标记，避免修改文件后再失败
+CHANGELOG_MARKER='<summary>更新日志</summary>'
+INSERT_LINE="$(grep -n -m 1 -F "$CHANGELOG_MARKER" "$PROJECT_ROOT/README.md" | cut -d: -f1 || true)"
+if [ -z "$INSERT_LINE" ]; then
+  echo "[ERROR] README.md 缺少 ${CHANGELOG_MARKER} 标记，无法更新 changelog" >&2
+  exit 1
+fi
+
 # 获取上一个 tag
-PREV_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
+PREV_TAG="$(git describe --tags --abbrev=0 2>/dev/null || true)"
 if [ -z "$PREV_TAG" ]; then
-  echo "[ERROR] 没有找到上一个 tag，无法生成 changelog"
+  echo "[ERROR] 没有找到上一个 tag，无法生成 changelog" >&2
   exit 1
 fi
 
 # 收集自上个 tag 以来的 commit messages（排除版本号 commit 和 merge commit）
 # 排除版本号 commit(v0.9.3)及其 revert(Revert "v0.9.3"):撤回一次发布再重发时,这两条都不该进 changelog
-COMMITS=$(git log "${PREV_TAG}..HEAD" --pretty=format:"- %s" --no-merges | grep -Ev '^- (v[0-9]|Revert "v[0-9])' || true)
+COMMITS="$(git log "${PREV_TAG}..HEAD" --pretty=format:"- %s" --no-merges | grep -Ev '^- (v[0-9]|Revert "v[0-9])' || true)"
 if [ -z "$COMMITS" ]; then
   echo "[SKIP] 没有新的 commit，跳过发布"
   exit 0
@@ -29,14 +54,10 @@ echo "$COMMITS"
 echo ""
 
 # 1. bump version
-echo "[1/5] 升级版本号..."
+echo "[1/4] 升级版本号..."
 cd "$PROJECT_ROOT/miaomiaowu"
-if [ -n "$1" ]; then
-  npm version "$1" --no-git-tag-version
-else
-  npm version patch --no-git-tag-version
-fi
-NEW_VERSION=$(node -p "require('./package.json').version")
+npm version "$BUMP_TYPE" --no-git-tag-version
+NEW_VERSION="$(node -p "require('./package.json').version")"
 cd "$PROJECT_ROOT"
 
 # 同步版本号到其他文件
@@ -45,17 +66,23 @@ bash scripts/sync-version.sh
 echo "  -> 新版本: v${NEW_VERSION}"
 
 # 2. 更新 README changelog
-echo "[2/5] 更新新 README changelog..."
-TODAY=$(date +%Y-%m-%d)
+echo "[2/4] 更新 README changelog..."
+TODAY="$(date +%Y-%m-%d)"
 
 # 生成 changelog 条目到临时文件
-TMPFILE=$(mktemp)
-echo "### v${NEW_VERSION} (${TODAY})" > "$TMPFILE"
-echo "$COMMITS" >> "$TMPFILE"
+TMPFILE="$(mktemp)"
+cleanup() {
+  rm -f "$TMPFILE" "$PROJECT_ROOT/README.md.tmp"
+}
+trap cleanup EXIT
+
+{
+  echo "### v${NEW_VERSION} (${TODAY})"
+  echo "$COMMITS"
+} > "$TMPFILE"
 
 # 找到插入点（<summary>更新日志</summary> 后的空行），在其后插入
-INSERT_LINE=$(grep -n '<summary>更新日志</summary>' "$PROJECT_ROOT/README.md" | head -1 | cut -d: -f1)
-INSERT_LINE=$((INSERT_LINE + 1))
+INSERT_LINE="$((INSERT_LINE + 1))"
 
 # 用 head/tail 拼接
 {
@@ -68,48 +95,31 @@ rm -f "$TMPFILE"
 
 echo "  -> README 已更新"
 
-# 3. commit + tag
-echo "[3/5] 创建 commit 和 tag..."
-git add -A
-git commit -m "v${NEW_VERSION}" --no-verify
+# 3. commit + tag（仅暂存版本与 changelog 相关文件，并运行 pre-commit 校验）
+echo "[3/4] 创建 commit 和 tag..."
+RELEASE_FILES=(
+  "miaomiaowu/package.json"
+  "internal/version/version.go"
+  "install.sh"
+  "quick-install.sh"
+  "README.md"
+)
+if [ -f "$PROJECT_ROOT/miaomiaowu/package-lock.json" ]; then
+  RELEASE_FILES+=("miaomiaowu/package-lock.json")
+fi
+
+git add -- "${RELEASE_FILES[@]}"
+git commit -m "v${NEW_VERSION}"
 git tag "v${NEW_VERSION}"
 
 echo "  -> tag: v${NEW_VERSION}"
 
-# 4. push
-echo "[4/5] 推送到远程..."
+# 4. push（由 .github/workflows/build.yml 唯一负责创建 GitHub Release）
+echo "[4/4] 推送到远程..."
 git push origin main
 git push origin "v${NEW_VERSION}"
 
-# 5. 创建 GitHub Release
-echo "[5/5] 创建 GitHub Release..."
-RELEASE_BODY="## 更新日志
-## [妙妙屋 & 妙妙屋 X 交流群 ✈️](https://t.me/miaomiaowux)
-
-### v${NEW_VERSION} (${TODAY})
-${COMMITS}
-
-## 静默模式（需要在系统管理手动开启）
-服务默认返回404，获取一次订阅后或重启后恢复15分钟正常访问
-登录频率限制为每个ip60分钟5次
-
-## 更新版本
-从 0.3.5 版本 开始，可以在网页端直接检查并更新应用。
-0.5.1版本修改了仓库地址，使用docker的需要修改镜像地址为
-\`ghcr.io/iluobei/miaomiaowu:latest\`
-
-## 操作方法：
-进入 「个人设置」 菜单 → 点击 「检查更新」 按钮 → 确认更新
-
-## 其他版本安装及更新方式查看文档 [妙妙屋文档](https://miaomiaowu.net/docs/update)"
-
-gh release create "v${NEW_VERSION}" \
-  --title "v${NEW_VERSION}" \
-  --notes "$RELEASE_BODY" \
-  --generate-notes \
-  --latest
-
 echo ""
-echo "=== 发布完成! v${NEW_VERSION} ==="
-echo "  Release: https://github.com/iluobei/miaomiaowu/releases/tag/v${NEW_VERSION}"
-echo "  GitHub Action 将自动打包二进制文件"
+echo "=== 发布标签已推送! v${NEW_VERSION} ==="
+echo "  Actions: https://github.com/${GITHUB_REPO}/actions"
+echo "  Release (由 GitHub Actions 自动创建): https://github.com/${GITHUB_REPO}/releases/tag/v${NEW_VERSION}"

@@ -7,12 +7,13 @@ set -e
 
 # 配置
 VERSION="v0.10.1"
-GITHUB_REPO="iluobei/miaomiaowu"
+GITHUB_REPO="${GITHUB_REPO:-onlyghb/miaomiaowu}"
 BINARY_NAME=""  # 将根据架构自动设置
 INSTALL_DIR="/usr/local/bin"
 SERVICE_NAME="mmw"
 DATA_DIR="/etc/mmw"
 CONFIG_DIR="/etc/mmw"
+DOWNLOAD_TMP_DIR=""
 
 # 颜色输出
 RED='\033[0;31m'
@@ -70,25 +71,93 @@ install_dependencies() {
     apt-get install -y wget curl systemd >/dev/null 2>&1
 }
 
-# 下载二进制文件
+cleanup_download_tmp() {
+    if [ -n "$DOWNLOAD_TMP_DIR" ] && [ -d "$DOWNLOAD_TMP_DIR" ]; then
+        rm -rf "$DOWNLOAD_TMP_DIR"
+    fi
+}
+trap cleanup_download_tmp EXIT
+
+# 校验已下载文件的 SHA-256
+verify_checksum() {
+    local binary_file="$1"
+    local checksum_file="$2"
+    local asset_name="$3"
+
+    if [ ! -s "$checksum_file" ]; then
+        echo_error "checksums.txt 缺失或为空，已中止安装"
+        exit 1
+    fi
+
+    local expected_hash
+    expected_hash=$(awk -v target="$asset_name" '
+        /^[[:space:]]*#/ || NF < 2 { next }
+        {
+            name = $2
+            sub(/^\*/, "", name)
+            sub(/^\.\//, "", name)
+            sub(/^.*\//, "", name)
+            if (name == target) {
+                print tolower($1)
+                exit
+            }
+        }
+    ' "$checksum_file")
+
+    if [[ ! "$expected_hash" =~ ^[0-9a-f]{64}$ ]]; then
+        echo_error "checksums.txt 中未找到 ${asset_name} 的有效 SHA-256 校验值，已中止安装"
+        exit 1
+    fi
+
+    local actual_hash
+    if command -v sha256sum >/dev/null 2>&1; then
+        actual_hash=$(sha256sum "$binary_file" | awk '{print tolower($1)}')
+    elif command -v shasum >/dev/null 2>&1; then
+        actual_hash=$(shasum -a 256 "$binary_file" | awk '{print tolower($1)}')
+    else
+        echo_error "未找到 sha256sum 或 shasum，无法校验文件完整性，已中止安装"
+        exit 1
+    fi
+
+    if [ "$actual_hash" != "$expected_hash" ]; then
+        echo_error "SHA-256 校验失败: 期望 ${expected_hash}，实际 ${actual_hash}"
+        exit 1
+    fi
+
+    echo_info "SHA-256 校验通过"
+}
+
+# 下载并校验二进制文件
 download_binary() {
     echo_info "下载 $SERVICE_NAME $VERSION..."
     DOWNLOAD_URL="https://github.com/${GITHUB_REPO}/releases/download/${VERSION}/${BINARY_NAME}"
+    CHECKSUM_URL="https://github.com/${GITHUB_REPO}/releases/download/${VERSION}/checksums.txt"
 
-    cd /tmp
-    if wget -q --show-progress "$DOWNLOAD_URL" -O "$BINARY_NAME"; then
-        echo_info "下载完成"
-    else
+    cleanup_download_tmp
+    DOWNLOAD_TMP_DIR=$(mktemp -d)
+
+    if ! wget -q --show-progress "$DOWNLOAD_URL" -O "${DOWNLOAD_TMP_DIR}/${BINARY_NAME}"; then
         echo_error "下载失败，请检查网络连接或版本号"
         exit 1
     fi
+
+    echo_info "下载并校验 checksums.txt..."
+    if ! wget -q "$CHECKSUM_URL" -O "${DOWNLOAD_TMP_DIR}/checksums.txt"; then
+        echo_error "下载 checksums.txt 失败，无法校验文件完整性，已中止安装"
+        exit 1
+    fi
+
+    verify_checksum "${DOWNLOAD_TMP_DIR}/${BINARY_NAME}" "${DOWNLOAD_TMP_DIR}/checksums.txt" "$BINARY_NAME"
+    echo_info "下载并校验完成"
 }
 
 # 安装二进制文件
 install_binary() {
     echo_info "安装二进制文件..."
-    chmod +x "/tmp/$BINARY_NAME"
-    mv "/tmp/$BINARY_NAME" "$INSTALL_DIR/$SERVICE_NAME"
+    chmod +x "${DOWNLOAD_TMP_DIR}/${BINARY_NAME}"
+    mv "${DOWNLOAD_TMP_DIR}/${BINARY_NAME}" "$INSTALL_DIR/$SERVICE_NAME"
+    cleanup_download_tmp
+    DOWNLOAD_TMP_DIR=""
     echo_info "已安装到 $INSTALL_DIR/$SERVICE_NAME"
 }
 

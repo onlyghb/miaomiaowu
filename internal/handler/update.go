@@ -49,6 +49,7 @@ type VersionInfo struct {
 	CurrentCommit    string `json:"current_commit,omitempty"`
 	CurrentBuildTime string `json:"current_build_time,omitempty"`
 	UpdateRepo       string `json:"update_repo"`
+	UpdateChannel    string `json:"update_channel,omitempty"`
 	ReleaseURL       string `json:"release_url"`
 }
 
@@ -61,6 +62,7 @@ type UpdateInfo struct {
 	LatestCommit      string `json:"latest_commit,omitempty"`
 	LatestTag         string `json:"latest_tag,omitempty"`
 	UpdateRepo        string `json:"update_repo"`
+	UpdateChannel     string `json:"update_channel,omitempty"`
 	HasUpdate         bool   `json:"has_update"`
 	ReleaseURL        string `json:"release_url"`
 	DownloadURL       string `json:"download_url"`
@@ -123,6 +125,7 @@ func NewVersionHandler() http.Handler {
 			CurrentCommit:    version.Commit,
 			CurrentBuildTime: version.BuildTime,
 			UpdateRepo:       repo,
+			UpdateChannel:    version.EffectiveUpdateChannel(),
 			ReleaseURL:       fmt.Sprintf("https://github.com/%s/releases", repo),
 		}
 
@@ -362,11 +365,21 @@ func NewUpdateApplySSEHandler() http.Handler {
 	})
 }
 
-// checkLatestVersion fetches the latest release info from the configured GitHub repository.
+func releaseAPIURL(apiBase, repo, channel string) string {
+	base := strings.TrimRight(apiBase, "/")
+	if version.NormalizeUpdateChannel(channel) == version.UpdateChannelRolling {
+		return fmt.Sprintf("%s/repos/%s/releases/tags/latest-main", base, repo)
+	}
+	return fmt.Sprintf("%s/repos/%s/releases/latest", base, repo)
+}
+
+// checkLatestVersion fetches the latest release info from the configured GitHub repository
+// according to the active update channel (stable -> /releases/latest, rolling -> /releases/tags/latest-main).
 func checkLatestVersion() (*UpdateInfo, error) {
 	repo := version.EffectiveUpdateRepo()
-	url := fmt.Sprintf("%s/repos/%s/releases/latest", strings.TrimRight(githubAPIBaseURL, "/"), repo)
-	logger.Debug("[系统更新] 检查更新", "repo", repo, "url", url)
+	channel := version.EffectiveUpdateChannel()
+	url := releaseAPIURL(githubAPIBaseURL, repo, channel)
+	logger.Debug("[系统更新] 检查更新", "repo", repo, "channel", channel, "url", url)
 
 	client := newUpdateHTTPClient(30 * time.Second)
 	req, err := http.NewRequest(http.MethodGet, url, nil)
@@ -424,6 +437,7 @@ func checkLatestVersion() (*UpdateInfo, error) {
 		LatestCommit:      latestCommit,
 		LatestTag:         release.TagName,
 		UpdateRepo:        repo,
+		UpdateChannel:     channel,
 		HasUpdate:         hasUpdate,
 		ReleaseURL:        releaseURL,
 		DownloadURL:       downloadURL,
