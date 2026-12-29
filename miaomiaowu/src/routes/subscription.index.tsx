@@ -1,12 +1,16 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { createFileRoute, redirect } from '@tanstack/react-router'
 import {
+  AlertCircle,
+  AlertTriangle,
+  Check,
   Copy,
   Download,
   Monitor,
   Network,
   QrCode,
+  RefreshCw,
   Smartphone,
 } from 'lucide-react'
 import { QRCodeCanvas } from 'qrcode.react'
@@ -18,6 +22,17 @@ import uriIcon from '@/assets/icons/uri-color.svg'
 import { useAuthStore } from '@/stores/auth-store'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -34,6 +49,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { Skeleton } from '@/components/ui/skeleton'
 import {
   Tooltip,
   TooltipContent,
@@ -153,15 +169,102 @@ function buildImportURL(
   return `clash://install-config?url=${encodeURIComponent(subscribeURL)}&name=${encodeURIComponent(name)}`
 }
 
+type QrTarget = {
+  url: string
+  name: string
+  formatLabel: string
+}
+
+type ExpiredCopyTarget = {
+  url: string
+  label: string
+  name: string
+  copyKey: string
+}
+
+function selectElementText(element: HTMLElement | null) {
+  if (!element || typeof window === 'undefined') return
+  const selection = window.getSelection()
+  if (!selection) return
+  const range = document.createRange()
+  range.selectNodeContents(element)
+  selection.removeAllRanges()
+  selection.addRange(range)
+}
+
+function SubscriptionCardSkeleton() {
+  return (
+    <Card className='flex flex-col justify-between'>
+      <CardHeader>
+        <div className='flex items-start gap-3'>
+          <Skeleton className='size-12 shrink-0 rounded-xl' />
+          <div className='min-w-0 flex-1 space-y-2'>
+            <Skeleton className='h-5 w-40' />
+            <Skeleton className='h-4 w-56' />
+          </div>
+        </div>
+      </CardHeader>
+      <CardContent className='space-y-4'>
+        <div className='flex items-center justify-end gap-2'>
+          <Skeleton className='h-5 w-16 rounded-full' />
+          <Skeleton className='h-4 w-28' />
+          <Skeleton className='h-5 w-10 rounded-full' />
+        </div>
+        <div className='flex flex-wrap gap-1.5'>
+          <Skeleton className='h-7 w-24 rounded-md' />
+          <Skeleton className='h-7 w-16 rounded-md' />
+          <Skeleton className='h-7 w-20 rounded-md' />
+          <Skeleton className='h-7 w-24 rounded-md' />
+        </div>
+        <Skeleton className='h-16 w-full rounded-lg' />
+        <Skeleton className='h-4 w-3/4' />
+        <div className='grid grid-cols-2 gap-2'>
+          <Skeleton className='h-8 w-full rounded-md' />
+          <Skeleton className='h-8 w-full rounded-md' />
+          <Skeleton className='h-8 w-full rounded-md' />
+          <Skeleton className='h-8 w-full rounded-md' />
+        </div>
+      </CardContent>
+    </Card>
+  )
+}
+
 function SubscriptionPage() {
   const { auth } = useAuthStore()
-  const [qrValue, setQrValue] = useState<string | null>(null)
+  const [qrTarget, setQrTarget] = useState<QrTarget | null>(null)
+  const [expiredCopyTarget, setExpiredCopyTarget] =
+    useState<ExpiredCopyTarget | null>(null)
+  const [copiedKey, setCopiedKey] = useState<string | null>(null)
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   // 每个订阅当前选中的格式,默认「自动识别」
   const [selectedFormats, setSelectedFormats] = useState<
     Record<number, string>
   >({})
 
-  const { data: subscribeFilesData } = useQuery({
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current)
+      }
+    }
+  }, [])
+
+  const clearCopiedState = (targetKey?: string) => {
+    if (targetKey && copiedKey !== targetKey) return
+    if (copyTimerRef.current) {
+      clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = null
+    }
+    setCopiedKey(null)
+  }
+
+  const {
+    data: subscribeFilesData,
+    isPending: isSubscriptionsPending,
+    isError: isSubscriptionsError,
+    isFetching: isSubscriptionsFetching,
+    refetch: refetchSubscriptions,
+  } = useQuery({
     queryKey: ['user-subscriptions'],
     queryFn: async () => {
       const response = await api.get('/api/subscriptions')
@@ -176,18 +279,27 @@ function SubscriptionPage() {
 
   const subscribeFiles = subscribeFilesData?.subscriptions ?? []
   const userShortCode = subscribeFilesData?.user_short_code ?? ''
+  const anyCardNeedsToken =
+    subscribeFilesData !== undefined &&
+    (!userShortCode ||
+      subscribeFiles.some(
+        (file) => !(file.custom_short_code || file.file_short_code)
+      ))
 
-  // 只有当订阅数据已加载且 userShortCode 为空时（短链接未启用）才需要获取 token
-  const { data: tokenData } = useQuery({
+  // 只有当订阅数据已加载且存在需要 token 鉴权的订阅时才获取 token
+  const {
+    data: tokenData,
+    isPending: isTokenPending,
+    isError: isTokenError,
+    isFetching: isTokenFetching,
+    refetch: refetchToken,
+  } = useQuery({
     queryKey: ['user-token'],
     queryFn: async () => {
       const response = await api.get('/api/user/token')
       return response.data as { token: string }
     },
-    enabled:
-      Boolean(auth.accessToken) &&
-      subscribeFilesData !== undefined &&
-      !userShortCode,
+    enabled: Boolean(auth.accessToken) && anyCardNeedsToken,
     staleTime: 5 * 60 * 1000,
   })
 
@@ -232,17 +344,51 @@ function SubscriptionPage() {
     return url.toString()
   }
 
-  const handleCopy = async (urlText: string, label: string) => {
+  const handleCopy = async (urlText: string, label: string, key: string) => {
+    let copied = false
     if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
       try {
         await navigator.clipboard.writeText(urlText)
-        toast.success(`${label}已复制`)
-        return
-      } catch (_) {
-        // fall through
+        copied = true
+      } catch {
+        // fall through to execCommand fallback
       }
     }
-    toast.error('复制失败(需要https)，请手动复制')
+
+    if (!copied && typeof document !== 'undefined') {
+      const textarea = document.createElement('textarea')
+      textarea.value = urlText
+      textarea.setAttribute('readonly', '')
+      textarea.style.position = 'fixed'
+      textarea.style.top = '-9999px'
+      textarea.style.left = '-9999px'
+      textarea.style.opacity = '0'
+      document.body.appendChild(textarea)
+      textarea.focus()
+      textarea.select()
+      try {
+        copied = document.execCommand('copy')
+      } catch {
+        copied = false
+      } finally {
+        document.body.removeChild(textarea)
+      }
+    }
+
+    if (copied) {
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current)
+      }
+      setCopiedKey(key)
+      copyTimerRef.current = setTimeout(() => {
+        setCopiedKey(null)
+        copyTimerRef.current = null
+      }, 2000)
+      toast.success(`${label}已复制`)
+      return
+    }
+
+    toast.error('复制失败，请点击链接全选后手动复制')
   }
 
   const pressable =
@@ -259,7 +405,35 @@ function SubscriptionPage() {
         </section>
 
         <section className='mt-8 grid grid-cols-1 gap-6 md:grid-cols-2'>
-          {subscribeFiles.length === 0 ? (
+          {isSubscriptionsPending ? (
+            <>
+              <SubscriptionCardSkeleton />
+              <SubscriptionCardSkeleton />
+            </>
+          ) : isSubscriptionsError ? (
+            <Alert variant='destructive' className='md:col-span-2'>
+              <AlertCircle />
+              <AlertTitle>加载订阅链接失败</AlertTitle>
+              <AlertDescription className='w-full sm:flex sm:items-center sm:justify-between sm:gap-4'>
+                <span>无法获取订阅列表，请检查网络连接后重试。</span>
+                <Button
+                  size='sm'
+                  variant='outline'
+                  className='mt-2 shrink-0 sm:mt-0'
+                  disabled={isSubscriptionsFetching}
+                  onClick={() => refetchSubscriptions()}
+                >
+                  <RefreshCw
+                    className={cn(
+                      'mr-2 size-4',
+                      isSubscriptionsFetching && 'animate-spin'
+                    )}
+                  />
+                  重试
+                </Button>
+              </AlertDescription>
+            </Alert>
+          ) : subscribeFiles.length === 0 ? (
             <Card className='w-full border-dashed shadow-none md:col-span-2'>
               <CardHeader>
                 <CardTitle>暂无可用订阅</CardTitle>
@@ -268,208 +442,451 @@ function SubscriptionPage() {
                 </CardDescription>
               </CardHeader>
             </Card>
-          ) : null}
+          ) : (
+            subscribeFiles.map((file) => {
+              const Icon = ICON_MAP[file.name] ?? QrCode
+              // 原样输出的订阅(非 Clash 配置)不做格式转换,只有一条原始链接
+              const format = file.raw_output
+                ? null
+                : (FORMATS.find((f) => f.key === selectedFormats[file.id]) ??
+                  FORMATS[0])
+              const fileCode = file.custom_short_code || file.file_short_code
+              const needsToken = !(fileCode && userShortCode)
+              const isTokenLoading = needsToken && isTokenPending
+              const hasTokenError =
+                needsToken && !isTokenPending && (isTokenError || !userToken)
+              const isUrlBlocked = isTokenLoading || hasTokenError
+              const isExpired = Boolean(
+                file.expire_at && new Date(file.expire_at) < new Date()
+              )
+              const subscribeURL = isUrlBlocked
+                ? ''
+                : buildSubscriptionURL(file, format?.t)
+              const updatedLabel = file.updated_at
+                ? dateFormatter.format(new Date(file.updated_at))
+                : null
+              const cardCopyKey = `card-${file.id}`
+              const isCopied = copiedKey === cardCopyKey
+              const copyLabel = format ? `${format.label}订阅链接` : '订阅链接'
+              const formatLabel = format ? format.label : '原始订阅'
+              const isQrDisabled = isExpired || isUrlBlocked
+              const isImportDisabled = isExpired || isUrlBlocked
 
-          {subscribeFiles.map((file) => {
-            const Icon = ICON_MAP[file.name] ?? QrCode
-            // 原样输出的订阅(非 Clash 配置)不做格式转换,只有一条原始链接
-            const format = file.raw_output
-              ? null
-              : (FORMATS.find((f) => f.key === selectedFormats[file.id]) ??
-                FORMATS[0])
-            const subscribeURL = buildSubscriptionURL(file, format?.t)
-            const updatedLabel = file.updated_at
-              ? dateFormatter.format(new Date(file.updated_at))
-              : null
-
-            return (
-              <Card key={file.id} className='flex flex-col justify-between'>
-                <CardHeader>
-                  <div className='flex items-start gap-3 overflow-hidden'>
-                    <button
-                      onClick={() => setQrValue(subscribeURL)}
-                      className='bg-primary/10 text-primary hover:bg-primary/20 flex size-12 shrink-0 cursor-pointer items-center justify-center rounded-xl transition-all hover:scale-110 active:scale-95'
-                      title='点击显示二维码'
-                    >
-                      <Icon className='size-6' />
-                    </button>
-                    <div className='min-w-0 flex-1 space-y-1 text-left'>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <CardTitle className='truncate text-lg'>
-                            {file.name}
-                          </CardTitle>
-                        </TooltipTrigger>
-                        <TooltipContent>{file.name}</TooltipContent>
-                      </Tooltip>
-                      <CardDescription>
-                        {file.description || '—'}
-                      </CardDescription>
-                    </div>
-                  </div>
-                </CardHeader>
-                <CardContent className='space-y-4'>
-                  <div className='flex flex-wrap items-center justify-end gap-2'>
-                    {file.expire_at ? (
-                      new Date(file.expire_at) < new Date() ? (
-                        <Badge variant='destructive'>已过期</Badge>
-                      ) : (
-                        <Badge variant='outline'>
-                          到期: {dateFormatter.format(new Date(file.expire_at))}
-                        </Badge>
-                      )
-                    ) : (
-                      <Badge
-                        variant='outline'
-                        className='text-muted-foreground'
+              return (
+                <Card
+                  key={file.id}
+                  className={cn(
+                    'flex flex-col justify-between transition-opacity',
+                    isExpired && 'opacity-75'
+                  )}
+                >
+                  <CardHeader>
+                    <div className='flex items-start gap-3 overflow-hidden'>
+                      <button
+                        type='button'
+                        disabled={isQrDisabled}
+                        onClick={() => {
+                          if (!isQrDisabled) {
+                            setQrTarget({
+                              url: subscribeURL,
+                              name: file.name,
+                              formatLabel,
+                            })
+                          }
+                        }}
+                        className={cn(
+                          'flex size-12 shrink-0 items-center justify-center rounded-xl transition-all',
+                          isQrDisabled
+                            ? 'bg-muted text-muted-foreground cursor-not-allowed'
+                            : 'bg-primary/10 text-primary hover:bg-primary/20 cursor-pointer hover:scale-110 active:scale-95'
+                        )}
+                        title={
+                          isExpired
+                            ? '订阅已过期，无法展示二维码'
+                            : isUrlBlocked
+                              ? '正在准备订阅凭证'
+                              : '点击显示二维码'
+                        }
                       >
-                        永久有效
-                      </Badge>
+                        <Icon className='size-6' />
+                      </button>
+                      <div className='min-w-0 flex-1 space-y-1 text-left'>
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <CardTitle className='truncate text-lg'>
+                              {file.name}
+                            </CardTitle>
+                          </TooltipTrigger>
+                          <TooltipContent>{file.name}</TooltipContent>
+                        </Tooltip>
+                        <CardDescription>
+                          {file.description || '—'}
+                        </CardDescription>
+                      </div>
+                    </div>
+                  </CardHeader>
+                  <CardContent className='space-y-4'>
+                    <div className='flex flex-wrap items-center justify-end gap-2'>
+                      {file.expire_at ? (
+                        isExpired ? (
+                          <Badge variant='destructive'>已过期</Badge>
+                        ) : (
+                          <Badge variant='outline'>
+                            到期:{' '}
+                            {dateFormatter.format(new Date(file.expire_at))}
+                          </Badge>
+                        )
+                      ) : (
+                        <Badge
+                          variant='outline'
+                          className='text-muted-foreground'
+                        >
+                          永久有效
+                        </Badge>
+                      )}
+                      {updatedLabel ? (
+                        <p className='text-muted-foreground text-xs'>
+                          {updatedLabel}
+                        </p>
+                      ) : null}
+                      {file.latest_version ? (
+                        <Badge variant='secondary' className='text-xs'>
+                          v{file.latest_version}
+                        </Badge>
+                      ) : null}
+                    </div>
+
+                    {isExpired ? (
+                      <Alert
+                        variant='destructive'
+                        className='bg-destructive/5 border-destructive/30 py-2.5'
+                      >
+                        <AlertTriangle />
+                        <AlertDescription className='text-xs'>
+                          该订阅已过期，服务端将拒绝拉取。请联系管理员续期。
+                        </AlertDescription>
+                      </Alert>
+                    ) : null}
+
+                    {format ? (
+                      <div
+                        className='flex flex-wrap gap-1.5'
+                        role='radiogroup'
+                        aria-label='订阅格式'
+                      >
+                        {FORMATS.map((f) => {
+                          const active = f.key === format.key
+                          return (
+                            <button
+                              key={f.key}
+                              type='button'
+                              role='radio'
+                              aria-checked={active}
+                              onClick={() => {
+                                clearCopiedState(cardCopyKey)
+                                setSelectedFormats((prev) => ({
+                                  ...prev,
+                                  [file.id]: f.key,
+                                }))
+                              }}
+                              className={cn(
+                                'inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors',
+                                active
+                                  ? 'border-primary bg-primary/10 text-primary'
+                                  : 'border-border text-muted-foreground hover:bg-muted hover:text-foreground'
+                              )}
+                            >
+                              <img src={f.icon} alt='' className='size-3.5' />
+                              {f.label}
+                              {f.key === 'auto' ? (
+                                <span className='text-[10px] opacity-70'>
+                                  推荐
+                                </span>
+                              ) : null}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    ) : null}
+
+                    {isTokenLoading ? (
+                      <div
+                        className='bg-muted/40 space-y-2 rounded-lg border p-3 shadow-inner'
+                        aria-label='正在加载订阅链接'
+                      >
+                        <Skeleton className='h-4 w-full' />
+                        <Skeleton className='h-4 w-2/3' />
+                      </div>
+                    ) : hasTokenError ? (
+                      <Alert variant='destructive' className='py-2.5'>
+                        <AlertCircle />
+                        <AlertTitle className='text-xs'>
+                          订阅凭证加载失败
+                        </AlertTitle>
+                        <AlertDescription className='mt-1 w-full text-xs sm:flex sm:items-center sm:justify-between sm:gap-2'>
+                          <span>
+                            无法获取鉴权 Token，暂不可复制或导入链接。
+                          </span>
+                          <Button
+                            size='sm'
+                            variant='outline'
+                            className='mt-2 h-7 shrink-0 px-2.5 text-xs sm:mt-0'
+                            disabled={isTokenFetching}
+                            onClick={() => refetchToken()}
+                          >
+                            <RefreshCw
+                              className={cn(
+                                'mr-1.5 size-3.5',
+                                isTokenFetching && 'animate-spin'
+                              )}
+                            />
+                            重试
+                          </Button>
+                        </AlertDescription>
+                      </Alert>
+                    ) : (
+                      <div
+                        onClick={(event) => {
+                          if (isExpired) return
+                          const codeEl =
+                            event.currentTarget.querySelector('code')
+                          selectElementText(codeEl)
+                        }}
+                        title={isExpired ? undefined : '点击全选订阅链接'}
+                        className={cn(
+                          'bg-muted/40 relative rounded-lg border p-3 font-mono text-xs break-all shadow-inner transition-colors sm:text-sm',
+                          isExpired
+                            ? 'text-muted-foreground opacity-70 select-none'
+                            : 'group hover:border-primary/50 cursor-pointer pt-6'
+                        )}
+                      >
+                        {!isExpired ? (
+                          <span className='text-muted-foreground group-hover:text-primary absolute top-1.5 right-2.5 font-sans text-[10px] transition-colors select-none'>
+                            点击全选
+                          </span>
+                        ) : null}
+                        <code
+                          className={cn(
+                            'block leading-relaxed',
+                            !isExpired && 'select-all'
+                          )}
+                        >
+                          {subscribeURL}
+                        </code>
+                      </div>
                     )}
-                    {updatedLabel ? (
-                      <p className='text-muted-foreground text-xs'>
-                        {updatedLabel}
+
+                    {format ? (
+                      <p className='text-muted-foreground text-xs leading-relaxed'>
+                        {format.hint}
                       </p>
                     ) : null}
-                    {file.latest_version ? (
-                      <Badge variant='secondary' className='text-xs'>
-                        v{file.latest_version}
-                      </Badge>
-                    ) : null}
-                  </div>
 
-                  {format ? (
-                    <div
-                      className='flex flex-wrap gap-1.5'
-                      role='radiogroup'
-                      aria-label='订阅格式'
-                    >
-                      {FORMATS.map((f) => {
-                        const active = f.key === format.key
-                        return (
-                          <button
-                            key={f.key}
-                            type='button'
-                            role='radio'
-                            aria-checked={active}
-                            onClick={() =>
-                              setSelectedFormats((prev) => ({
-                                ...prev,
-                                [file.id]: f.key,
-                              }))
-                            }
+                    <div className='grid grid-cols-2 gap-2'>
+                      <Button
+                        size='sm'
+                        variant={isExpired ? 'outline' : 'default'}
+                        disabled={isUrlBlocked}
+                        className={cn('w-full', !isUrlBlocked && pressable)}
+                        onClick={() => {
+                          if (isExpired) {
+                            setExpiredCopyTarget({
+                              url: subscribeURL,
+                              label: copyLabel,
+                              name: file.name,
+                              copyKey: cardCopyKey,
+                            })
+                            return
+                          }
+                          void handleCopy(subscribeURL, copyLabel, cardCopyKey)
+                        }}
+                      >
+                        {isCopied ? (
+                          <>
+                            <Check className='mr-2 size-4' />
+                            已复制
+                          </>
+                        ) : (
+                          <>
+                            <Copy className='mr-2 size-4' />
+                            复制链接
+                          </>
+                        )}
+                      </Button>
+                      <Button
+                        size='sm'
+                        variant='outline'
+                        disabled={isQrDisabled}
+                        className={cn('w-full', !isQrDisabled && pressable)}
+                        onClick={() =>
+                          setQrTarget({
+                            url: subscribeURL,
+                            name: file.name,
+                            formatLabel,
+                          })
+                        }
+                      >
+                        <QrCode className='mr-2 size-4' />
+                        二维码
+                      </Button>
+                      {format?.imports.map((target) =>
+                        isImportDisabled ? (
+                          <Button
+                            key={target}
+                            size='sm'
+                            variant='secondary'
+                            disabled
                             className={cn(
-                              'inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors',
-                              active
-                                ? 'border-primary bg-primary/10 text-primary'
-                                : 'border-border text-muted-foreground hover:bg-muted hover:text-foreground'
+                              'w-full',
+                              format.imports.length === 1 && 'col-span-2'
                             )}
                           >
-                            <img src={f.icon} alt='' className='size-3.5' />
-                            {f.label}
-                            {f.key === 'auto' ? (
-                              <span className='text-[10px] opacity-70'>
-                                推荐
-                              </span>
-                            ) : null}
-                          </button>
+                            <Download className='mr-2 size-4' />
+                            {IMPORT_LABELS[target]}
+                          </Button>
+                        ) : (
+                          <Button
+                            key={target}
+                            size='sm'
+                            variant='secondary'
+                            className={cn(
+                              'w-full',
+                              pressable,
+                              format.imports.length === 1 && 'col-span-2'
+                            )}
+                            asChild
+                          >
+                            <a
+                              href={buildImportURL(
+                                target,
+                                subscribeURL,
+                                file.name
+                              )}
+                            >
+                              <Download className='mr-2 size-4' />
+                              {IMPORT_LABELS[target]}
+                            </a>
+                          </Button>
                         )
-                      })}
+                      )}
                     </div>
-                  ) : null}
-
-                  <div className='bg-muted/40 rounded-lg border p-3 font-mono text-xs break-all shadow-inner sm:text-sm'>
-                    {subscribeURL}
-                  </div>
-                  {format ? (
-                    <p className='text-muted-foreground text-xs leading-relaxed'>
-                      {format.hint}
-                    </p>
-                  ) : null}
-
-                  <div className='grid grid-cols-2 gap-2'>
-                    <Button
-                      size='sm'
-                      className={cn('w-full', pressable)}
-                      onClick={() =>
-                        handleCopy(
-                          subscribeURL,
-                          format ? `${format.label}订阅链接` : '订阅链接'
-                        )
-                      }
-                    >
-                      <Copy className='mr-2 size-4' />
-                      复制链接
-                    </Button>
-                    <Button
-                      size='sm'
-                      variant='outline'
-                      className={cn('w-full', pressable)}
-                      onClick={() => setQrValue(subscribeURL)}
-                    >
-                      <QrCode className='mr-2 size-4' />
-                      二维码
-                    </Button>
-                    {format?.imports.map((target) => (
-                      <Button
-                        key={target}
-                        size='sm'
-                        variant='secondary'
-                        className={cn(
-                          'w-full',
-                          pressable,
-                          format.imports.length === 1 && 'col-span-2'
-                        )}
-                        asChild
-                      >
-                        <a
-                          href={buildImportURL(target, subscribeURL, file.name)}
-                        >
-                          <Download className='mr-2 size-4' />
-                          {IMPORT_LABELS[target]}
-                        </a>
-                      </Button>
-                    ))}
-                  </div>
-                </CardContent>
-              </Card>
-            )
-          })}
+                  </CardContent>
+                </Card>
+              )
+            })
+          )}
         </section>
       </main>
 
       <Dialog
-        open={Boolean(qrValue)}
+        open={Boolean(qrTarget)}
         onOpenChange={(open) => {
           if (!open) {
-            setQrValue(null)
+            clearCopiedState('qr-dialog')
+            setQrTarget(null)
           }
         }}
       >
         <DialogContent className='sm:max-w-sm'>
           <DialogHeader>
-            <DialogTitle>订阅二维码</DialogTitle>
+            <div className='flex flex-wrap items-center gap-2 pr-6'>
+              <DialogTitle className='truncate'>
+                {qrTarget?.name ?? '订阅二维码'}
+              </DialogTitle>
+              {qrTarget ? (
+                <Badge variant='secondary' className='shrink-0'>
+                  {qrTarget.formatLabel}
+                </Badge>
+              ) : null}
+            </div>
             <DialogDescription>
               使用手机扫描二维码快速导入订阅链接。
             </DialogDescription>
           </DialogHeader>
-          {qrValue ? (
+          {qrTarget ? (
             <div className='flex flex-col items-center gap-4'>
               <div className='rounded-xl border bg-white p-4 shadow-inner'>
                 <QRCodeCanvas
-                  value={qrValue}
+                  value={qrTarget.url}
                   size={220}
                   level='M'
                   includeMargin
                 />
               </div>
-              <div className='text-muted-foreground text-center font-mono text-xs break-all'>
-                {qrValue}
+              <div
+                onClick={(event) => {
+                  const codeEl = event.currentTarget.querySelector('code')
+                  selectElementText(codeEl)
+                }}
+                title='点击全选订阅链接'
+                className='bg-muted/40 group hover:border-primary/50 relative w-full cursor-pointer rounded-lg border p-3 pt-6 font-mono text-xs break-all shadow-inner transition-colors'
+              >
+                <span className='text-muted-foreground group-hover:text-primary absolute top-1.5 right-2.5 font-sans text-[10px] transition-colors select-none'>
+                  点击全选
+                </span>
+                <code className='text-foreground block leading-relaxed select-all'>
+                  {qrTarget.url}
+                </code>
               </div>
+              <Button
+                size='sm'
+                className={cn('w-full', pressable)}
+                onClick={() =>
+                  void handleCopy(
+                    qrTarget.url,
+                    `${qrTarget.name} (${qrTarget.formatLabel})`,
+                    'qr-dialog'
+                  )
+                }
+              >
+                {copiedKey === 'qr-dialog' ? (
+                  <>
+                    <Check className='mr-2 size-4' />
+                    已复制
+                  </>
+                ) : (
+                  <>
+                    <Copy className='mr-2 size-4' />
+                    复制链接
+                  </>
+                )}
+              </Button>
             </div>
           ) : null}
         </DialogContent>
       </Dialog>
+
+      <AlertDialog
+        open={Boolean(expiredCopyTarget)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setExpiredCopyTarget(null)
+          }
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>确认复制已过期的订阅链接？</AlertDialogTitle>
+            <AlertDialogDescription>
+              订阅「{expiredCopyTarget?.name}
+              」已过期，服务端将拒绝使用该链接拉取配置。建议先联系管理员续期；如果仍需排查或备份，可以继续复制。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>取消</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                if (!expiredCopyTarget) return
+                const target = expiredCopyTarget
+                setExpiredCopyTarget(null)
+                void handleCopy(target.url, target.label, target.copyKey)
+              }}
+            >
+              仍要复制
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }
