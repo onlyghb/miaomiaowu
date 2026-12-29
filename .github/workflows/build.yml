@@ -1,0 +1,249 @@
+name: Build and Release
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-and-release-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  lint-and-test:
+    name: Lint and Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+          cache: true
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: miaomiaowu/package-lock.json
+
+      - name: Go mod verify
+        run: go mod verify
+
+      - name: Go mod download
+        run: go mod download
+
+      - name: Check Go formatting
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "The following Go files are not formatted with gofmt:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Install frontend dependencies
+        run: |
+          cd miaomiaowu
+          npm ci
+
+      - name: Run frontend lint
+        run: |
+          cd miaomiaowu
+          npm run lint
+
+      - name: Run frontend format check
+        run: |
+          cd miaomiaowu
+          npm run format:check
+
+      - name: Run knip (unused code check)
+        run: |
+          cd miaomiaowu
+          npm run knip
+
+      - name: Build frontend
+        run: |
+          cd miaomiaowu
+          npm run build
+
+      - name: Go vet
+        run: go vet ./...
+
+      - name: Go test
+        run: go test ./...
+
+  build:
+    name: Build Binaries
+    needs: lint-and-test
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+            output: mmw-linux-amd64
+          - goos: linux
+            goarch: arm64
+            output: mmw-linux-arm64
+          - goos: windows
+            goarch: amd64
+            output: mmw-windows-amd64.exe
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+          cache: true
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: miaomiaowu/package-lock.json
+
+      - name: Install frontend dependencies
+        run: |
+          cd miaomiaowu
+          npm ci
+
+      - name: Build frontend
+        run: |
+          cd miaomiaowu
+          npm run build
+
+      - name: Build backend
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: 0
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            APP_VERSION="${GITHUB_REF_NAME#v}"
+          else
+            APP_VERSION="${GITHUB_REF_NAME}-${GITHUB_SHA:0:7}"
+          fi
+          APP_COMMIT="${GITHUB_SHA}"
+          APP_BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          APP_UPDATE_REPO="${{ github.repository }}"
+          LDFLAGS="-s -w"
+          LDFLAGS="${LDFLAGS} -X miaomiaowu/internal/version.Version=${APP_VERSION}"
+          LDFLAGS="${LDFLAGS} -X miaomiaowu/internal/version.Commit=${APP_COMMIT}"
+          LDFLAGS="${LDFLAGS} -X miaomiaowu/internal/version.BuildTime=${APP_BUILD_TIME}"
+          LDFLAGS="${LDFLAGS} -X miaomiaowu/internal/version.UpdateRepo=${APP_UPDATE_REPO}"
+          go build -trimpath -ldflags="${LDFLAGS}" -o build/${{ matrix.output }} ./cmd/server
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.output }}
+          path: build/${{ matrix.output }}
+          retention-days: 7
+
+  release:
+    name: Create Release
+    needs: build
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true # 这样可以直接把所有 artifact 下载到 release 文件夹
+
+      - name: Add executable permissions
+        run: |
+          chmod +x release/mmw-linux-amd64
+          chmod +x release/mmw-linux-arm64
+
+      - name: Create checksums
+        run: |
+          cd release
+          # 使用通配符更简洁
+          sha256sum mmw-* > checksums.txt
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            release/mmw-*
+            release/checksums.txt
+
+      - name: Prepare release metadata
+        run: |
+          BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            echo "RELEASE_TAG=${GITHUB_REF_NAME}" >> "$GITHUB_ENV"
+            echo "RELEASE_NAME=${GITHUB_REF_NAME}" >> "$GITHUB_ENV"
+            echo "GENERATE_RELEASE_NOTES=true" >> "$GITHUB_ENV"
+          else
+            echo "RELEASE_TAG=latest-main" >> "$GITHUB_ENV"
+            echo "RELEASE_NAME=latest-main (${GITHUB_SHA:0:7})" >> "$GITHUB_ENV"
+            echo "GENERATE_RELEASE_NOTES=false" >> "$GITHUB_ENV"
+            cat <<EOF > release/release-body.md
+          Automated rolling release from \`main\`.
+
+          - Commit: \`${GITHUB_SHA}\`
+          - Built at: \`${BUILD_TIME}\`
+          EOF
+            git tag -f latest-main "${GITHUB_SHA}"
+            git push origin -f refs/tags/latest-main
+          fi
+
+      - name: Create Tagged Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: ${{ env.RELEASE_NAME }}
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          make_latest: true
+          files: |
+            release/mmw-linux-amd64
+            release/mmw-linux-arm64
+            release/mmw-windows-amd64.exe
+            release/checksums.txt
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create Rolling Main Release
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: ${{ env.RELEASE_NAME }}
+          body_path: release/release-body.md
+          draft: false
+          prerelease: false
+          generate_release_notes: false
+          make_latest: true
+          files: |
+            release/mmw-linux-amd64
+            release/mmw-linux-arm64
+            release/mmw-windows-amd64.exe
+            release/checksums.txt
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
