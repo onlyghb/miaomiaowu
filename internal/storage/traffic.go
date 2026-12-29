@@ -540,7 +540,7 @@ CREATE TABLE IF NOT EXISTS user_tokens (
 	}
 
 	// Add user_short_code column to user_tokens table if it doesn't exist (3-character code)
-	if err := r.ensureUserTokenColumn("user_short_code", "TEXT NOT NULL DEFAULT ''"); err != nil {
+	if err := r.ensureTableColumn("user_tokens", "user_short_code", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
 
@@ -555,7 +555,7 @@ CREATE TABLE IF NOT EXISTS user_tokens (
 	}
 
 	// Add custom_user_short_code column to user_tokens table
-	if err := r.ensureUserTokenColumn("custom_user_short_code", "TEXT NOT NULL DEFAULT ''"); err != nil {
+	if err := r.ensureTableColumn("user_tokens", "custom_user_short_code", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
 	if _, err := r.db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_user_tokens_custom_user_short_code ON user_tokens(custom_user_short_code) WHERE custom_user_short_code != '';`); err != nil {
@@ -595,15 +595,15 @@ CREATE TABLE IF NOT EXISTS users (
 		return fmt.Errorf("migrate users: %w", err)
 	}
 
-	if err := r.ensureUserColumn("email", "TEXT"); err != nil {
+	if err := r.ensureTableColumn("users", "email", "TEXT"); err != nil {
 		return err
 	}
 
-	if err := r.ensureUserColumn("nickname", "TEXT"); err != nil {
+	if err := r.ensureTableColumn("users", "nickname", "TEXT"); err != nil {
 		return err
 	}
 
-	if err := r.ensureUserColumn("avatar_url", "TEXT"); err != nil {
+	if err := r.ensureTableColumn("users", "avatar_url", "TEXT"); err != nil {
 		return err
 	}
 
@@ -611,32 +611,32 @@ CREATE TABLE IF NOT EXISTS users (
 		return err
 	}
 
-	if err := r.ensureUserColumn("role", "TEXT NOT NULL DEFAULT 'user'"); err != nil {
+	if err := r.ensureTableColumn("users", "role", "TEXT NOT NULL DEFAULT 'user'"); err != nil {
 		return err
 	}
 
-	if err := r.ensureUserColumn("is_active", "INTEGER NOT NULL DEFAULT 1"); err != nil {
+	if err := r.ensureTableColumn("users", "is_active", "INTEGER NOT NULL DEFAULT 1"); err != nil {
 		return err
 	}
 
-	if err := r.ensureUserColumn("remark", "TEXT"); err != nil {
+	if err := r.ensureTableColumn("users", "remark", "TEXT"); err != nil {
 		return err
 	}
-	if err := r.ensureUserColumn("totp_secret", "TEXT NOT NULL DEFAULT ''"); err != nil {
+	if err := r.ensureTableColumn("users", "totp_secret", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
-	if err := r.ensureUserColumn("totp_enabled", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+	if err := r.ensureTableColumn("users", "totp_enabled", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
-	if err := r.ensureUserColumn("recovery_codes", "TEXT NOT NULL DEFAULT '[]'"); err != nil {
+	if err := r.ensureTableColumn("users", "recovery_codes", "TEXT NOT NULL DEFAULT '[]'"); err != nil {
 		return err
 	}
 	// 订阅获取开关(on / off),见 subscription_fetch.go。默认 on,存量用户补列后全部是开。
-	if err := r.ensureUserColumn("subscription_fetch", "TEXT NOT NULL DEFAULT 'on'"); err != nil {
+	if err := r.ensureTableColumn("users", "subscription_fetch", "TEXT NOT NULL DEFAULT 'on'"); err != nil {
 		return err
 	}
 	// 限时打开的到期时刻(unix 秒,0 = 不限时),#1497。
-	if err := r.ensureUserColumn("subscription_fetch_until", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+	if err := r.ensureTableColumn("users", "subscription_fetch_until", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
 
@@ -694,7 +694,7 @@ CREATE TABLE IF NOT EXISTS subscription_links (
 	}
 
 	// Add short_url column to subscription_links table if it doesn't exist
-	if err := r.ensureSubscriptionLinkColumn("short_url", "TEXT NOT NULL DEFAULT ''"); err != nil {
+	if err := r.ensureTableColumn("subscription_links", "short_url", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
 
@@ -770,48 +770,48 @@ CREATE INDEX IF NOT EXISTS idx_nodes_enabled ON nodes(enabled);
 	}
 
 	// Add tag column to existing nodes table if it doesn't exist
-	if err := r.ensureNodeColumn("tag", "TEXT NOT NULL DEFAULT '手动输入'"); err != nil {
+	if err := r.ensureTableColumn("nodes", "tag", "TEXT NOT NULL DEFAULT '手动输入'"); err != nil {
 		return err
 	}
 
 	// Add original_server column to existing nodes table if it doesn't exist
-	if err := r.ensureNodeColumn("original_server", "TEXT"); err != nil {
+	if err := r.ensureTableColumn("nodes", "original_server", "TEXT"); err != nil {
 		return err
 	}
 
 	// Add probe_server column to existing nodes table if it doesn't exist
-	if err := r.ensureNodeColumn("probe_server", "TEXT"); err != nil {
+	if err := r.ensureTableColumn("nodes", "probe_server", "TEXT"); err != nil {
 		return err
 	}
 
 	// Add tags column (JSON array) for multi-tag support
-	if err := r.ensureNodeColumn("tags", "TEXT NOT NULL DEFAULT '[]'"); err != nil {
+	if err := r.ensureTableColumn("nodes", "tags", "TEXT NOT NULL DEFAULT '[]'"); err != nil {
 		return err
 	}
 	// Migrate existing tag data to tags column
 	r.db.Exec(`UPDATE nodes SET tags = '["' || REPLACE(tag, '"', '\"') || '"]' WHERE (tags = '[]' OR tags = '') AND tag != '' AND tag IS NOT NULL`)
 
 	// Add chain_proxy_node_id column for chain proxy node reference
-	if err := r.ensureNodeColumn("chain_proxy_node_id", "INTEGER"); err != nil {
+	if err := r.ensureTableColumn("nodes", "chain_proxy_node_id", "INTEGER"); err != nil {
 		return err
 	}
 
 	// Migrate legacy chain proxy nodes: extract dialer-proxy from clash_config into chain_proxy_node_id
 	r.migrateChainProxyNodes()
 
-	if err := r.ensureNodeColumn("relay_group_name", "TEXT"); err != nil {
+	if err := r.ensureTableColumn("nodes", "relay_group_name", "TEXT"); err != nil {
 		return err
 	}
-	if err := r.ensureNodeColumn("relay_group_node_ids", "TEXT"); err != nil {
+	if err := r.ensureTableColumn("nodes", "relay_group_node_ids", "TEXT"); err != nil {
 		return err
 	}
 
 	// 外部节点连通性探测开关。默认 0:探测要起 mihomo 真连一次,不该对全部导入节点默认开。
-	if err := r.ensureNodeColumn("probe_enabled", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+	if err := r.ensureTableColumn("nodes", "probe_enabled", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
 	// 节点管理列表里「隐藏」:只影响管理页显示,不影响订阅 / 下发。默认 0。
-	if err := r.ensureNodeColumn("hidden", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+	if err := r.ensureTableColumn("nodes", "hidden", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
 
@@ -879,32 +879,32 @@ CREATE TABLE IF NOT EXISTS user_settings (
 	}
 
 	// Add match_rule column to user_settings table if it doesn't exist
-	if err := r.ensureUserSettingsColumn("match_rule", "TEXT NOT NULL DEFAULT 'node_name'"); err != nil {
+	if err := r.ensureTableColumn("user_settings", "match_rule", "TEXT NOT NULL DEFAULT 'node_name'"); err != nil {
 		return err
 	}
 
 	// Add cache_expire_minutes column to user_settings table if it doesn't exist
-	if err := r.ensureUserSettingsColumn("cache_expire_minutes", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+	if err := r.ensureTableColumn("user_settings", "cache_expire_minutes", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
 
 	// Add sync_traffic column to user_settings table if it doesn't exist
-	if err := r.ensureUserSettingsColumn("sync_traffic", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+	if err := r.ensureTableColumn("user_settings", "sync_traffic", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
 
 	// Add enable_probe_binding column to user_settings table if it doesn't exist
-	if err := r.ensureUserSettingsColumn("enable_probe_binding", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+	if err := r.ensureTableColumn("user_settings", "enable_probe_binding", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
 
 	// Add sync_scope column to user_settings table if it doesn't exist
-	if err := r.ensureUserSettingsColumn("sync_scope", "TEXT NOT NULL DEFAULT 'saved_only'"); err != nil {
+	if err := r.ensureTableColumn("user_settings", "sync_scope", "TEXT NOT NULL DEFAULT 'saved_only'"); err != nil {
 		return err
 	}
 
 	// Add keep_node_name column to user_settings table if it doesn't exist
-	if err := r.ensureUserSettingsColumn("keep_node_name", "INTEGER NOT NULL DEFAULT 1"); err != nil {
+	if err := r.ensureTableColumn("user_settings", "keep_node_name", "INTEGER NOT NULL DEFAULT 1"); err != nil {
 		return err
 	}
 
@@ -930,38 +930,38 @@ CREATE INDEX IF NOT EXISTS idx_external_subscriptions_url ON external_subscripti
 	}
 
 	// Add traffic fields to external_subscriptions table
-	if err := r.ensureExternalSubscriptionColumn("upload", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+	if err := r.ensureTableColumn("external_subscriptions", "upload", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
-	if err := r.ensureExternalSubscriptionColumn("download", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+	if err := r.ensureTableColumn("external_subscriptions", "download", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
-	if err := r.ensureExternalSubscriptionColumn("total", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+	if err := r.ensureTableColumn("external_subscriptions", "total", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
-	if err := r.ensureExternalSubscriptionColumn("expire", "TIMESTAMP"); err != nil {
+	if err := r.ensureTableColumn("external_subscriptions", "expire", "TIMESTAMP"); err != nil {
 		return err
 	}
-	if err := r.ensureExternalSubscriptionColumn("user_agent", "TEXT NOT NULL DEFAULT 'clash-meta/2.4.0'"); err != nil {
+	if err := r.ensureTableColumn("external_subscriptions", "user_agent", "TEXT NOT NULL DEFAULT 'clash-meta/2.4.0'"); err != nil {
 		return err
 	}
-	if err := r.ensureExternalSubscriptionColumn("traffic_mode", "TEXT NOT NULL DEFAULT 'both'"); err != nil {
+	if err := r.ensureTableColumn("external_subscriptions", "traffic_mode", "TEXT NOT NULL DEFAULT 'both'"); err != nil {
 		return err
 	}
-	if err := r.ensureExternalSubscriptionColumn("auto_update", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+	if err := r.ensureTableColumn("external_subscriptions", "auto_update", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
-	if err := r.ensureExternalSubscriptionColumn("update_interval_minutes", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+	if err := r.ensureTableColumn("external_subscriptions", "update_interval_minutes", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
-	if err := r.ensureExternalSubscriptionColumn("name_prefix", "TEXT NOT NULL DEFAULT ''"); err != nil {
+	if err := r.ensureTableColumn("external_subscriptions", "name_prefix", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
-	appliedPrefixExisted, err := r.externalSubscriptionColumnExists("applied_name_prefix")
+	appliedPrefixExisted, err := r.tableColumnExists("external_subscriptions", "applied_name_prefix")
 	if err != nil {
 		return err
 	}
-	if err := r.ensureExternalSubscriptionColumn("applied_name_prefix", "TEXT NOT NULL DEFAULT ''"); err != nil {
+	if err := r.ensureTableColumn("external_subscriptions", "applied_name_prefix", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
 	// 只在新增列时回填一次：当时库里的 name_prefix 就是已经（或即将）写在节点上的前缀。
@@ -973,18 +973,18 @@ CREATE INDEX IF NOT EXISTS idx_external_subscriptions_url ON external_subscripti
 	}
 
 	// Add custom_rules_enabled to user_settings table
-	if err := r.ensureUserSettingsColumn("custom_rules_enabled", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+	if err := r.ensureTableColumn("user_settings", "custom_rules_enabled", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
 
 	// Add enable_short_link to user_settings table
-	if err := r.ensureUserSettingsColumn("enable_short_link", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+	if err := r.ensureTableColumn("user_settings", "enable_short_link", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
 
 	// Add template_version to user_settings table (default "v2")
 	// This replaces the old use_new_template_system boolean field
-	if err := r.ensureUserSettingsColumn("template_version", "TEXT NOT NULL DEFAULT 'v2'"); err != nil {
+	if err := r.ensureTableColumn("user_settings", "template_version", "TEXT NOT NULL DEFAULT 'v2'"); err != nil {
 		return err
 	}
 
@@ -995,58 +995,58 @@ CREATE INDEX IF NOT EXISTS idx_external_subscriptions_url ON external_subscripti
 	}
 
 	// Add enable_proxy_provider to user_settings table
-	if err := r.ensureUserSettingsColumn("enable_proxy_provider", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+	if err := r.ensureTableColumn("user_settings", "enable_proxy_provider", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
 
 	// Add node_order to user_settings table (JSON array of node IDs for display order)
-	if err := r.ensureUserSettingsColumn("node_order", "TEXT NOT NULL DEFAULT '[]'"); err != nil {
+	if err := r.ensureTableColumn("user_settings", "node_order", "TEXT NOT NULL DEFAULT '[]'"); err != nil {
 		return err
 	}
 
 	// Add debug logging fields to user_settings table
-	if err := r.ensureUserSettingsColumn("debug_enabled", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+	if err := r.ensureTableColumn("user_settings", "debug_enabled", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
-	if err := r.ensureUserSettingsColumn("debug_log_path", "TEXT NOT NULL DEFAULT ''"); err != nil {
+	if err := r.ensureTableColumn("user_settings", "debug_log_path", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
-	if err := r.ensureUserSettingsColumn("debug_started_at", "TIMESTAMP"); err != nil {
+	if err := r.ensureTableColumn("user_settings", "debug_started_at", "TIMESTAMP"); err != nil {
 		return err
 	}
 
 	// Add node_name_filter to user_settings table (regex pattern to filter nodes)
-	if err := r.ensureUserSettingsColumn("node_name_filter", "TEXT NOT NULL DEFAULT '剩余|流量|到期|订阅|时间|重置'"); err != nil {
+	if err := r.ensureTableColumn("user_settings", "node_name_filter", "TEXT NOT NULL DEFAULT '剩余|流量|到期|订阅|时间|重置'"); err != nil {
 		return err
 	}
 
 	// Add append_sub_info to user_settings table (append traffic/days to node names)
-	if err := r.ensureUserSettingsColumn("append_sub_info", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+	if err := r.ensureTableColumn("user_settings", "append_sub_info", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
-	if err := r.ensureUserSettingsColumn("default_template_filename", "TEXT NOT NULL DEFAULT ''"); err != nil {
+	if err := r.ensureTableColumn("user_settings", "default_template_filename", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
-	if err := r.ensureUserSettingsColumn("default_surge_template_filename", "TEXT NOT NULL DEFAULT ''"); err != nil {
+	if err := r.ensureTableColumn("user_settings", "default_surge_template_filename", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
-	if err := r.ensureUserSettingsColumn("default_loon_template_filename", "TEXT NOT NULL DEFAULT ''"); err != nil {
+	if err := r.ensureTableColumn("user_settings", "default_loon_template_filename", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
-	if err := r.ensureUserSettingsColumn("default_qx_template_filename", "TEXT NOT NULL DEFAULT ''"); err != nil {
+	if err := r.ensureTableColumn("user_settings", "default_qx_template_filename", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
-	if err := r.ensureUserSettingsColumn("default_singbox_template_filename", "TEXT NOT NULL DEFAULT ''"); err != nil {
+	if err := r.ensureTableColumn("user_settings", "default_singbox_template_filename", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
 
 	// Add file_short_code column to subscribe_files table (3-character code)
-	if err := r.ensureSubscribeFileColumn("file_short_code", "TEXT NOT NULL DEFAULT ''"); err != nil {
+	if err := r.ensureTableColumn("subscribe_files", "file_short_code", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
 
 	// Add expire_at column to subscribe_files table
-	if err := r.ensureSubscribeFileColumn("expire_at", "TIMESTAMP"); err != nil {
+	if err := r.ensureTableColumn("subscribe_files", "expire_at", "TIMESTAMP"); err != nil {
 		return err
 	}
 
@@ -1061,7 +1061,7 @@ CREATE INDEX IF NOT EXISTS idx_external_subscriptions_url ON external_subscripti
 	}
 
 	// Add custom_short_code column to subscribe_files table
-	if err := r.ensureSubscribeFileColumn("custom_short_code", "TEXT NOT NULL DEFAULT ''"); err != nil {
+	if err := r.ensureTableColumn("subscribe_files", "custom_short_code", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
 	if _, err := r.db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_subscribe_files_custom_short_code ON subscribe_files(custom_short_code) WHERE custom_short_code != '';`); err != nil {
@@ -1069,17 +1069,17 @@ CREATE INDEX IF NOT EXISTS idx_external_subscriptions_url ON external_subscripti
 	}
 
 	// Add raw_output column to subscribe_files table
-	if err := r.ensureSubscribeFileColumn("raw_output", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+	if err := r.ensureTableColumn("subscribe_files", "raw_output", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
 
 	// Add traffic_limit column to subscribe_files table
-	if err := r.ensureSubscribeFileColumn("traffic_limit", "REAL"); err != nil {
+	if err := r.ensureTableColumn("subscribe_files", "traffic_limit", "REAL"); err != nil {
 		return err
 	}
 
 	// Add stats_server_ids column to subscribe_files table
-	if err := r.ensureSubscribeFileColumn("stats_server_ids", "TEXT NOT NULL DEFAULT ''"); err != nil {
+	if err := r.ensureTableColumn("subscribe_files", "stats_server_ids", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
 
@@ -1107,95 +1107,95 @@ WHERE NOT EXISTS (SELECT 1 FROM system_config WHERE id = 1);
 	}
 
 	// Add client_compatibility_mode column to system_config table
-	if err := r.ensureSystemConfigColumn("client_compatibility_mode", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+	if err := r.ensureTableColumn("system_config", "client_compatibility_mode", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
 
 	// Add silent_mode column to system_config table
-	if err := r.ensureSystemConfigColumn("silent_mode", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+	if err := r.ensureTableColumn("system_config", "silent_mode", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
 
 	// Add silent_mode_timeout column to system_config table (default 15 minutes)
-	if err := r.ensureSystemConfigColumn("silent_mode_timeout", "INTEGER NOT NULL DEFAULT 15"); err != nil {
+	if err := r.ensureTableColumn("system_config", "silent_mode_timeout", "INTEGER NOT NULL DEFAULT 15"); err != nil {
 		return err
 	}
 
 	// Add sub_info_v2ray_only column to system_config table
-	if err := r.ensureSystemConfigColumn("sub_info_v2ray_only", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+	if err := r.ensureTableColumn("system_config", "sub_info_v2ray_only", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
 	// Add enable_sub_info_nodes column to system_config table
-	if err := r.ensureSystemConfigColumn("enable_sub_info_nodes", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+	if err := r.ensureTableColumn("system_config", "enable_sub_info_nodes", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
 
 	// Add sub_info_expire_prefix column to system_config table
-	if err := r.ensureSystemConfigColumn("sub_info_expire_prefix", "TEXT NOT NULL DEFAULT '📅过期时间'"); err != nil {
+	if err := r.ensureTableColumn("system_config", "sub_info_expire_prefix", "TEXT NOT NULL DEFAULT '📅过期时间'"); err != nil {
 		return err
 	}
 
 	// Add sub_info_traffic_prefix column to system_config table
-	if err := r.ensureSystemConfigColumn("sub_info_traffic_prefix", "TEXT NOT NULL DEFAULT '⌛剩余流量'"); err != nil {
+	if err := r.ensureTableColumn("system_config", "sub_info_traffic_prefix", "TEXT NOT NULL DEFAULT '⌛剩余流量'"); err != nil {
 		return err
 	}
-	if err := r.ensureSystemConfigColumn("enable_override_scripts", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+	if err := r.ensureTableColumn("system_config", "enable_override_scripts", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
 
 	// Add enable_short_link column to system_config table (default enabled)
-	if err := r.ensureSystemConfigColumn("enable_short_link", "INTEGER NOT NULL DEFAULT 1"); err != nil {
+	if err := r.ensureTableColumn("system_config", "enable_short_link", "INTEGER NOT NULL DEFAULT 1"); err != nil {
 		return err
 	}
 
 	// Add enable_sub_traffic_header column to system_config table (default enabled)
-	if err := r.ensureSystemConfigColumn("enable_sub_traffic_header", "INTEGER NOT NULL DEFAULT 1"); err != nil {
+	if err := r.ensureTableColumn("system_config", "enable_sub_traffic_header", "INTEGER NOT NULL DEFAULT 1"); err != nil {
 		return err
 	}
 
 	// Add subscription_output_format column to system_config table (default "yaml")
-	if err := r.ensureSystemConfigColumn("subscription_output_format", "TEXT NOT NULL DEFAULT 'yaml'"); err != nil {
+	if err := r.ensureTableColumn("system_config", "subscription_output_format", "TEXT NOT NULL DEFAULT 'yaml'"); err != nil {
 		return err
 	}
 
 	// Telegram notification columns
-	if err := r.ensureSystemConfigColumn("notify_enabled", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+	if err := r.ensureTableColumn("system_config", "notify_enabled", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
-	if err := r.ensureSystemConfigColumn("telegram_bot_token", "TEXT NOT NULL DEFAULT ''"); err != nil {
+	if err := r.ensureTableColumn("system_config", "telegram_bot_token", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
-	if err := r.ensureSystemConfigColumn("telegram_chat_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
+	if err := r.ensureTableColumn("system_config", "telegram_chat_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
-	if err := r.ensureSystemConfigColumn("notify_subscribe_fetch", "INTEGER NOT NULL DEFAULT 1"); err != nil {
+	if err := r.ensureTableColumn("system_config", "notify_subscribe_fetch", "INTEGER NOT NULL DEFAULT 1"); err != nil {
 		return err
 	}
-	if err := r.ensureSystemConfigColumn("notify_login", "INTEGER NOT NULL DEFAULT 1"); err != nil {
+	if err := r.ensureTableColumn("system_config", "notify_login", "INTEGER NOT NULL DEFAULT 1"); err != nil {
 		return err
 	}
-	if err := r.ensureSystemConfigColumn("notify_ip_ban", "INTEGER NOT NULL DEFAULT 1"); err != nil {
+	if err := r.ensureTableColumn("system_config", "notify_ip_ban", "INTEGER NOT NULL DEFAULT 1"); err != nil {
 		return err
 	}
-	if err := r.ensureSystemConfigColumn("notify_silent_mode", "INTEGER NOT NULL DEFAULT 1"); err != nil {
+	if err := r.ensureTableColumn("system_config", "notify_silent_mode", "INTEGER NOT NULL DEFAULT 1"); err != nil {
 		return err
 	}
-	if err := r.ensureSystemConfigColumn("notify_daily_traffic", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+	if err := r.ensureTableColumn("system_config", "notify_daily_traffic", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
-	if err := r.ensureSystemConfigColumn("notify_expiry", "INTEGER NOT NULL DEFAULT 1"); err != nil {
+	if err := r.ensureTableColumn("system_config", "notify_expiry", "INTEGER NOT NULL DEFAULT 1"); err != nil {
 		return err
 	}
-	if err := r.ensureSystemConfigColumn("notify_node_probe_offline", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+	if err := r.ensureTableColumn("system_config", "notify_node_probe_offline", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
-	if err := r.ensureSystemConfigColumn("notify_node_probe_online", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+	if err := r.ensureTableColumn("system_config", "notify_node_probe_online", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
-	if err := r.ensureSystemConfigColumn("notify_daily_traffic_time", "TEXT NOT NULL DEFAULT '08:00'"); err != nil {
+	if err := r.ensureTableColumn("system_config", "notify_daily_traffic_time", "TEXT NOT NULL DEFAULT '08:00'"); err != nil {
 		return err
 	}
-	if err := r.ensureSystemConfigColumn("enable_two_factor", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+	if err := r.ensureTableColumn("system_config", "enable_two_factor", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
 
@@ -1214,7 +1214,7 @@ WHERE NOT EXISTS (SELECT 1 FROM system_config WHERE id = 1);
 		{"skip_local_ip", "INTEGER NOT NULL DEFAULT 1"},
 		{"block_unknown_subscription_ua", "INTEGER NOT NULL DEFAULT 0"},
 	} {
-		if err := r.ensureSystemConfigColumn(col[0], col[1]); err != nil {
+		if err := r.ensureTableColumn("system_config", col[0], col[1]); err != nil {
 			return err
 		}
 	}
@@ -1245,36 +1245,36 @@ CREATE INDEX IF NOT EXISTS idx_custom_rules_enabled ON custom_rules(enabled);
 	}
 
 	// Add auto_sync_custom_rules column to subscribe_files table
-	if err := r.ensureSubscribeFileColumn("auto_sync_custom_rules", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+	if err := r.ensureTableColumn("subscribe_files", "auto_sync_custom_rules", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
 
 	// 添加 template_filename 字段，用于绑定 V3 模板
-	if err := r.ensureSubscribeFileColumn("template_filename", "TEXT NOT NULL DEFAULT ''"); err != nil {
+	if err := r.ensureTableColumn("subscribe_files", "template_filename", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
 
 	// 添加 selected_tags 字段，用于存储选中的节点标签（JSON 数组）
-	if err := r.ensureSubscribeFileColumn("selected_tags", "TEXT NOT NULL DEFAULT '[]'"); err != nil {
+	if err := r.ensureTableColumn("subscribe_files", "selected_tags", "TEXT NOT NULL DEFAULT '[]'"); err != nil {
 		return err
 	}
 	// 节点选择(取代 selected_tags 的精确粒度;非空 → 按 ID 过滤;空 → 回退 selected_tags 兼容老数据)
-	if err := r.ensureSubscribeFileColumn("selected_node_ids", "TEXT NOT NULL DEFAULT '[]'"); err != nil {
+	if err := r.ensureTableColumn("subscribe_files", "selected_node_ids", "TEXT NOT NULL DEFAULT '[]'"); err != nil {
 		return err
 	}
-	if err := r.ensureSubscribeFileColumn("all_nodes", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+	if err := r.ensureTableColumn("subscribe_files", "all_nodes", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
 
-	if err := r.ensureSubscribeFileColumn("selected_custom_rule_ids", "TEXT NOT NULL DEFAULT '[]'"); err != nil {
+	if err := r.ensureTableColumn("subscribe_files", "selected_custom_rule_ids", "TEXT NOT NULL DEFAULT '[]'"); err != nil {
 		return err
 	}
-	if err := r.ensureSubscribeFileColumn("selected_override_script_ids", "TEXT NOT NULL DEFAULT '[]'"); err != nil {
+	if err := r.ensureTableColumn("subscribe_files", "selected_override_script_ids", "TEXT NOT NULL DEFAULT '[]'"); err != nil {
 		return err
 	}
 
 	// 添加 sort_order 字段，用于自定义排序
-	if err := r.ensureSubscribeFileColumn("sort_order", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+	if err := r.ensureTableColumn("subscribe_files", "sort_order", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
 
@@ -1378,7 +1378,7 @@ CREATE INDEX IF NOT EXISTS idx_proxy_provider_configs_external_subscription_id O
 	}
 
 	// 添加 geo_ip_filter 列（为旧数据库迁移）
-	if err := r.ensureProxyProviderConfigColumn("geo_ip_filter", "TEXT"); err != nil {
+	if err := r.ensureTableColumn("proxy_provider_configs", "geo_ip_filter", "TEXT"); err != nil {
 		return fmt.Errorf("ensure geo_ip_filter column: %w", err)
 	}
 
@@ -1945,10 +1945,10 @@ CREATE TABLE probe_configs_new (
 	return nil
 }
 
-func (r *TrafficRepository) ensureUserColumn(name, definition string) error {
-	rows, err := r.db.Query(`PRAGMA table_info(users)`)
+func (r *TrafficRepository) tableColumnExists(table, name string) (bool, error) {
+	rows, err := r.db.Query(fmt.Sprintf("PRAGMA table_info(%s)", table))
 	if err != nil {
-		return fmt.Errorf("users table info: %w", err)
+		return false, fmt.Errorf("%s table info: %w", table, err)
 	}
 	defer rows.Close()
 
@@ -1962,142 +1962,29 @@ func (r *TrafficRepository) ensureUserColumn(name, definition string) error {
 			pk         int
 		)
 		if err := rows.Scan(&cid, &colName, &colType, &notNull, &defaultVal, &pk); err != nil {
-			return fmt.Errorf("scan table info: %w", err)
+			return false, fmt.Errorf("scan table info: %w", err)
 		}
 		if strings.EqualFold(colName, name) {
-			return nil
+			return true, nil
 		}
 	}
-
-	alter := fmt.Sprintf("ALTER TABLE users ADD COLUMN %s %s", name, definition)
-	if _, err := r.db.Exec(alter); err != nil {
-		return fmt.Errorf("add column %s: %w", name, err)
+	if err := rows.Err(); err != nil {
+		return false, fmt.Errorf("iterate table info: %w", err)
 	}
 
-	return nil
+	return false, nil
 }
 
-func (r *TrafficRepository) ensureUserTokenColumn(name, definition string) error {
-	rows, err := r.db.Query(`PRAGMA table_info(user_tokens)`)
+func (r *TrafficRepository) ensureTableColumn(table, name, definition string) error {
+	exists, err := r.tableColumnExists(table, name)
 	if err != nil {
-		return fmt.Errorf("user_tokens table info: %w", err)
+		return err
 	}
-	defer rows.Close()
-
-	for rows.Next() {
-		var (
-			cid        int
-			colName    string
-			colType    string
-			notNull    int
-			defaultVal sql.NullString
-			pk         int
-		)
-		if err := rows.Scan(&cid, &colName, &colType, &notNull, &defaultVal, &pk); err != nil {
-			return fmt.Errorf("scan table info: %w", err)
-		}
-		if strings.EqualFold(colName, name) {
-			return nil
-		}
+	if exists {
+		return nil
 	}
 
-	alter := fmt.Sprintf("ALTER TABLE user_tokens ADD COLUMN %s %s", name, definition)
-	if _, err := r.db.Exec(alter); err != nil {
-		return fmt.Errorf("add column %s: %w", name, err)
-	}
-
-	return nil
-}
-
-func (r *TrafficRepository) ensureSubscriptionLinkColumn(name, definition string) error {
-	rows, err := r.db.Query(`PRAGMA table_info(subscription_links)`)
-	if err != nil {
-		return fmt.Errorf("subscription_links table info: %w", err)
-	}
-	defer rows.Close()
-
-	for rows.Next() {
-		var (
-			cid        int
-			colName    string
-			colType    string
-			notNull    int
-			defaultVal sql.NullString
-			pk         int
-		)
-		if err := rows.Scan(&cid, &colName, &colType, &notNull, &defaultVal, &pk); err != nil {
-			return fmt.Errorf("scan table info: %w", err)
-		}
-		if strings.EqualFold(colName, name) {
-			return nil
-		}
-	}
-
-	alter := fmt.Sprintf("ALTER TABLE subscription_links ADD COLUMN %s %s", name, definition)
-	if _, err := r.db.Exec(alter); err != nil {
-		return fmt.Errorf("add column %s: %w", name, err)
-	}
-
-	return nil
-}
-
-func (r *TrafficRepository) ensureNodeColumn(name, definition string) error {
-	rows, err := r.db.Query(`PRAGMA table_info(nodes)`)
-	if err != nil {
-		return fmt.Errorf("nodes table info: %w", err)
-	}
-	defer rows.Close()
-
-	for rows.Next() {
-		var (
-			cid        int
-			colName    string
-			colType    string
-			notNull    int
-			defaultVal sql.NullString
-			pk         int
-		)
-		if err := rows.Scan(&cid, &colName, &colType, &notNull, &defaultVal, &pk); err != nil {
-			return fmt.Errorf("scan table info: %w", err)
-		}
-		if strings.EqualFold(colName, name) {
-			return nil
-		}
-	}
-
-	alter := fmt.Sprintf("ALTER TABLE nodes ADD COLUMN %s %s", name, definition)
-	if _, err := r.db.Exec(alter); err != nil {
-		return fmt.Errorf("add column %s: %w", name, err)
-	}
-
-	return nil
-}
-
-func (r *TrafficRepository) ensureUserSettingsColumn(name, definition string) error {
-	rows, err := r.db.Query(`PRAGMA table_info(user_settings)`)
-	if err != nil {
-		return fmt.Errorf("user_settings table info: %w", err)
-	}
-	defer rows.Close()
-
-	for rows.Next() {
-		var (
-			cid        int
-			colName    string
-			colType    string
-			notNull    int
-			defaultVal sql.NullString
-			pk         int
-		)
-		if err := rows.Scan(&cid, &colName, &colType, &notNull, &defaultVal, &pk); err != nil {
-			return fmt.Errorf("scan table info: %w", err)
-		}
-		if strings.EqualFold(colName, name) {
-			return nil
-		}
-	}
-
-	alter := fmt.Sprintf("ALTER TABLE user_settings ADD COLUMN %s %s", name, definition)
+	alter := fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", table, name, definition)
 	if _, err := r.db.Exec(alter); err != nil {
 		return fmt.Errorf("add column %s: %w", name, err)
 	}
@@ -2185,163 +2072,6 @@ CREATE INDEX IF NOT EXISTS idx_custom_rules_enabled ON custom_rules(enabled);
 
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit transaction: %w", err)
-	}
-
-	return nil
-}
-
-func (r *TrafficRepository) ensureSubscribeFileColumn(name, definition string) error {
-	rows, err := r.db.Query(`PRAGMA table_info(subscribe_files)`)
-	if err != nil {
-		return fmt.Errorf("subscribe_files table info: %w", err)
-	}
-	defer rows.Close()
-
-	for rows.Next() {
-		var (
-			cid        int
-			colName    string
-			colType    string
-			notNull    int
-			defaultVal sql.NullString
-			pk         int
-		)
-		if err := rows.Scan(&cid, &colName, &colType, &notNull, &defaultVal, &pk); err != nil {
-			return fmt.Errorf("scan table info: %w", err)
-		}
-		if strings.EqualFold(colName, name) {
-			return nil
-		}
-	}
-
-	alter := fmt.Sprintf("ALTER TABLE subscribe_files ADD COLUMN %s %s", name, definition)
-	if _, err := r.db.Exec(alter); err != nil {
-		return fmt.Errorf("add column %s: %w", name, err)
-	}
-
-	return nil
-}
-
-func (r *TrafficRepository) externalSubscriptionColumnExists(name string) (bool, error) {
-	rows, err := r.db.Query(`PRAGMA table_info(external_subscriptions)`)
-	if err != nil {
-		return false, fmt.Errorf("external_subscriptions table info: %w", err)
-	}
-	defer rows.Close()
-
-	for rows.Next() {
-		var (
-			cid        int
-			colName    string
-			colType    string
-			notNull    int
-			defaultVal sql.NullString
-			pk         int
-		)
-		if err := rows.Scan(&cid, &colName, &colType, &notNull, &defaultVal, &pk); err != nil {
-			return false, fmt.Errorf("scan table info: %w", err)
-		}
-		if strings.EqualFold(colName, name) {
-			return true, nil
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return false, fmt.Errorf("iterate table info: %w", err)
-	}
-	return false, nil
-}
-
-func (r *TrafficRepository) ensureExternalSubscriptionColumn(name, definition string) error {
-	rows, err := r.db.Query(`PRAGMA table_info(external_subscriptions)`)
-	if err != nil {
-		return fmt.Errorf("external_subscriptions table info: %w", err)
-	}
-	defer rows.Close()
-
-	for rows.Next() {
-		var (
-			cid        int
-			colName    string
-			colType    string
-			notNull    int
-			defaultVal sql.NullString
-			pk         int
-		)
-		if err := rows.Scan(&cid, &colName, &colType, &notNull, &defaultVal, &pk); err != nil {
-			return fmt.Errorf("scan table info: %w", err)
-		}
-		if strings.EqualFold(colName, name) {
-			return nil
-		}
-	}
-
-	alter := fmt.Sprintf("ALTER TABLE external_subscriptions ADD COLUMN %s %s", name, definition)
-	if _, err := r.db.Exec(alter); err != nil {
-		return fmt.Errorf("add column %s: %w", name, err)
-	}
-
-	return nil
-}
-
-func (r *TrafficRepository) ensureProxyProviderConfigColumn(name, definition string) error {
-	rows, err := r.db.Query(`PRAGMA table_info(proxy_provider_configs)`)
-	if err != nil {
-		return fmt.Errorf("proxy_provider_configs table info: %w", err)
-	}
-	defer rows.Close()
-
-	for rows.Next() {
-		var (
-			cid        int
-			colName    string
-			colType    string
-			notNull    int
-			defaultVal sql.NullString
-			pk         int
-		)
-		if err := rows.Scan(&cid, &colName, &colType, &notNull, &defaultVal, &pk); err != nil {
-			return fmt.Errorf("scan table info: %w", err)
-		}
-		if strings.EqualFold(colName, name) {
-			return nil
-		}
-	}
-
-	alter := fmt.Sprintf("ALTER TABLE proxy_provider_configs ADD COLUMN %s %s", name, definition)
-	if _, err := r.db.Exec(alter); err != nil {
-		return fmt.Errorf("add column %s: %w", name, err)
-	}
-
-	return nil
-}
-
-func (r *TrafficRepository) ensureSystemConfigColumn(name, definition string) error {
-	rows, err := r.db.Query(`PRAGMA table_info(system_config)`)
-	if err != nil {
-		return fmt.Errorf("system_config table info: %w", err)
-	}
-	defer rows.Close()
-
-	for rows.Next() {
-		var (
-			cid        int
-			colName    string
-			colType    string
-			notNull    int
-			defaultVal sql.NullString
-			pk         int
-		)
-		if err := rows.Scan(&cid, &colName, &colType, &notNull, &defaultVal, &pk); err != nil {
-			return fmt.Errorf("scan table info: %w", err)
-		}
-		if strings.EqualFold(colName, name) {
-			return nil
-		}
-	}
-
-	alter := fmt.Sprintf("ALTER TABLE system_config ADD COLUMN %s %s", name, definition)
-	if _, err := r.db.Exec(alter); err != nil {
-		return fmt.Errorf("add column %s: %w", name, err)
 	}
 
 	return nil
@@ -4505,24 +4235,16 @@ func (r *TrafficRepository) CreateProxyProviderConfig(ctx context.Context, confi
 	return result.LastInsertId()
 }
 
-// GetProxyProviderConfig retrieves a proxy provider config by ID
-func (r *TrafficRepository) GetProxyProviderConfig(ctx context.Context, id int64) (*ProxyProviderConfig, error) {
-	if r == nil || r.db == nil {
-		return nil, errors.New("traffic repository not initialized")
-	}
+const proxyProviderConfigColumns = `id, username, external_subscription_id, name, type, interval, proxy, size_limit,
+	COALESCE(header, ''), health_check_enabled, health_check_url, health_check_interval,
+	health_check_timeout, health_check_lazy, health_check_expected_status,
+	COALESCE(filter, ''), COALESCE(exclude_filter, ''), COALESCE(exclude_type, ''),
+	COALESCE(geo_ip_filter, ''), COALESCE(override, ''), process_mode, created_at, updated_at`
 
-	row := r.db.QueryRowContext(ctx, `
-		SELECT id, username, external_subscription_id, name, type, interval, proxy, size_limit,
-			COALESCE(header, ''), health_check_enabled, health_check_url, health_check_interval,
-			health_check_timeout, health_check_lazy, health_check_expected_status,
-			COALESCE(filter, ''), COALESCE(exclude_filter, ''), COALESCE(exclude_type, ''),
-			COALESCE(geo_ip_filter, ''), COALESCE(override, ''), process_mode, created_at, updated_at
-		FROM proxy_provider_configs WHERE id = ?
-	`, id)
-
+func scanProxyProviderConfig(scan func(...any) error) (ProxyProviderConfig, error) {
 	var config ProxyProviderConfig
 	var healthCheckEnabled, healthCheckLazy int
-	err := row.Scan(
+	err := scan(
 		&config.ID, &config.Username, &config.ExternalSubscriptionID, &config.Name, &config.Type,
 		&config.Interval, &config.Proxy, &config.SizeLimit, &config.Header,
 		&healthCheckEnabled, &config.HealthCheckURL, &config.HealthCheckInterval,
@@ -4531,14 +4253,55 @@ func (r *TrafficRepository) GetProxyProviderConfig(ctx context.Context, id int64
 		&config.GeoIPFilter, &config.Override, &config.ProcessMode, &config.CreatedAt, &config.UpdatedAt,
 	)
 	if err != nil {
-		if err == sql.ErrNoRows {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("get proxy provider config: %w", err)
+		return config, err
 	}
 
 	config.HealthCheckEnabled = healthCheckEnabled != 0
 	config.HealthCheckLazy = healthCheckLazy != 0
+	return config, nil
+}
+
+func (r *TrafficRepository) listProxyProviderConfigs(ctx context.Context, query string, args ...any) ([]ProxyProviderConfig, error) {
+	if r == nil || r.db == nil {
+		return nil, errors.New("traffic repository not initialized")
+	}
+
+	rows, err := r.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var configs []ProxyProviderConfig
+	for rows.Next() {
+		config, err := scanProxyProviderConfig(rows.Scan)
+		if err != nil {
+			return nil, fmt.Errorf("scan proxy provider config: %w", err)
+		}
+		configs = append(configs, config)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate proxy provider configs: %w", err)
+	}
+
+	return configs, nil
+}
+
+// GetProxyProviderConfig retrieves a proxy provider config by ID
+func (r *TrafficRepository) GetProxyProviderConfig(ctx context.Context, id int64) (*ProxyProviderConfig, error) {
+	if r == nil || r.db == nil {
+		return nil, errors.New("traffic repository not initialized")
+	}
+
+	row := r.db.QueryRowContext(ctx, `SELECT `+proxyProviderConfigColumns+` FROM proxy_provider_configs WHERE id = ?`, id)
+	config, err := scanProxyProviderConfig(row.Scan)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("get proxy provider config: %w", err)
+	}
 
 	return &config, nil
 }
@@ -4549,34 +4312,14 @@ func (r *TrafficRepository) GetProxyProviderConfigByName(ctx context.Context, na
 		return nil, errors.New("traffic repository not initialized")
 	}
 
-	row := r.db.QueryRowContext(ctx, `
-		SELECT id, username, external_subscription_id, name, type, interval, proxy, size_limit,
-			COALESCE(header, ''), health_check_enabled, health_check_url, health_check_interval,
-			health_check_timeout, health_check_lazy, health_check_expected_status,
-			COALESCE(filter, ''), COALESCE(exclude_filter, ''), COALESCE(exclude_type, ''),
-			COALESCE(geo_ip_filter, ''), COALESCE(override, ''), process_mode, created_at, updated_at
-		FROM proxy_provider_configs WHERE name = ?
-	`, name)
-
-	var config ProxyProviderConfig
-	var healthCheckEnabled, healthCheckLazy int
-	err := row.Scan(
-		&config.ID, &config.Username, &config.ExternalSubscriptionID, &config.Name, &config.Type,
-		&config.Interval, &config.Proxy, &config.SizeLimit, &config.Header,
-		&healthCheckEnabled, &config.HealthCheckURL, &config.HealthCheckInterval,
-		&config.HealthCheckTimeout, &healthCheckLazy, &config.HealthCheckExpectedStatus,
-		&config.Filter, &config.ExcludeFilter, &config.ExcludeType,
-		&config.GeoIPFilter, &config.Override, &config.ProcessMode, &config.CreatedAt, &config.UpdatedAt,
-	)
+	row := r.db.QueryRowContext(ctx, `SELECT `+proxyProviderConfigColumns+` FROM proxy_provider_configs WHERE name = ?`, name)
+	config, err := scanProxyProviderConfig(row.Scan)
 	if err != nil {
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil
 		}
 		return nil, fmt.Errorf("get proxy provider config by name: %w", err)
 	}
-
-	config.HealthCheckEnabled = healthCheckEnabled != 0
-	config.HealthCheckLazy = healthCheckLazy != 0
 
 	return &config, nil
 }
@@ -4587,41 +4330,12 @@ func (r *TrafficRepository) ListProxyProviderConfigs(ctx context.Context, userna
 		return nil, errors.New("traffic repository not initialized")
 	}
 
-	rows, err := r.db.QueryContext(ctx, `
-		SELECT id, username, external_subscription_id, name, type, interval, proxy, size_limit,
-			COALESCE(header, ''), health_check_enabled, health_check_url, health_check_interval,
-			health_check_timeout, health_check_lazy, health_check_expected_status,
-			COALESCE(filter, ''), COALESCE(exclude_filter, ''), COALESCE(exclude_type, ''),
-			COALESCE(geo_ip_filter, ''), COALESCE(override, ''), process_mode, created_at, updated_at
-		FROM proxy_provider_configs WHERE username = ? ORDER BY id ASC
-	`, username)
+	configs, err := r.listProxyProviderConfigs(ctx,
+		`SELECT `+proxyProviderConfigColumns+` FROM proxy_provider_configs WHERE username = ? ORDER BY id ASC`,
+		username,
+	)
 	if err != nil {
 		return nil, fmt.Errorf("list proxy provider configs: %w", err)
-	}
-	defer rows.Close()
-
-	var configs []ProxyProviderConfig
-	for rows.Next() {
-		var config ProxyProviderConfig
-		var healthCheckEnabled, healthCheckLazy int
-		err := rows.Scan(
-			&config.ID, &config.Username, &config.ExternalSubscriptionID, &config.Name, &config.Type,
-			&config.Interval, &config.Proxy, &config.SizeLimit, &config.Header,
-			&healthCheckEnabled, &config.HealthCheckURL, &config.HealthCheckInterval,
-			&config.HealthCheckTimeout, &healthCheckLazy, &config.HealthCheckExpectedStatus,
-			&config.Filter, &config.ExcludeFilter, &config.ExcludeType,
-			&config.GeoIPFilter, &config.Override, &config.ProcessMode, &config.CreatedAt, &config.UpdatedAt,
-		)
-		if err != nil {
-			return nil, fmt.Errorf("scan proxy provider config: %w", err)
-		}
-		config.HealthCheckEnabled = healthCheckEnabled != 0
-		config.HealthCheckLazy = healthCheckLazy != 0
-		configs = append(configs, config)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate proxy provider configs: %w", err)
 	}
 
 	return configs, nil
@@ -4636,41 +4350,12 @@ func (r *TrafficRepository) ListProxyProviderConfigsBySubscription(ctx context.C
 		return nil, errors.New("traffic repository not initialized")
 	}
 
-	rows, err := r.db.QueryContext(ctx, `
-		SELECT id, username, external_subscription_id, name, type, interval, proxy, size_limit,
-			COALESCE(header, ''), health_check_enabled, health_check_url, health_check_interval,
-			health_check_timeout, health_check_lazy, health_check_expected_status,
-			COALESCE(filter, ''), COALESCE(exclude_filter, ''), COALESCE(exclude_type, ''),
-			COALESCE(geo_ip_filter, ''), COALESCE(override, ''), process_mode, created_at, updated_at
-		FROM proxy_provider_configs WHERE external_subscription_id = ? AND username = ? ORDER BY id ASC
-	`, externalSubscriptionID, username)
+	configs, err := r.listProxyProviderConfigs(ctx,
+		`SELECT `+proxyProviderConfigColumns+` FROM proxy_provider_configs WHERE external_subscription_id = ? AND username = ? ORDER BY id ASC`,
+		externalSubscriptionID, username,
+	)
 	if err != nil {
 		return nil, fmt.Errorf("list proxy provider configs by subscription: %w", err)
-	}
-	defer rows.Close()
-
-	var configs []ProxyProviderConfig
-	for rows.Next() {
-		var config ProxyProviderConfig
-		var healthCheckEnabled, healthCheckLazy int
-		err := rows.Scan(
-			&config.ID, &config.Username, &config.ExternalSubscriptionID, &config.Name, &config.Type,
-			&config.Interval, &config.Proxy, &config.SizeLimit, &config.Header,
-			&healthCheckEnabled, &config.HealthCheckURL, &config.HealthCheckInterval,
-			&config.HealthCheckTimeout, &healthCheckLazy, &config.HealthCheckExpectedStatus,
-			&config.Filter, &config.ExcludeFilter, &config.ExcludeType,
-			&config.GeoIPFilter, &config.Override, &config.ProcessMode, &config.CreatedAt, &config.UpdatedAt,
-		)
-		if err != nil {
-			return nil, fmt.Errorf("scan proxy provider config: %w", err)
-		}
-		config.HealthCheckEnabled = healthCheckEnabled != 0
-		config.HealthCheckLazy = healthCheckLazy != 0
-		configs = append(configs, config)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate proxy provider configs: %w", err)
 	}
 
 	return configs, nil
@@ -4683,43 +4368,11 @@ func (r *TrafficRepository) ListMMWProxyProviderConfigs(ctx context.Context) ([]
 		return nil, errors.New("traffic repository not initialized")
 	}
 
-	rows, err := r.db.QueryContext(ctx, `
-		SELECT id, username, external_subscription_id, name, type, interval, proxy, size_limit,
-			COALESCE(header, ''), health_check_enabled, health_check_url, health_check_interval,
-			health_check_timeout, health_check_lazy, health_check_expected_status,
-			COALESCE(filter, ''), COALESCE(exclude_filter, ''), COALESCE(exclude_type, ''),
-			COALESCE(geo_ip_filter, ''), COALESCE(override, ''), process_mode, created_at, updated_at
-		FROM proxy_provider_configs
-		WHERE process_mode = 'mmw'
-		ORDER BY id ASC
-	`)
+	configs, err := r.listProxyProviderConfigs(ctx,
+		`SELECT `+proxyProviderConfigColumns+` FROM proxy_provider_configs WHERE process_mode = 'mmw' ORDER BY id ASC`,
+	)
 	if err != nil {
 		return nil, fmt.Errorf("list mmw proxy provider configs: %w", err)
-	}
-	defer rows.Close()
-
-	var configs []ProxyProviderConfig
-	for rows.Next() {
-		var config ProxyProviderConfig
-		var healthCheckEnabled, healthCheckLazy int
-		err := rows.Scan(
-			&config.ID, &config.Username, &config.ExternalSubscriptionID, &config.Name, &config.Type,
-			&config.Interval, &config.Proxy, &config.SizeLimit, &config.Header,
-			&healthCheckEnabled, &config.HealthCheckURL, &config.HealthCheckInterval,
-			&config.HealthCheckTimeout, &healthCheckLazy, &config.HealthCheckExpectedStatus,
-			&config.Filter, &config.ExcludeFilter, &config.ExcludeType,
-			&config.GeoIPFilter, &config.Override, &config.ProcessMode, &config.CreatedAt, &config.UpdatedAt,
-		)
-		if err != nil {
-			return nil, fmt.Errorf("scan mmw proxy provider config: %w", err)
-		}
-		config.HealthCheckEnabled = healthCheckEnabled != 0
-		config.HealthCheckLazy = healthCheckLazy != 0
-		configs = append(configs, config)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate mmw proxy provider configs: %w", err)
 	}
 
 	return configs, nil
