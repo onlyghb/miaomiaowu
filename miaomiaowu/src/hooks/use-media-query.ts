@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react'
 
 export function useMediaQuery(query: string): boolean {
-  const [matches, setMatches] = useState(false)
+  const [matches, setMatches] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.matchMedia(query).matches : false
+  )
 
   useEffect(() => {
     const media = window.matchMedia(query)
 
-    // 设置初始值
+    // 同步当前查询匹配状态
     setMatches(media.matches)
 
     // 创建监听器

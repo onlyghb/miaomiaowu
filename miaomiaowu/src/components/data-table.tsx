@@ -1,4 +1,5 @@
-import { ReactNode } from 'react'
+import { type ReactNode } from 'react'
+import { useMediaQuery } from '@/hooks/use-media-query'
 import { Card, CardContent } from '@/components/ui/card'
 import {
   Table,
@@ -116,6 +117,8 @@ export function DataTable<T>({
   onRowClick,
   rowClassName,
 }: DataTableProps<T>) {
+  const isDesktop = useMediaQuery('(min-width: 768px)')
+
   const renderCellContent = (column: DataTableColumn<T>, item: T) => {
     // 优先使用 cell 函数
     if (column.cell) {
@@ -135,116 +138,116 @@ export function DataTable<T>({
     return '-'
   }
 
-  return (
-    <>
-      {/* 移动端卡片视图 */}
-      {mobileCard && (
-        <div className='space-y-2 md:hidden'>
-          {data.length === 0 ? (
-            <Card>
-              <CardContent className='text-muted-foreground py-8 text-center'>
-                {emptyText}
+  // 移动端卡片视图：仅在窄屏且提供了 mobileCard 时挂载
+  if (!isDesktop && mobileCard) {
+    return (
+      <div className='space-y-2'>
+        {data.length === 0 ? (
+          <Card>
+            <CardContent className='text-muted-foreground py-8 text-center'>
+              {emptyText}
+            </CardContent>
+          </Card>
+        ) : (
+          data.map((item, index) => (
+            <Card
+              key={getRowKey(item, index)}
+              className={`overflow-hidden ${onRowClick ? 'cursor-pointer' : ''} ${rowClassName?.(item) || ''} ${mobileCard.cardClassName || ''}`}
+              onClick={() => onRowClick?.(item)}
+            >
+              <CardContent
+                className={`space-y-2 p-3 ${mobileCard.contentClassName || ''}`}
+              >
+                {/* 卡片头部 */}
+                {mobileCard.header && <div>{mobileCard.header(item)}</div>}
+
+                {/* 卡片字段 - 紧凑单行布局 */}
+                {mobileCard.fields && mobileCard.fields.length > 0 && (
+                  <div className='space-y-1.5'>
+                    {mobileCard.fields.map((field, fieldIndex) => {
+                      if (field.hidden?.(item)) {
+                        return null
+                      }
+                      return (
+                        <div
+                          key={fieldIndex}
+                          className={`flex items-start gap-2 text-xs ${field.className || ''}`}
+                        >
+                          <span className='text-muted-foreground min-w-[60px] shrink-0'>
+                            {field.label}:
+                          </span>
+                          <div className='min-w-0 flex-1'>
+                            {field.value(item)}
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+
+                {/* 卡片操作按钮 */}
+                {mobileCard.actions && (
+                  <div
+                    className='flex items-center justify-center gap-2 border-t pt-2'
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {mobileCard.actions(item)}
+                  </div>
+                )}
               </CardContent>
             </Card>
+          ))
+        )}
+      </div>
+    )
+  }
+
+  // 桌面端表格视图（或未提供 mobileCard 时的移动端横向滚动回退视图）
+  return (
+    <div
+      className={`overflow-x-auto overflow-y-auto rounded-md border ${containerClassName}`}
+    >
+      <Table className='w-full'>
+        <TableHeader>
+          <TableRow>
+            {columns.map((column, index) => (
+              <TableHead
+                key={index}
+                className={column.headerClassName}
+                style={column.width ? { width: column.width } : undefined}
+              >
+                {column.header}
+              </TableHead>
+            ))}
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {data.length === 0 ? (
+            <TableRow>
+              <TableCell
+                colSpan={columns.length}
+                className='text-muted-foreground py-8 text-center'
+              >
+                {emptyText}
+              </TableCell>
+            </TableRow>
           ) : (
             data.map((item, index) => (
-              <Card
+              <TableRow
                 key={getRowKey(item, index)}
-                className={`overflow-hidden ${onRowClick ? 'cursor-pointer' : ''} ${rowClassName?.(item) || ''} ${mobileCard.cardClassName || ''}`}
+                className={rowClassName?.(item)}
                 onClick={() => onRowClick?.(item)}
               >
-                <CardContent
-                  className={`space-y-2 p-3 ${mobileCard.contentClassName || ''}`}
-                >
-                  {/* 卡片头部 */}
-                  {mobileCard.header && <div>{mobileCard.header(item)}</div>}
-
-                  {/* 卡片字段 - 紧凑单行布局 */}
-                  {mobileCard.fields && mobileCard.fields.length > 0 && (
-                    <div className='space-y-1.5'>
-                      {mobileCard.fields.map((field, fieldIndex) => {
-                        if (field.hidden?.(item)) {
-                          return null
-                        }
-                        return (
-                          <div
-                            key={fieldIndex}
-                            className={`flex items-start gap-2 text-xs ${field.className || ''}`}
-                          >
-                            <span className='text-muted-foreground min-w-[60px] shrink-0'>
-                              {field.label}:
-                            </span>
-                            <div className='min-w-0 flex-1'>
-                              {field.value(item)}
-                            </div>
-                          </div>
-                        )
-                      })}
-                    </div>
-                  )}
-
-                  {/* 卡片操作按钮 */}
-                  {mobileCard.actions && (
-                    <div
-                      className='flex items-center justify-center gap-2 border-t pt-2'
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      {mobileCard.actions(item)}
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
+                {columns.map((column, colIndex) => (
+                  <TableCell key={colIndex} className={column.cellClassName}>
+                    {renderCellContent(column, item)}
+                  </TableCell>
+                ))}
+              </TableRow>
             ))
           )}
-        </div>
-      )}
-
-      {/* 桌面端表格视图 */}
-      <div
-        className={`hidden overflow-auto rounded-md border md:block ${containerClassName}`}
-      >
-        <Table className='w-full'>
-          <TableHeader>
-            <TableRow>
-              {columns.map((column, index) => (
-                <TableHead
-                  key={index}
-                  className={column.headerClassName}
-                  style={column.width ? { width: column.width } : undefined}
-                >
-                  {column.header}
-                </TableHead>
-              ))}
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {data.length === 0 ? (
-              <TableRow>
-                <TableCell
-                  colSpan={columns.length}
-                  className='text-muted-foreground py-8 text-center'
-                >
-                  {emptyText}
-                </TableCell>
-              </TableRow>
-            ) : (
-              data.map((item, index) => (
-                <TableRow
-                  key={getRowKey(item, index)}
-                  className={rowClassName?.(item)}
-                  onClick={() => onRowClick?.(item)}
-                >
-                  {columns.map((column, colIndex) => (
-                    <TableCell key={colIndex} className={column.cellClassName}>
-                      {renderCellContent(column, item)}
-                    </TableCell>
-                  ))}
-                </TableRow>
-              ))
-            )}
-          </TableBody>
-        </Table>
-      </div>
-    </>
+        </TableBody>
+      </Table>
+    </div>
   )
 }

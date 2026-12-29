@@ -366,6 +366,90 @@ function TemplatesPage() {
             data={templates}
             getRowKey={(template) => template.id}
             emptyText='暂无模板，点击上方按钮创建'
+            mobileCard={{
+              header: (template) => (
+                <div className='flex items-center justify-between gap-2'>
+                  <span className='truncate text-sm font-medium'>
+                    {template.name}
+                  </span>
+                  <Badge
+                    variant={
+                      template.category === 'clash' ? 'default' : 'secondary'
+                    }
+                    className='shrink-0'
+                  >
+                    {template.category === 'clash' ? 'Clash' : 'Surge'}
+                  </Badge>
+                </div>
+              ),
+              fields: [
+                {
+                  label: '规则源',
+                  value: (template) =>
+                    template.rule_source ? (
+                      <span
+                        className='text-muted-foreground block truncate'
+                        title={template.rule_source}
+                      >
+                        {template.rule_source.split('/').pop()}
+                      </span>
+                    ) : (
+                      <span className='text-muted-foreground/50'>未配置</span>
+                    ),
+                },
+                {
+                  label: 'Include-All',
+                  value: (template) => (
+                    <Badge
+                      variant={
+                        template.enable_include_all ? 'default' : 'outline'
+                      }
+                    >
+                      {template.enable_include_all ? '启用' : '禁用'}
+                    </Badge>
+                  ),
+                },
+                {
+                  label: '更新时间',
+                  value: (template) => (
+                    <span className='text-muted-foreground'>
+                      {template.updated_at}
+                    </span>
+                  ),
+                },
+              ],
+              actions: (template) => (
+                <>
+                  <Button
+                    variant='outline'
+                    size='sm'
+                    className='flex-1'
+                    onClick={() => handlePreview(template)}
+                  >
+                    <Eye className='mr-1 h-4 w-4' />
+                    预览
+                  </Button>
+                  <Button
+                    variant='outline'
+                    size='sm'
+                    className='flex-1'
+                    onClick={() => handleEdit(template)}
+                  >
+                    <Pencil className='mr-1 h-4 w-4' />
+                    编辑
+                  </Button>
+                  <Button
+                    variant='outline'
+                    size='sm'
+                    className='text-destructive hover:text-destructive flex-1'
+                    onClick={() => handleDelete(template.id)}
+                  >
+                    <Trash2 className='mr-1 h-4 w-4' />
+                    删除
+                  </Button>
+                </>
+              ),
+            }}
           />
         </CardContent>
       </Card>
