@@ -18,69 +18,7 @@ concurrency:
 jobs:
   lint-and-test:
     name: Lint and Test
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Setup Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: '1.26'
-          cache: true
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: 'npm'
-          cache-dependency-path: miaomiaowu/package-lock.json
-
-      - name: Go mod verify
-        run: go mod verify
-
-      - name: Go mod download
-        run: go mod download
-
-      - name: Check Go formatting
-        run: |
-          unformatted=$(gofmt -l .)
-          if [ -n "$unformatted" ]; then
-            echo "The following Go files are not formatted with gofmt:"
-            echo "$unformatted"
-            exit 1
-          fi
-
-      - name: Install frontend dependencies
-        run: |
-          cd miaomiaowu
-          npm ci
-
-      - name: Run frontend lint
-        run: |
-          cd miaomiaowu
-          npm run lint
-
-      - name: Run frontend format check
-        run: |
-          cd miaomiaowu
-          npm run format:check
-
-      - name: Run knip (unused code check)
-        run: |
-          cd miaomiaowu
-          npm run knip
-
-      - name: Build frontend
-        run: |
-          cd miaomiaowu
-          npm run build
-
-      - name: Go vet
-        run: go vet ./...
-
-      - name: Go test
-        run: go test ./...
+    uses: ./.github/workflows/_verify.yml
 
   build:
     name: Build Binaries
@@ -105,7 +43,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.26'
+          go-version-file: go.mod
           cache: true
 
       - name: Setup Node.js
