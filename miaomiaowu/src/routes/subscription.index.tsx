@@ -1,12 +1,26 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { createFileRoute, redirect } from '@tanstack/react-router'
+import {
+  Link,
+  createFileRoute,
+  redirect,
+  useNavigate,
+} from '@tanstack/react-router'
 import {
   AlertCircle,
   AlertTriangle,
   Check,
   Copy,
   Download,
+  FileStack,
   Monitor,
   Network,
   QrCode,
@@ -21,6 +35,7 @@ import singboxIcon from '@/assets/icons/sing-box_color.png'
 import uriIcon from '@/assets/icons/uri-color.svg'
 import { useAuthStore } from '@/stores/auth-store'
 import { api } from '@/lib/api'
+import { profileQueryFn } from '@/lib/profile'
 import { cn } from '@/lib/utils'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import {
@@ -49,12 +64,44 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { Separator } from '@/components/ui/separator'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+
+const SubscribeFilesView = lazy(() =>
+  import('@/features/subscribe-files/subscribe-files-view').then((m) => ({
+    default: m.SubscribeFilesView,
+  }))
+)
+
+const GeneratorView = lazy(() =>
+  import('@/features/generator/generator-view').then((m) => ({
+    default: m.GeneratorView,
+  }))
+)
+
+type SubscriptionWorkspaceTab = 'links' | 'manage' | 'generate'
+
+type SubscriptionSearch = {
+  tab?: SubscriptionWorkspaceTab
+  mode?: 'aggregate'
+  highlight?: string
+  [key: string]: unknown
+}
+
+function parseWorkspaceTab(
+  value: unknown
+): SubscriptionWorkspaceTab | undefined {
+  if (value === 'links' || value === 'manage' || value === 'generate') {
+    return value
+  }
+  return undefined
+}
 
 export const Route = createFileRoute('/subscription/')({
   beforeLoad: () => {
@@ -63,6 +110,15 @@ export const Route = createFileRoute('/subscription/')({
       throw redirect({ to: '/' })
     }
   },
+  validateSearch: (search: Record<string, unknown>): SubscriptionSearch => ({
+    ...search,
+    tab: parseWorkspaceTab(search.tab),
+    mode: search.mode === 'aggregate' ? 'aggregate' : undefined,
+    highlight:
+      typeof search.highlight === 'string' && search.highlight.trim()
+        ? search.highlight.trim()
+        : undefined,
+  }),
   component: SubscriptionPage,
 })
 
@@ -229,8 +285,19 @@ function SubscriptionCardSkeleton() {
   )
 }
 
+function TabPanelFallback() {
+  return (
+    <div className='space-y-4'>
+      <Skeleton className='h-24 w-full' />
+      <Skeleton className='h-64 w-full' />
+    </div>
+  )
+}
+
 function SubscriptionPage() {
   const { auth } = useAuthStore()
+  const navigate = useNavigate()
+  const search = Route.useSearch()
   const [qrTarget, setQrTarget] = useState<QrTarget | null>(null)
   const [expiredCopyTarget, setExpiredCopyTarget] =
     useState<ExpiredCopyTarget | null>(null)
@@ -240,6 +307,90 @@ function SubscriptionPage() {
   const [selectedFormats, setSelectedFormats] = useState<
     Record<number, string>
   >({})
+
+  const { data: profile } = useQuery({
+    queryKey: ['profile'],
+    queryFn: profileQueryFn,
+    enabled: Boolean(auth.accessToken),
+    staleTime: 5 * 60 * 1000,
+  })
+
+  const isAdmin = Boolean(profile?.is_admin)
+  const activeTab: SubscriptionWorkspaceTab = isAdmin
+    ? (search.tab ?? 'links')
+    : 'links'
+
+  const [mountedTabs, setMountedTabs] = useState<Set<SubscriptionWorkspaceTab>>(
+    () => new Set(['links'])
+  )
+
+  useEffect(() => {
+    if (!isAdmin) return
+    setMountedTabs((prev) => {
+      if (prev.has(activeTab)) return prev
+      const next = new Set(prev)
+      next.add(activeTab)
+      return next
+    })
+  }, [isAdmin, activeTab])
+
+  const handleTabChange = useCallback(
+    (nextTab: string) => {
+      const parsed = parseWorkspaceTab(nextTab) ?? 'links'
+      void navigate({
+        to: '/subscription',
+        search: (prev) => ({
+          ...prev,
+          tab: parsed === 'links' ? undefined : parsed,
+          mode: parsed === 'generate' ? search.mode : undefined,
+          highlight: parsed === 'manage' ? search.highlight : undefined,
+        }),
+      })
+    },
+    [navigate, search.highlight, search.mode]
+  )
+
+  const handleNavigateToGenerate = useCallback(
+    (options?: { mode?: 'aggregate' }) => {
+      void navigate({
+        to: '/subscription',
+        search: (prev) => ({
+          ...prev,
+          tab: 'generate',
+          mode: options?.mode,
+          highlight: undefined,
+        }),
+      })
+    },
+    [navigate]
+  )
+
+  const handleNavigateToManage = useCallback(
+    (options?: { highlight?: string }) => {
+      void navigate({
+        to: '/subscription',
+        search: (prev) => ({
+          ...prev,
+          tab: 'manage',
+          mode: undefined,
+          highlight: options?.highlight,
+        }),
+      })
+    },
+    [navigate]
+  )
+
+  const handleAggregateModeConsumed = useCallback(() => {
+    if (!search.mode) return
+    void navigate({
+      to: '/subscription',
+      replace: true,
+      search: (prev) => ({
+        ...prev,
+        mode: undefined,
+      }),
+    })
+  }, [navigate, search.mode])
 
   useEffect(() => {
     return () => {
@@ -394,388 +545,512 @@ function SubscriptionPage() {
   const pressable =
     'transition-transform hover:-translate-y-0.5 hover:shadow-md active:translate-y-0.5 active:scale-95'
 
-  return (
-    <div className='bg-background min-h-svh'>
-      <main className='mx-auto w-full max-w-5xl px-4 py-8 pt-24 sm:px-6'>
-        <section className='space-y-2 text-center sm:text-left'>
-          <h1 className='text-3xl font-semibold tracking-tight'>订阅链接</h1>
-          <p className='text-muted-foreground text-sm'>
-            默认的「自动识别」链接一条通用，客户端会自动拿到适合自己的格式；也可以切换成指定格式。
-          </p>
-        </section>
+  const linksSection = (
+    <section
+      className={cn(
+        'grid grid-cols-1 gap-6 md:grid-cols-2',
+        isAdmin ? 'mt-0' : 'mt-8'
+      )}
+    >
+      {isSubscriptionsPending ? (
+        <>
+          <SubscriptionCardSkeleton />
+          <SubscriptionCardSkeleton />
+        </>
+      ) : isSubscriptionsError ? (
+        <Alert variant='destructive' className='md:col-span-2'>
+          <AlertCircle />
+          <AlertTitle>加载订阅链接失败</AlertTitle>
+          <AlertDescription className='w-full sm:flex sm:items-center sm:justify-between sm:gap-4'>
+            <span>无法获取订阅列表，请检查网络连接后重试。</span>
+            <Button
+              size='sm'
+              variant='outline'
+              className='mt-2 shrink-0 sm:mt-0'
+              disabled={isSubscriptionsFetching}
+              onClick={() => refetchSubscriptions()}
+            >
+              <RefreshCw
+                className={cn(
+                  'mr-2 size-4',
+                  isSubscriptionsFetching && 'animate-spin'
+                )}
+              />
+              重试
+            </Button>
+          </AlertDescription>
+        </Alert>
+      ) : subscribeFiles.length === 0 ? (
+        <Card className='w-full border-dashed shadow-none md:col-span-2'>
+          <CardHeader>
+            <CardTitle>暂无可用订阅</CardTitle>
+            <CardDescription>
+              {isAdmin
+                ? '当前尚未创建或分配订阅链接，您可以直接前往生成订阅或在订阅管理中查看与分配。'
+                : '管理员尚未为您分配订阅链接，请联系管理员进行分配。'}
+            </CardDescription>
+          </CardHeader>
+          {isAdmin && (
+            <CardContent className='flex flex-wrap items-center gap-2.5'>
+              <Button
+                type='button'
+                size='sm'
+                onClick={() => handleNavigateToGenerate()}
+              >
+                前往生成订阅
+              </Button>
+              <Button
+                type='button'
+                variant='outline'
+                size='sm'
+                onClick={() => handleNavigateToManage()}
+              >
+                订阅管理
+              </Button>
+            </CardContent>
+          )}
+        </Card>
+      ) : (
+        subscribeFiles.map((file) => {
+          const Icon = ICON_MAP[file.name] ?? QrCode
+          // 原样输出的订阅(非 Clash 配置)不做格式转换,只有一条原始链接
+          const format = file.raw_output
+            ? null
+            : (FORMATS.find((f) => f.key === selectedFormats[file.id]) ??
+              FORMATS[0])
+          const fileCode = file.custom_short_code || file.file_short_code
+          const needsToken = !(fileCode && userShortCode)
+          const isTokenLoading = needsToken && isTokenPending
+          const hasTokenError =
+            needsToken && !isTokenPending && (isTokenError || !userToken)
+          const isUrlBlocked = isTokenLoading || hasTokenError
+          const isExpired = Boolean(
+            file.expire_at && new Date(file.expire_at) < new Date()
+          )
+          const subscribeURL = isUrlBlocked
+            ? ''
+            : buildSubscriptionURL(file, format?.t)
+          const updatedLabel = file.updated_at
+            ? dateFormatter.format(new Date(file.updated_at))
+            : null
+          const cardCopyKey = `card-${file.id}`
+          const isCopied = copiedKey === cardCopyKey
+          const copyLabel = format ? `${format.label}订阅链接` : '订阅链接'
+          const formatLabel = format ? format.label : '原始订阅'
+          const isQrDisabled = isExpired || isUrlBlocked
+          const isImportDisabled = isExpired || isUrlBlocked
 
-        <section className='mt-8 grid grid-cols-1 gap-6 md:grid-cols-2'>
-          {isSubscriptionsPending ? (
-            <>
-              <SubscriptionCardSkeleton />
-              <SubscriptionCardSkeleton />
-            </>
-          ) : isSubscriptionsError ? (
-            <Alert variant='destructive' className='md:col-span-2'>
-              <AlertCircle />
-              <AlertTitle>加载订阅链接失败</AlertTitle>
-              <AlertDescription className='w-full sm:flex sm:items-center sm:justify-between sm:gap-4'>
-                <span>无法获取订阅列表，请检查网络连接后重试。</span>
-                <Button
-                  size='sm'
-                  variant='outline'
-                  className='mt-2 shrink-0 sm:mt-0'
-                  disabled={isSubscriptionsFetching}
-                  onClick={() => refetchSubscriptions()}
-                >
-                  <RefreshCw
-                    className={cn(
-                      'mr-2 size-4',
-                      isSubscriptionsFetching && 'animate-spin'
-                    )}
-                  />
-                  重试
-                </Button>
-              </AlertDescription>
-            </Alert>
-          ) : subscribeFiles.length === 0 ? (
-            <Card className='w-full border-dashed shadow-none md:col-span-2'>
+          return (
+            <Card
+              key={file.id}
+              className={cn(
+                'flex flex-col justify-between transition-opacity',
+                isExpired && 'opacity-75'
+              )}
+            >
               <CardHeader>
-                <CardTitle>暂无可用订阅</CardTitle>
-                <CardDescription>
-                  管理员尚未为您分配订阅链接，请联系管理员进行分配。
-                </CardDescription>
+                <div className='flex items-start gap-3 overflow-hidden'>
+                  <button
+                    type='button'
+                    disabled={isQrDisabled}
+                    onClick={() => {
+                      if (!isQrDisabled) {
+                        setQrTarget({
+                          url: subscribeURL,
+                          name: file.name,
+                          formatLabel,
+                        })
+                      }
+                    }}
+                    className={cn(
+                      'flex size-12 shrink-0 items-center justify-center rounded-xl transition-all',
+                      isQrDisabled
+                        ? 'bg-muted text-muted-foreground cursor-not-allowed'
+                        : 'bg-primary/10 text-primary hover:bg-primary/20 cursor-pointer hover:scale-110 active:scale-95'
+                    )}
+                    title={
+                      isExpired
+                        ? '订阅已过期，无法展示二维码'
+                        : isUrlBlocked
+                          ? '正在准备订阅凭证'
+                          : '点击显示二维码'
+                    }
+                  >
+                    <Icon className='size-6' />
+                  </button>
+                  <div className='min-w-0 flex-1 space-y-1 text-left'>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <CardTitle className='truncate text-lg'>
+                          {file.name}
+                        </CardTitle>
+                      </TooltipTrigger>
+                      <TooltipContent>{file.name}</TooltipContent>
+                    </Tooltip>
+                    <CardDescription>{file.description || '—'}</CardDescription>
+                  </div>
+                </div>
               </CardHeader>
-            </Card>
-          ) : (
-            subscribeFiles.map((file) => {
-              const Icon = ICON_MAP[file.name] ?? QrCode
-              // 原样输出的订阅(非 Clash 配置)不做格式转换,只有一条原始链接
-              const format = file.raw_output
-                ? null
-                : (FORMATS.find((f) => f.key === selectedFormats[file.id]) ??
-                  FORMATS[0])
-              const fileCode = file.custom_short_code || file.file_short_code
-              const needsToken = !(fileCode && userShortCode)
-              const isTokenLoading = needsToken && isTokenPending
-              const hasTokenError =
-                needsToken && !isTokenPending && (isTokenError || !userToken)
-              const isUrlBlocked = isTokenLoading || hasTokenError
-              const isExpired = Boolean(
-                file.expire_at && new Date(file.expire_at) < new Date()
-              )
-              const subscribeURL = isUrlBlocked
-                ? ''
-                : buildSubscriptionURL(file, format?.t)
-              const updatedLabel = file.updated_at
-                ? dateFormatter.format(new Date(file.updated_at))
-                : null
-              const cardCopyKey = `card-${file.id}`
-              const isCopied = copiedKey === cardCopyKey
-              const copyLabel = format ? `${format.label}订阅链接` : '订阅链接'
-              const formatLabel = format ? format.label : '原始订阅'
-              const isQrDisabled = isExpired || isUrlBlocked
-              const isImportDisabled = isExpired || isUrlBlocked
-
-              return (
-                <Card
-                  key={file.id}
-                  className={cn(
-                    'flex flex-col justify-between transition-opacity',
-                    isExpired && 'opacity-75'
-                  )}
-                >
-                  <CardHeader>
-                    <div className='flex items-start gap-3 overflow-hidden'>
-                      <button
-                        type='button'
-                        disabled={isQrDisabled}
-                        onClick={() => {
-                          if (!isQrDisabled) {
-                            setQrTarget({
-                              url: subscribeURL,
-                              name: file.name,
-                              formatLabel,
-                            })
-                          }
-                        }}
-                        className={cn(
-                          'flex size-12 shrink-0 items-center justify-center rounded-xl transition-all',
-                          isQrDisabled
-                            ? 'bg-muted text-muted-foreground cursor-not-allowed'
-                            : 'bg-primary/10 text-primary hover:bg-primary/20 cursor-pointer hover:scale-110 active:scale-95'
-                        )}
-                        title={
-                          isExpired
-                            ? '订阅已过期，无法展示二维码'
-                            : isUrlBlocked
-                              ? '正在准备订阅凭证'
-                              : '点击显示二维码'
-                        }
-                      >
-                        <Icon className='size-6' />
-                      </button>
-                      <div className='min-w-0 flex-1 space-y-1 text-left'>
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <CardTitle className='truncate text-lg'>
-                              {file.name}
-                            </CardTitle>
-                          </TooltipTrigger>
-                          <TooltipContent>{file.name}</TooltipContent>
-                        </Tooltip>
-                        <CardDescription>
-                          {file.description || '—'}
-                        </CardDescription>
-                      </div>
-                    </div>
-                  </CardHeader>
-                  <CardContent className='space-y-4'>
-                    <div className='flex flex-wrap items-center justify-end gap-2'>
-                      {file.expire_at ? (
-                        isExpired ? (
-                          <Badge variant='destructive'>已过期</Badge>
-                        ) : (
-                          <Badge variant='outline'>
-                            到期:{' '}
-                            {dateFormatter.format(new Date(file.expire_at))}
-                          </Badge>
-                        )
-                      ) : (
-                        <Badge
-                          variant='outline'
-                          className='text-muted-foreground'
-                        >
-                          永久有效
-                        </Badge>
-                      )}
-                      {updatedLabel ? (
-                        <p className='text-muted-foreground text-xs'>
-                          {updatedLabel}
-                        </p>
-                      ) : null}
-                      {file.latest_version ? (
-                        <Badge variant='secondary' className='text-xs'>
-                          v{file.latest_version}
-                        </Badge>
-                      ) : null}
-                    </div>
-
-                    {isExpired ? (
-                      <Alert
-                        variant='destructive'
-                        className='bg-destructive/5 border-destructive/30 py-2.5'
-                      >
-                        <AlertTriangle />
-                        <AlertDescription className='text-xs'>
-                          该订阅已过期，服务端将拒绝拉取。请联系管理员续期。
-                        </AlertDescription>
-                      </Alert>
-                    ) : null}
-
-                    {format ? (
-                      <div
-                        className='flex flex-wrap gap-1.5'
-                        role='radiogroup'
-                        aria-label='订阅格式'
-                      >
-                        {FORMATS.map((f) => {
-                          const active = f.key === format.key
-                          return (
-                            <button
-                              key={f.key}
-                              type='button'
-                              role='radio'
-                              aria-checked={active}
-                              onClick={() => {
-                                clearCopiedState(cardCopyKey)
-                                setSelectedFormats((prev) => ({
-                                  ...prev,
-                                  [file.id]: f.key,
-                                }))
-                              }}
-                              className={cn(
-                                'inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors',
-                                active
-                                  ? 'border-primary bg-primary/10 text-primary'
-                                  : 'border-border text-muted-foreground hover:bg-muted hover:text-foreground'
-                              )}
-                            >
-                              <img src={f.icon} alt='' className='size-3.5' />
-                              {f.label}
-                              {f.key === 'auto' ? (
-                                <span className='text-[10px] opacity-70'>
-                                  推荐
-                                </span>
-                              ) : null}
-                            </button>
-                          )
-                        })}
-                      </div>
-                    ) : null}
-
-                    {isTokenLoading ? (
-                      <div
-                        className='bg-muted/40 space-y-2 rounded-lg border p-3 shadow-inner'
-                        aria-label='正在加载订阅链接'
-                      >
-                        <Skeleton className='h-4 w-full' />
-                        <Skeleton className='h-4 w-2/3' />
-                      </div>
-                    ) : hasTokenError ? (
-                      <Alert variant='destructive' className='py-2.5'>
-                        <AlertCircle />
-                        <AlertTitle className='text-xs'>
-                          订阅凭证加载失败
-                        </AlertTitle>
-                        <AlertDescription className='mt-1 w-full text-xs sm:flex sm:items-center sm:justify-between sm:gap-2'>
-                          <span>
-                            无法获取鉴权 Token，暂不可复制或导入链接。
-                          </span>
-                          <Button
-                            size='sm'
-                            variant='outline'
-                            className='mt-2 h-7 shrink-0 px-2.5 text-xs sm:mt-0'
-                            disabled={isTokenFetching}
-                            onClick={() => refetchToken()}
-                          >
-                            <RefreshCw
-                              className={cn(
-                                'mr-1.5 size-3.5',
-                                isTokenFetching && 'animate-spin'
-                              )}
-                            />
-                            重试
-                          </Button>
-                        </AlertDescription>
-                      </Alert>
+              <CardContent className='space-y-4'>
+                <div className='flex flex-wrap items-center justify-end gap-2'>
+                  {file.expire_at ? (
+                    isExpired ? (
+                      <Badge variant='destructive'>已过期</Badge>
                     ) : (
-                      <div
-                        onClick={(event) => {
-                          if (isExpired) return
-                          const codeEl =
-                            event.currentTarget.querySelector('code')
-                          selectElementText(codeEl)
-                        }}
-                        title={isExpired ? undefined : '点击全选订阅链接'}
-                        className={cn(
-                          'bg-muted/40 relative rounded-lg border p-3 font-mono text-xs break-all shadow-inner transition-colors sm:text-sm',
-                          isExpired
-                            ? 'text-muted-foreground opacity-70 select-none'
-                            : 'group hover:border-primary/50 cursor-pointer pt-6'
-                        )}
-                      >
-                        {!isExpired ? (
-                          <span className='text-muted-foreground group-hover:text-primary absolute top-1.5 right-2.5 font-sans text-[10px] transition-colors select-none'>
-                            点击全选
-                          </span>
-                        ) : null}
-                        <code
+                      <Badge variant='outline'>
+                        到期: {dateFormatter.format(new Date(file.expire_at))}
+                      </Badge>
+                    )
+                  ) : (
+                    <Badge variant='outline' className='text-muted-foreground'>
+                      永久有效
+                    </Badge>
+                  )}
+                  {updatedLabel ? (
+                    <p className='text-muted-foreground text-xs'>
+                      {updatedLabel}
+                    </p>
+                  ) : null}
+                  {file.latest_version ? (
+                    <Badge variant='secondary' className='text-xs'>
+                      v{file.latest_version}
+                    </Badge>
+                  ) : null}
+                </div>
+
+                {isExpired ? (
+                  <Alert
+                    variant='destructive'
+                    className='bg-destructive/5 border-destructive/30 py-2.5'
+                  >
+                    <AlertTriangle />
+                    <AlertDescription className='text-xs'>
+                      该订阅已过期，服务端将拒绝拉取。请联系管理员续期。
+                    </AlertDescription>
+                  </Alert>
+                ) : null}
+
+                {format ? (
+                  <div
+                    className='flex flex-wrap gap-1.5'
+                    role='radiogroup'
+                    aria-label='订阅格式'
+                  >
+                    {FORMATS.map((f) => {
+                      const active = f.key === format.key
+                      return (
+                        <button
+                          key={f.key}
+                          type='button'
+                          role='radio'
+                          aria-checked={active}
+                          onClick={() => {
+                            clearCopiedState(cardCopyKey)
+                            setSelectedFormats((prev) => ({
+                              ...prev,
+                              [file.id]: f.key,
+                            }))
+                          }}
                           className={cn(
-                            'block leading-relaxed',
-                            !isExpired && 'select-all'
+                            'inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors',
+                            active
+                              ? 'border-primary bg-primary/10 text-primary'
+                              : 'border-border text-muted-foreground hover:bg-muted hover:text-foreground'
                           )}
                         >
-                          {subscribeURL}
-                        </code>
-                      </div>
-                    )}
+                          <img src={f.icon} alt='' className='size-3.5' />
+                          {f.label}
+                          {f.key === 'auto' ? (
+                            <span className='text-[10px] opacity-70'>推荐</span>
+                          ) : null}
+                        </button>
+                      )
+                    })}
+                  </div>
+                ) : null}
 
-                    {format ? (
-                      <p className='text-muted-foreground text-xs leading-relaxed'>
-                        {format.hint}
-                      </p>
-                    ) : null}
-
-                    <div className='grid grid-cols-2 gap-2'>
-                      <Button
-                        size='sm'
-                        variant={isExpired ? 'outline' : 'default'}
-                        disabled={isUrlBlocked}
-                        className={cn('w-full', !isUrlBlocked && pressable)}
-                        onClick={() => {
-                          if (isExpired) {
-                            setExpiredCopyTarget({
-                              url: subscribeURL,
-                              label: copyLabel,
-                              name: file.name,
-                              copyKey: cardCopyKey,
-                            })
-                            return
-                          }
-                          void handleCopy(subscribeURL, copyLabel, cardCopyKey)
-                        }}
-                      >
-                        {isCopied ? (
-                          <>
-                            <Check className='mr-2 size-4' />
-                            已复制
-                          </>
-                        ) : (
-                          <>
-                            <Copy className='mr-2 size-4' />
-                            复制链接
-                          </>
-                        )}
-                      </Button>
+                {isTokenLoading ? (
+                  <div
+                    className='bg-muted/40 space-y-2 rounded-lg border p-3 shadow-inner'
+                    aria-label='正在加载订阅链接'
+                  >
+                    <Skeleton className='h-4 w-full' />
+                    <Skeleton className='h-4 w-2/3' />
+                  </div>
+                ) : hasTokenError ? (
+                  <Alert variant='destructive' className='py-2.5'>
+                    <AlertCircle />
+                    <AlertTitle className='text-xs'>
+                      订阅凭证加载失败
+                    </AlertTitle>
+                    <AlertDescription className='mt-1 w-full text-xs sm:flex sm:items-center sm:justify-between sm:gap-2'>
+                      <span>无法获取鉴权 Token，暂不可复制或导入链接。</span>
                       <Button
                         size='sm'
                         variant='outline'
-                        disabled={isQrDisabled}
-                        className={cn('w-full', !isQrDisabled && pressable)}
-                        onClick={() =>
-                          setQrTarget({
-                            url: subscribeURL,
-                            name: file.name,
-                            formatLabel,
-                          })
-                        }
+                        className='mt-2 h-7 shrink-0 px-2.5 text-xs sm:mt-0'
+                        disabled={isTokenFetching}
+                        onClick={() => refetchToken()}
                       >
-                        <QrCode className='mr-2 size-4' />
-                        二维码
+                        <RefreshCw
+                          className={cn(
+                            'mr-1.5 size-3.5',
+                            isTokenFetching && 'animate-spin'
+                          )}
+                        />
+                        重试
                       </Button>
-                      {format?.imports.map((target) =>
-                        isImportDisabled ? (
-                          <Button
-                            key={target}
-                            size='sm'
-                            variant='secondary'
-                            disabled
-                            className={cn(
-                              'w-full',
-                              format.imports.length === 1 && 'col-span-2'
-                            )}
-                          >
-                            <Download className='mr-2 size-4' />
-                            {IMPORT_LABELS[target]}
-                          </Button>
-                        ) : (
-                          <Button
-                            key={target}
-                            size='sm'
-                            variant='secondary'
-                            className={cn(
-                              'w-full',
-                              pressable,
-                              format.imports.length === 1 && 'col-span-2'
-                            )}
-                            asChild
-                          >
-                            <a
-                              href={buildImportURL(
-                                target,
-                                subscribeURL,
-                                file.name
-                              )}
-                            >
-                              <Download className='mr-2 size-4' />
-                              {IMPORT_LABELS[target]}
-                            </a>
-                          </Button>
-                        )
+                    </AlertDescription>
+                  </Alert>
+                ) : (
+                  <div
+                    onClick={(event) => {
+                      if (isExpired) return
+                      const codeEl = event.currentTarget.querySelector('code')
+                      selectElementText(codeEl)
+                    }}
+                    title={isExpired ? undefined : '点击全选订阅链接'}
+                    className={cn(
+                      'bg-muted/40 relative rounded-lg border p-3 font-mono text-xs break-all shadow-inner transition-colors sm:text-sm',
+                      isExpired
+                        ? 'text-muted-foreground opacity-70 select-none'
+                        : 'group hover:border-primary/50 cursor-pointer pt-6'
+                    )}
+                  >
+                    {!isExpired ? (
+                      <span className='text-muted-foreground group-hover:text-primary absolute top-1.5 right-2.5 font-sans text-[10px] transition-colors select-none'>
+                        点击全选
+                      </span>
+                    ) : null}
+                    <code
+                      className={cn(
+                        'block leading-relaxed',
+                        !isExpired && 'select-all'
                       )}
-                    </div>
-                  </CardContent>
-                </Card>
-              )
-            })
-          )}
-        </section>
+                    >
+                      {subscribeURL}
+                    </code>
+                  </div>
+                )}
+
+                {format ? (
+                  <p className='text-muted-foreground text-xs leading-relaxed'>
+                    {format.hint}
+                  </p>
+                ) : null}
+
+                <div className='grid grid-cols-2 gap-2'>
+                  <Button
+                    size='sm'
+                    variant={isExpired ? 'outline' : 'default'}
+                    disabled={isUrlBlocked}
+                    className={cn('w-full', !isUrlBlocked && pressable)}
+                    onClick={() => {
+                      if (isExpired) {
+                        setExpiredCopyTarget({
+                          url: subscribeURL,
+                          label: copyLabel,
+                          name: file.name,
+                          copyKey: cardCopyKey,
+                        })
+                        return
+                      }
+                      void handleCopy(subscribeURL, copyLabel, cardCopyKey)
+                    }}
+                  >
+                    {isCopied ? (
+                      <>
+                        <Check className='mr-2 size-4' />
+                        已复制
+                      </>
+                    ) : (
+                      <>
+                        <Copy className='mr-2 size-4' />
+                        复制链接
+                      </>
+                    )}
+                  </Button>
+                  <Button
+                    size='sm'
+                    variant='outline'
+                    disabled={isQrDisabled}
+                    className={cn('w-full', !isQrDisabled && pressable)}
+                    onClick={() =>
+                      setQrTarget({
+                        url: subscribeURL,
+                        name: file.name,
+                        formatLabel,
+                      })
+                    }
+                  >
+                    <QrCode className='mr-2 size-4' />
+                    二维码
+                  </Button>
+                  {format?.imports.map((target) =>
+                    isImportDisabled ? (
+                      <Button
+                        key={target}
+                        size='sm'
+                        variant='secondary'
+                        disabled
+                        className={cn(
+                          'w-full',
+                          format.imports.length === 1 && 'col-span-2'
+                        )}
+                      >
+                        <Download className='mr-2 size-4' />
+                        {IMPORT_LABELS[target]}
+                      </Button>
+                    ) : (
+                      <Button
+                        key={target}
+                        size='sm'
+                        variant='secondary'
+                        className={cn(
+                          'w-full',
+                          pressable,
+                          format.imports.length === 1 && 'col-span-2'
+                        )}
+                        asChild
+                      >
+                        <a
+                          href={buildImportURL(target, subscribeURL, file.name)}
+                        >
+                          <Download className='mr-2 size-4' />
+                          {IMPORT_LABELS[target]}
+                        </a>
+                      </Button>
+                    )
+                  )}
+                </div>
+              </CardContent>
+            </Card>
+          )
+        })
+      )}
+    </section>
+  )
+
+  return (
+    <div className='bg-background min-h-svh'>
+      <main
+        className={cn(
+          'mx-auto w-full px-4 py-8 pt-24 sm:px-6',
+          isAdmin ? 'max-w-7xl' : 'max-w-5xl'
+        )}
+      >
+        {isAdmin ? (
+          <div className='space-y-5'>
+            <section className='space-y-1.5'>
+              <h1 className='text-2xl font-bold tracking-tight sm:text-3xl'>
+                订阅中心
+              </h1>
+              <p className='text-muted-foreground text-sm'>
+                统一访问订阅链接、生成配置与管理订阅文件
+              </p>
+            </section>
+
+            <Tabs
+              value={activeTab}
+              onValueChange={handleTabChange}
+              className='space-y-5'
+            >
+              <div className='flex flex-wrap items-center justify-between gap-3'>
+                <TabsList
+                  aria-label='订阅中心功能切换'
+                  className='flex h-auto flex-wrap items-center gap-2 bg-transparent p-0'
+                >
+                  <TabsTrigger
+                    value='links'
+                    className='pixel-button bg-card text-muted-foreground hover:bg-accent/35 hover:text-foreground data-[state=active]:bg-primary/15 data-[state=active]:text-primary data-[state=active]:border-primary h-9 flex-none rounded-none border px-4 py-2 text-sm font-medium data-[state=active]:font-semibold data-[state=active]:shadow-none'
+                  >
+                    订阅链接
+                  </TabsTrigger>
+                  <TabsTrigger
+                    value='manage'
+                    className='pixel-button bg-card text-muted-foreground hover:bg-accent/35 hover:text-foreground data-[state=active]:bg-primary/15 data-[state=active]:text-primary data-[state=active]:border-primary h-9 flex-none rounded-none border px-4 py-2 text-sm font-medium data-[state=active]:font-semibold data-[state=active]:shadow-none'
+                  >
+                    订阅管理
+                  </TabsTrigger>
+                  <TabsTrigger
+                    value='generate'
+                    className='pixel-button bg-card text-muted-foreground hover:bg-accent/35 hover:text-foreground data-[state=active]:bg-primary/15 data-[state=active]:text-primary data-[state=active]:border-primary h-9 flex-none rounded-none border px-4 py-2 text-sm font-medium data-[state=active]:font-semibold data-[state=active]:shadow-none'
+                  >
+                    生成订阅
+                  </TabsTrigger>
+                </TabsList>
+
+                <Button
+                  type='button'
+                  variant='outline'
+                  size='sm'
+                  className='h-9 shrink-0'
+                  asChild
+                >
+                  <Link to='/templates-v3'>
+                    <FileStack className='mr-1.5 size-4' />
+                    模板管理
+                  </Link>
+                </Button>
+              </div>
+
+              <Separator className='opacity-50' />
+
+              <TabsContent
+                value='links'
+                forceMount
+                className='mt-0 data-[state=inactive]:hidden'
+              >
+                {linksSection}
+              </TabsContent>
+
+              <TabsContent
+                value='manage'
+                forceMount
+                className='mt-0 data-[state=inactive]:hidden'
+              >
+                {mountedTabs.has('manage') && (
+                  <Suspense fallback={<TabPanelFallback />}>
+                    <SubscribeFilesView
+                      embedded
+                      highlightedName={search.highlight ?? null}
+                      onNavigateToGenerate={handleNavigateToGenerate}
+                    />
+                  </Suspense>
+                )}
+              </TabsContent>
+
+              <TabsContent
+                value='generate'
+                forceMount
+                className='mt-0 data-[state=inactive]:hidden'
+              >
+                {mountedTabs.has('generate') && (
+                  <Suspense fallback={<TabPanelFallback />}>
+                    <GeneratorView
+                      embedded
+                      initialAggregateMode={search.mode === 'aggregate'}
+                      onAggregateModeConsumed={handleAggregateModeConsumed}
+                      onNavigateToManage={handleNavigateToManage}
+                    />
+                  </Suspense>
+                )}
+              </TabsContent>
+            </Tabs>
+          </div>
+        ) : (
+          <>
+            <section className='space-y-2 text-center sm:text-left'>
+              <h1 className='text-3xl font-semibold tracking-tight'>
+                订阅链接
+              </h1>
+              <p className='text-muted-foreground text-sm'>
+                默认的「自动识别」链接一条通用，客户端会自动拿到适合自己的格式；也可以切换成指定格式。
+              </p>
+            </section>
+            {linksSection}
+          </>
+        )}
       </main>
 
       <Dialog

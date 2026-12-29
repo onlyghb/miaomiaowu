@@ -117,7 +117,7 @@ export interface V3TemplateListItem {
   filename: string
 }
 
-export interface TemplateItem {
+interface TemplateItem {
   id: number
   name: string
   category: 'clash' | 'surge'

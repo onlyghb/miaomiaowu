@@ -35,6 +35,7 @@ import { handleServerError } from '@/lib/handle-server-error'
 import {
   allNavLinksForConfig,
   navMenuQueryFn,
+  normalizeNavMenuConfig,
   type NavLink,
 } from '@/lib/nav-links'
 import { Button } from '@/components/ui/button'
@@ -155,12 +156,12 @@ export function NavMenuCard() {
   useEffect(() => {
     if (!data || dirty) return
     // 配置里没提到的菜单项排在最后、保持默认相对顺序 —— 新版本加了菜单而管理员的
-    // 旧配置里没有它时,不该悄悄消失,也不该跳到最前面。
-    const known = new Set(allLinks.map((l) => l.to))
-    const fromCfg = (data.order ?? []).filter((to) => known.has(to))
-    const rest = allLinks.map((l) => l.to).filter((to) => !fromCfg.includes(to))
-    setOrder([...fromCfg, ...rest])
-    setHidden(data.hidden ?? [])
+    // 旧配置里没有它时,不该悄悄消失,也不该跳到最前面。同时过滤掉已合并移除的旧路径。
+    const knownPaths = allLinks.map((l) => l.to)
+    const normalized = normalizeNavMenuConfig(data, knownPaths)
+    const rest = knownPaths.filter((to) => !normalized.order.includes(to))
+    setOrder([...normalized.order, ...rest])
+    setHidden(normalized.hidden)
     // allLinks 每次渲染都是新数组,放进依赖会无限循环;它的内容是编译期固定的。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, dirty])

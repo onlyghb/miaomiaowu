@@ -145,34 +145,3 @@ export async function convertV2RuleSourceToV3(
     dnsPresetKey
   )
 }
-
-// V2 模板名 → 转换后 V3 模板文件名,例如 "标准版 - 典型分组" → "标准版_典型分组_v3.yaml"
-export function v2TemplateToV3Filename(baseName: string): string {
-  const sanitized = baseName
-    .trim()
-    .replace(/\s*-\s*/g, '_')
-    .replace(/[\\/:*?"<>|()（）\s]+/g, '_')
-    .replace(/^_+|_+$/g, '')
-  return `${sanitized || 'v2_template'}_v3.yaml`
-}
-
-// 保存 V3 模板文件,返回服务端确认的文件名
-export async function uploadV3Template(
-  filename: string,
-  content: string
-): Promise<string> {
-  const formData = new FormData()
-  formData.append(
-    'template',
-    new Blob([content], { type: 'text/yaml' }),
-    filename
-  )
-  const response = await api.post(
-    '/api/admin/rule-templates/upload',
-    formData,
-    {
-      headers: { 'Content-Type': 'multipart/form-data' },
-    }
-  )
-  return response.data.filename as string
-}

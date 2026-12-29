@@ -304,14 +304,6 @@ export type UploadFormState = {
   raw_output: boolean
 }
 
-export type AggregateFormState = {
-  name: string
-  description: string
-  filename: string
-  selected_tags: string[]
-  template_filename: string
-}
-
 export type MetadataFormState = {
   name: string
   description: string
