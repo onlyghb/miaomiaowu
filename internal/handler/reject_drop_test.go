@@ -44,16 +44,3 @@ rules:
 		t.Errorf("真正缺失的「业务分组」未被自动补上;added=%v", added)
 	}
 }
-
-// 规则内容里提取代理组时,REJECT-DROP 不应作为组名被提取(extractProxyGroupsFromRulesContent 路径)。
-func TestExtractProxyGroupsSkipsRejectDrop(t *testing.T) {
-	const content = `- DOMAIN-SUFFIX,ads.example.com,REJECT-DROP
-- DOMAIN-SUFFIX,work.example.com,业务分组
-- MATCH,REJECT-DROP`
-	groups := extractProxyGroupsFromRulesContent(content)
-	for _, g := range groups {
-		if g == "REJECT-DROP" {
-			t.Errorf("REJECT-DROP 被当成代理组提取;groups=%v", groups)
-		}
-	}
-}

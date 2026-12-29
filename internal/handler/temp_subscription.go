@@ -47,12 +47,7 @@ func generateTempSubCode() string {
 	return hex.EncodeToString(bytes)
 }
 
-// Create creates a new temporary subscription
-func (s *TempSubscriptionStore) Create(proxies []any, maxAccess int, expireSeconds int) *TempSubscription {
-	return s.CreateFor("", proxies, maxAccess, expireSeconds)
-}
-
-// CreateFor 同 Create,并记下签发人(生成这条临时订阅的用户)。
+// CreateFor 创建新的临时订阅，并记下签发人(生成这条临时订阅的用户)。
 func (s *TempSubscriptionStore) CreateFor(createdBy string, proxies []any, maxAccess int, expireSeconds int) *TempSubscription {
 	s.mu.Lock()
 	defer s.mu.Unlock()

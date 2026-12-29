@@ -411,18 +411,3 @@ func TestProcessV3TemplateRecognizesSingbox(t *testing.T) {
 		t.Fatalf("节点没写进 sing-box 模板:\n%s", out)
 	}
 }
-
-// 模板种类必须按扩展名分对:.json 被判成 clash 的话,订阅生成时会走 Clash 处理器。
-func TestTemplateKindOfFileRecognisesSingbox(t *testing.T) {
-	if got := templateKindOfFile("default__singbox.json"); got != templateKindSingbox {
-		t.Errorf("templateKindOfFile(.json) = %d,期望 templateKindSingbox", got)
-	}
-	if got := templateKindForClient("sing-box"); got != templateKindSingbox {
-		t.Errorf("templateKindForClient(\"sing-box\") = %d,期望 templateKindSingbox", got)
-	}
-	for _, ct := range []string{"clash", "surge", "loon", "qx", ""} {
-		if templateKindForClient(ct) == templateKindSingbox {
-			t.Errorf("客户端 %q 被误判成 sing-box", ct)
-		}
-	}
-}

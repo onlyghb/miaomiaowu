@@ -91,13 +91,6 @@ func (h *shortLinkHandler) TryServe(w http.ResponseWriter, r *http.Request) bool
 	return true
 }
 
-// ServeHTTP implements http.Handler for backward compatibility.
-func (h *shortLinkHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if !h.TryServe(w, r) {
-		http.NotFound(w, r)
-	}
-}
-
 // NewShortLinkResetHandler creates a handler for resetting short links.
 type shortLinkResetHandler struct {
 	repo *storage.TrafficRepository

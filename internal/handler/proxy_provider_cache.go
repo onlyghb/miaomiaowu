@@ -106,32 +106,6 @@ func (c *ProxyProviderCache) GetCacheStatus(configID int64) map[string]any {
 	}
 }
 
-// GetAllCacheStatus 获取所有缓存状态
-func (c *ProxyProviderCache) GetAllCacheStatus() map[int64]map[string]any {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-
-	result := make(map[int64]map[string]any)
-	for id, entry := range c.entries {
-		result[id] = map[string]any{
-			"cached":     true,
-			"expired":    c.IsExpired(entry),
-			"node_count": entry.NodeCount,
-			"fetched_at": entry.FetchedAt.Format(time.RFC3339),
-			"interval":   entry.Interval,
-		}
-	}
-	return result
-}
-
-// Clear 清空所有缓存
-func (c *ProxyProviderCache) Clear() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.entries = make(map[int64]*CacheEntry)
-	logger.Info("[代理集合缓存] 清空所有缓存")
-}
-
 // InitProxyProviderCacheOnStartup 服务启动时初始化所有 MMW 模式代理集合的缓存
 func InitProxyProviderCacheOnStartup(repo *storage.TrafficRepository) {
 	if repo == nil {

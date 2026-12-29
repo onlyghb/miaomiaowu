@@ -30,20 +30,6 @@ func MarshalYAMLWithIndent(node *yaml.Node) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// MarshalWithIndent marshals any value to YAML with 2-space indentation
-func MarshalWithIndent(v any) ([]byte, error) {
-	var buf bytes.Buffer
-	encoder := yaml.NewEncoder(&buf)
-	encoder.SetIndent(2)
-	if err := encoder.Encode(v); err != nil {
-		return nil, err
-	}
-	if err := encoder.Close(); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
-}
-
 // RemoveUnicodeEscapeQuotes 把序列化结果里被转义的 emoji 还原成字符本身,能去掉的双引号顺手去掉,
 // 并给已知的数字字段(端口、间隔等)去引号。
 //

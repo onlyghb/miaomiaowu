@@ -93,17 +93,6 @@ func (m *SilentModeManager) isKnownShortLink(path string) bool {
 	return ok
 }
 
-func (m *SilentModeManager) RecordSubscriptionAccess(username string) {
-	if username == "" {
-		return
-	}
-	m.lastActiveTime.Store(username, time.Now())
-	logger.Info("🔓 [SILENT_MODE] 用户获取订阅，恢复访问权限",
-		"username", username,
-		"time", time.Now().Format("2006-01-02 15:04:05"),
-	)
-}
-
 // RecordSubscriptionAccessWithIP records subscription access and enables global access for all IPs
 func (m *SilentModeManager) RecordSubscriptionAccessWithIP(username, ip string) {
 	if username == "" {

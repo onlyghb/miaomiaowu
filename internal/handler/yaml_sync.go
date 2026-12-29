@@ -260,24 +260,6 @@ func encodeValue(value any) *yaml.Node {
 	return node
 }
 
-// MarshalYAMLWithQuotedEmptyStrings marshals a map to YAML ensuring empty strings are quoted
-func MarshalYAMLWithQuotedEmptyStrings(data map[string]any) ([]byte, error) {
-	// Convert nil values to empty strings first
-	normalizeProxyFields(data)
-
-	// Build the root YAML node using our custom encodeValue
-	rootNode := encodeValue(data)
-
-	// Create a YAML document
-	doc := &yaml.Node{
-		Kind:    yaml.DocumentNode,
-		Content: []*yaml.Node{rootNode},
-	}
-
-	// Marshal to bytes
-	return yaml.Marshal(doc)
-}
-
 // fixShortIdStyleInNode recursively fixes short-id fields to use double quotes
 func fixShortIdStyleInNode(node *yaml.Node) {
 	if node == nil {

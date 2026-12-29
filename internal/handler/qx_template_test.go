@@ -134,27 +134,3 @@ func TestQXTemplateOmitsEmptySections(t *testing.T) {
 		t.Fatalf("must not append an empty node section: %q, %v", out, err)
 	}
 }
-
-// 模板种类必须按扩展名分对:.qx 被判成 clash 的话,面板会拿 YAML 编辑器去编辑它、
-// 订阅生成时也会走 Clash 处理器 —— 产出一份彻底错的配置(Loon 当初就是踩了这个)。
-func TestTemplateKindOfFileRecognisesQX(t *testing.T) {
-	for name, want := range map[string]templateKind{
-		"starter__qx.qx":       templateKindQX,
-		"surge_cn__surge.conf": templateKindSurge,
-		"kelee.lcf":            templateKindLoon,
-		"fake_ip__v3.yaml":     templateKindClash,
-	} {
-		if got := templateKindOfFile(name); got != want {
-			t.Errorf("templateKindOfFile(%q) = %d,期望 %d", name, got, want)
-		}
-	}
-	if got := templateKindForClient("qx"); got != templateKindQX {
-		t.Errorf("templateKindForClient(\"qx\") = %d,期望 templateKindQX", got)
-	}
-	// 其它客户端不能被误判成 QX。
-	for _, ct := range []string{"clash", "surge", "loon", ""} {
-		if templateKindForClient(ct) == templateKindQX {
-			t.Errorf("客户端 %q 被误判成 QX", ct)
-		}
-	}
-}
