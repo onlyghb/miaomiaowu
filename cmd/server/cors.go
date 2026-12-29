@@ -77,3 +77,17 @@ func setCORSHeaders(w http.ResponseWriter, origin string, allowAll bool) {
 	w.Header().Set("Access-Control-Allow-Headers", "Authorization, MM-Authorization, Content-Type")
 	w.Header().Set("Access-Control-Expose-Headers", "X-Silent-Mode")
 }
+
+func withSecurityHeaders(next http.Handler) http.Handler {
+	if next == nil {
+		return http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "SAMEORIGIN")
+		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+		next.ServeHTTP(w, r)
+	})
+}

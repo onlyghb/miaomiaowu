@@ -187,14 +187,18 @@ interface GeoIPInfo {
   as_domain?: string
 }
 
-const IPINFO_TOKEN = 'cddae164b36656'
+const IPINFO_TOKEN = (import.meta.env.VITE_IPINFO_TOKEN ?? '').trim()
 
 export async function getGeoIPInfo(ip: string): Promise<GeoIPInfo> {
+  if (!IPINFO_TOKEN) {
+    throw new Error('未配置 VITE_IPINFO_TOKEN，已禁用外部 GeoIP 查询以保护隐私')
+  }
+
   // 去除 IPv6 地址的方括号（如 [2a03:4000:6:d221::1] -> 2a03:4000:6:d221::1）
   const cleanIp = ip.replace(/^\[|\]$/g, '')
 
   const response = await fetch(
-    `https://api.ipinfo.io/lite/${cleanIp}?token=${IPINFO_TOKEN}`
+    `https://api.ipinfo.io/lite/${cleanIp}?token=${encodeURIComponent(IPINFO_TOKEN)}`
   )
 
   if (!response.ok) {

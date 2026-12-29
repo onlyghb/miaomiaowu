@@ -10,6 +10,8 @@ import (
 	"miaomiaowu/internal/logger"
 	"net"
 	"net/http"
+	"net/url"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -24,8 +26,10 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// GeoIP 缓存和 API 配置
-const ipInfoToken = "cddae164b36656"
+// GeoIP 缓存配置：仅在显式配置 MMW_IPINFO_TOKEN 时才查询外部 ipinfo.io，避免向第三方泄露节点 IP。
+func getIPInfoToken() string {
+	return strings.TrimSpace(os.Getenv("MMW_IPINFO_TOKEN"))
+}
 
 type geoIPResponse struct {
 	IP          string `json:"ip"`
@@ -57,6 +61,10 @@ func getGeoIPCountryCode(ipOrHost string) string {
 	if ipOrHost == "" {
 		return ""
 	}
+	token := getIPInfoToken()
+	if token == "" {
+		return ""
+	}
 
 	// 如果是域名，先解析为 IP
 	ip := ipOrHost
@@ -77,7 +85,7 @@ func getGeoIPCountryCode(ipOrHost string) string {
 
 	// 查询 API
 	client := &http.Client{Timeout: 5 * time.Second}
-	resp, err := client.Get(fmt.Sprintf("https://api.ipinfo.io/lite/%s?token=%s", ip, ipInfoToken))
+	resp, err := client.Get(fmt.Sprintf("https://api.ipinfo.io/lite/%s?token=%s", url.PathEscape(ip), url.QueryEscape(token)))
 	if err != nil {
 		logger.Info("[GeoIP] IP查询失败", "ip", ip, "error", err)
 		// 缓存空结果避免重复查询

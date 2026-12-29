@@ -208,3 +208,21 @@ func TestNormalizeConfigEmojiIconCanUseEitherOne(t *testing.T) {
 		t.Fatalf("expected only-icon item to fill emoji from icon, got emoji=%q icon=%q", got[1].Emoji, got[1].Icon)
 	}
 }
+
+func TestFetchConfigUsesEmbeddedByDefault(t *testing.T) {
+	t.Setenv("PROXY_GROUPS_SOURCE_URL", "")
+	data, source, err := FetchConfig("")
+	if err != nil {
+		t.Fatalf("FetchConfig(\"\") failed: %v", err)
+	}
+	if source != DefaultSourceURL {
+		t.Fatalf("expected source %q, got %q", DefaultSourceURL, source)
+	}
+	var got []ProxyGroupCategory
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatalf("unmarshal embedded config failed: %v", err)
+	}
+	if len(got) == 0 {
+		t.Fatalf("expected non-empty embedded proxy groups")
+	}
+}

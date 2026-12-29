@@ -1,17 +1,22 @@
 package proxygroups
 
 import (
+	_ "embed"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 )
 
+//go:embed default_proxy_groups.json
+var embeddedProxyGroups []byte
+
 const (
-	// DefaultSourceURL 默认的远程配置地址
-	DefaultSourceURL = "https://gh-proxy.com/https://raw.githubusercontent.com/iluobei/miaomiaowu/refs/heads/main/configs/proxy-groups-lite.json"
+	// DefaultSourceURL 默认配置标识（仅在手动指定远程地址或环境变量时发外网请求）
+	DefaultSourceURL = "embedded"
 )
 
 var (
@@ -19,37 +24,41 @@ var (
 	ErrDownloadFailed = errors.New("proxy groups config download failed")
 )
 
-// 注:代理组配置源为管理员配置(且默认公共 URL),允许指向 LAN/自建源,故用普通客户端。
+// 注:代理组配置源为管理员配置(且默认使用内置配置),允许管理员显式指定 LAN/自建源,故用普通客户端。
 var httpClient = &http.Client{
 	Timeout: 30 * time.Second,
 }
 
 // ResolveSourceURL 解析配置源地址
-// 优先级: 传入参数 > 环境变量 > 默认地址
+// 优先级: 传入参数 > 环境变量 > 内置配置 (embedded)
 func ResolveSourceURL(overrideURL string) string {
-	if overrideURL != "" {
-		return overrideURL
+	if trimmed := strings.TrimSpace(overrideURL); trimmed != "" {
+		return trimmed
 	}
 
-	if env := os.Getenv("PROXY_GROUPS_SOURCE_URL"); env != "" {
+	if env := strings.TrimSpace(os.Getenv("PROXY_GROUPS_SOURCE_URL")); env != "" {
 		return env
 	}
 
 	return DefaultSourceURL
 }
 
-// FetchConfig 从远程下载并验证代理组配置
-// 数据仅保存在内存中,不写入磁盘
-// 返回值:
-//   - []byte: 配置数据
-//   - string: 解析后的实际 URL
-//   - error: 错误信息
+// FetchConfig 加载并验证代理组配置。
+// 未配置自定义远程地址时直接从内嵌 JSON 读取，不向第三方服务器发起启动请求。
 func FetchConfig(overrideURL string) ([]byte, string, error) {
 	resolvedURL := ResolveSourceURL(overrideURL)
 
-	data, err := downloadConfig(resolvedURL)
-	if err != nil {
-		return nil, resolvedURL, err
+	var (
+		data []byte
+		err  error
+	)
+	if resolvedURL == DefaultSourceURL {
+		data = embeddedProxyGroups
+	} else {
+		data, err = downloadConfig(resolvedURL)
+		if err != nil {
+			return nil, resolvedURL, err
+		}
 	}
 
 	// 规范化并验证配置有效性

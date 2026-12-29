@@ -414,10 +414,11 @@ func main() {
 	handlerWithAudit := handler.OperationAuditMiddleware(mux, repo, tokenStore)
 	handlerWithSilentMode := silentModeManager.Middleware(handlerWithAudit)
 	handlerWithCORS := withCORS(handlerWithSilentMode, allowedOrigins)
+	handlerWithSecurity := withSecurityHeaders(handlerWithCORS)
 
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           handlerWithCORS,
+		Handler:           handlerWithSecurity,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
