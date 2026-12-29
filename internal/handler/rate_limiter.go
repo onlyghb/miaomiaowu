@@ -33,17 +33,6 @@ type LoginRateLimiter struct {
 	skipLocalIP     bool
 }
 
-func NewLoginRateLimiter() *LoginRateLimiter {
-	l := &LoginRateLimiter{
-		maxAttempts:    5,
-		windowDuration: time.Hour,
-		lockDuration:   time.Hour,
-		skipLocalIP:    true,
-	}
-	globalLoginRateLimiter = l
-	return l
-}
-
 func NewLoginRateLimiterWithConfig(maxAttempts, windowMinutes, lockMinutes int) *LoginRateLimiter {
 	l := &LoginRateLimiter{
 		maxAttempts:    maxAttempts,

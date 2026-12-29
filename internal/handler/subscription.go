@@ -103,15 +103,6 @@ type subscriptionEndpoint struct {
 	inner  *SubscriptionHandler
 }
 
-func NewSubscriptionHandler(repo *storage.TrafficRepository, baseDir string) http.Handler {
-	if repo == nil {
-		panic("subscription handler requires repository")
-	}
-
-	summary := NewTrafficSummaryHandler(repo)
-	return newSubscriptionHandler(summary, repo, baseDir, subscriptionDefaultType)
-}
-
 // NewSubscriptionHandlerConcrete creates a subscription handler and returns the concrete type.
 // This is used when other handlers need direct access to the SubscriptionHandler.
 func NewSubscriptionHandlerConcrete(repo *storage.TrafficRepository, baseDir string) *SubscriptionHandler {
@@ -1176,15 +1167,6 @@ func buildSubscriptionHeader(totalLimit, totalUsed int64, expireAt *time.Time) s
 		expire = strconv.FormatInt(expireAt.Unix(), 10)
 	}
 	return "upload=0; download=" + download + "; total=" + total + "; expire=" + expire
-}
-
-// getKeys returns the keys of a map as a slice
-func getKeys(m map[string]bool) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	return keys
 }
 
 // GetExternalSubscriptionsFromFile extracts external subscription URLs from YAML file content

@@ -195,53 +195,6 @@ func applyCustomRulesToYaml(ctx context.Context, repo *storage.TrafficRepository
 	return applyCustomRulesToYamlFiltered(ctx, repo, yamlData, nil)
 }
 
-// removeDuplicateRulesCaseInsensitive removes rules from existing list that match newRules (case-insensitive)
-func removeDuplicateRulesCaseInsensitive(existing []any, newRules []any) []any {
-	// Build a set of new rules in lowercase for O(n) lookup
-	// Extract text before second comma for comparison
-	newRulesSet := make(map[string]bool)
-	hasMatchRule := false
-	for _, rule := range newRules {
-		if ruleStr, ok := rule.(string); ok {
-			// Extract text before second comma
-			key := extractRuleKey(ruleStr)
-			newRulesSet[strings.ToLower(key)] = true
-
-			// Check if there's a MATCH rule in newRules (handle YAML format with "- " prefix)
-			if isMatchRule(ruleStr) {
-				hasMatchRule = true
-			}
-		}
-	}
-
-	// Filter out existing rules that match new rules (case-insensitive)
-	var filtered []any
-	for _, rule := range existing {
-		if ruleStr, ok := rule.(string); ok {
-			// Extract text before second comma for comparison
-			key := extractRuleKey(ruleStr)
-
-			// If newRules contains MATCH rule, remove all MATCH rules from existing
-			if hasMatchRule && isMatchRule(ruleStr) {
-				logger.Info("删除重复的MATCH规则", "rule", ruleStr)
-				continue
-			}
-
-			// Only keep if not a duplicate (case-insensitive)
-			if !newRulesSet[strings.ToLower(key)] {
-				filtered = append(filtered, rule)
-			} else {
-				logger.Info("删除重复规则", "rule", ruleStr)
-			}
-		} else {
-			// Keep non-string rules as-is
-			filtered = append(filtered, rule)
-		}
-	}
-
-	return filtered
-}
-
 // extractRuleKey extracts text before the second comma from a rule string
 func extractRuleKey(ruleStr string) string {
 	// Count commas and extract text before second comma
@@ -270,7 +223,7 @@ func isMatchRule(ruleStr string) bool {
 }
 
 // removeDuplicateNodesBasedOnNewRules removes duplicate yaml nodes from existing based on newRules
-// Uses the same logic as removeDuplicateRulesCaseInsensitive but works with yaml.Node
+// Compares rule keys case-insensitively and replaces existing MATCH rules when newRules contains a MATCH rule.
 func removeDuplicateNodesBasedOnNewRules(existing []*yaml.Node, newRules []*yaml.Node) []*yaml.Node {
 	// Build a set of new rules in lowercase for O(n) lookup
 	newRulesSet := make(map[string]bool)
@@ -462,68 +415,6 @@ func autoAddMissingProxyGroups(docNode *yaml.Node) []string {
 	}
 
 	return missingGroups
-}
-
-// extractProxyGroupsFromRulesContent extracts proxy group names from rules content
-func extractProxyGroupsFromRulesContent(content string) []string {
-	var groups []string
-	groupSet := make(map[string]bool)
-
-	// Parse content as YAML to get rules list
-	var rulesData any
-	if err := yaml.Unmarshal([]byte(content), &rulesData); err != nil {
-		return groups
-	}
-
-	// Handle different formats
-	var rulesList []string
-	switch v := rulesData.(type) {
-	case []any:
-		for _, rule := range v {
-			if ruleStr, ok := rule.(string); ok {
-				rulesList = append(rulesList, ruleStr)
-			}
-		}
-	case map[string]any:
-		if rules, ok := v["rules"].([]any); ok {
-			for _, rule := range rules {
-				if ruleStr, ok := rule.(string); ok {
-					rulesList = append(rulesList, ruleStr)
-				}
-			}
-		}
-	}
-
-	// Extract proxy groups from rules
-	for _, ruleStr := range rulesList {
-		parts := strings.Split(ruleStr, ",")
-		if len(parts) >= 3 {
-			var policy string
-			lastPart := strings.TrimSpace(parts[len(parts)-1])
-			if lastPart == "no-resolve" && len(parts) >= 4 {
-				policy = strings.TrimSpace(parts[len(parts)-2])
-			} else {
-				policy = lastPart
-			}
-			// Skip built-in policies
-			if policy != "DIRECT" && policy != "REJECT" && policy != "REJECT-DROP" && policy != "PROXY" && policy != "" {
-				if !groupSet[policy] {
-					groupSet[policy] = true
-					groups = append(groups, policy)
-				}
-			}
-		} else if len(parts) == 2 {
-			policy := strings.TrimSpace(parts[1])
-			if policy != "DIRECT" && policy != "REJECT" && policy != "REJECT-DROP" && policy != "PROXY" && policy != "" {
-				if !groupSet[policy] {
-					groupSet[policy] = true
-					groups = append(groups, policy)
-				}
-			}
-		}
-	}
-
-	return groups
 }
 
 // findFieldNode finds a field node by key in a mapping node
