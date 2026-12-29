@@ -710,9 +710,9 @@ func (h *subscribeFilesHandler) handleDelete(w http.ResponseWriter, r *http.Requ
 // 支持格式: attachment;filename*=UTF-8”%E6%B3%A1%E6%B3%A1Dog
 func parseFilenameFromContentDisposition(header string) string {
 	// 查找 filename*= 部分
-	if idx := strings.Index(header, "filename*="); idx != -1 {
+	if _, after, ok := strings.Cut(header, "filename*="); ok {
 		// 提取等号后的内容
-		value := header[idx+10:]
+		value := after
 		// 查找两个单引号后的内容
 		if idx2 := strings.LastIndex(value, "''"); idx2 != -1 {
 			encoded := value[idx2+2:]
@@ -724,8 +724,8 @@ func parseFilenameFromContentDisposition(header string) string {
 	}
 
 	// 如果没有filename*=，尝试filename=
-	if idx := strings.Index(header, "filename="); idx != -1 {
-		value := header[idx+9:]
+	if _, after, ok := strings.Cut(header, "filename="); ok {
+		value := after
 		value = strings.Trim(value, `"`)
 		if idx2 := strings.IndexAny(value, ";,"); idx2 != -1 {
 			value = value[:idx2]

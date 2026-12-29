@@ -402,10 +402,7 @@ func tailFile(path string, n int) (string, error) {
 	offset := fileSize
 
 	for offset > 0 && lineCount <= n {
-		readSize := int64(chunkSize)
-		if readSize > offset {
-			readSize = offset
-		}
+		readSize := min(int64(chunkSize), offset)
 		offset -= readSize
 
 		chunk := make([]byte, readSize)

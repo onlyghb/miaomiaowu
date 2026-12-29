@@ -1591,18 +1591,12 @@ func buildSubInfoSuffix(sub storage.ExternalSubscription) string {
 
 	if sub.Total > 0 {
 		used := sub.Upload + sub.Download
-		remaining := sub.Total - used
-		if remaining < 0 {
-			remaining = 0
-		}
+		remaining := max(sub.Total-used, 0)
 		parts = append(parts, formatTrafficShort(remaining)+"📊")
 	}
 
 	if sub.Expire != nil {
-		days := int(time.Until(*sub.Expire).Hours() / 24)
-		if days < 0 {
-			days = 0
-		}
+		days := max(int(time.Until(*sub.Expire).Hours()/24), 0)
 		parts = append(parts, fmt.Sprintf("%dDays⏳", days))
 	}
 

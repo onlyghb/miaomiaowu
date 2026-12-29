@@ -140,9 +140,7 @@ func refreshCertProbeTrust(ctx context.Context, repo *storage.TrafficRepository)
 	jobs := make(chan target)
 	var wg sync.WaitGroup
 	for range certProbeTrustWorkers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for t := range jobs {
 				dialCtx, cancel := context.WithTimeout(ctx, certProbeTrustDialTimeout)
 				ok, err := probePeerCertTrust(dialCtx, t.server, t.port, t.sni, t.alpn)
@@ -163,7 +161,7 @@ func refreshCertProbeTrust(ctx context.Context, repo *storage.TrafficRepository)
 				}
 				mu.Unlock()
 			}
-		}()
+		})
 	}
 	for _, t := range targets {
 		select {

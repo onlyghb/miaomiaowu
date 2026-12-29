@@ -174,10 +174,7 @@ func (h *TrafficSummaryHandler) RecordDailyUsage(ctx context.Context) error {
 	if externalLimit > 0 || externalUsed > 0 {
 		totalLimit += externalLimit
 		totalUsed += externalUsed
-		totalRemaining = totalLimit - totalUsed
-		if totalRemaining < 0 {
-			totalRemaining = 0
-		}
+		totalRemaining = max(totalLimit-totalUsed, 0)
 
 		logger.Info("[流量记录] 添加外部订阅流量",
 			"limit_gb", bytesToGigabytes(externalLimit),
@@ -690,10 +687,7 @@ func (h *TrafficSummaryHandler) fetchNezhaTotals(ctx context.Context, cfg storag
 		totalUsed += used
 	}
 
-	totalRemaining := totalLimit - totalUsed
-	if totalRemaining < 0 {
-		totalRemaining = 0
-	}
+	totalRemaining := max(totalLimit-totalUsed, 0)
 
 	logger.Info("[Nezha] 总计流量",
 		"limit_gb", bytesToGigabytes(totalLimit),
@@ -849,10 +843,7 @@ func (h *TrafficSummaryHandler) fetchNezhaV0Totals(ctx context.Context, cfg stor
 		totalUsed += used
 	}
 
-	totalRemaining := totalLimit - totalUsed
-	if totalRemaining < 0 {
-		totalRemaining = 0
-	}
+	totalRemaining := max(totalLimit-totalUsed, 0)
 
 	logger.Info("[Nezha V0] 总计流量",
 		"limit_gb", bytesToGigabytes(totalLimit),
@@ -939,14 +930,8 @@ func (h *TrafficSummaryHandler) fetchKomariTotals(ctx context.Context, cfg stora
 			continue
 		}
 
-		up := jsonNumberToInt64(info.NetTotalUp)
-		if up < 0 {
-			up = 0
-		}
-		down := jsonNumberToInt64(info.NetTotalDown)
-		if down < 0 {
-			down = 0
-		}
+		up := max(jsonNumberToInt64(info.NetTotalUp), 0)
+		down := max(jsonNumberToInt64(info.NetTotalDown), 0)
 
 		observed[cleanID] = struct {
 			Up   int64
@@ -1001,10 +986,7 @@ func (h *TrafficSummaryHandler) fetchKomariTotals(ctx context.Context, cfg stora
 		totalUsed += used
 	}
 
-	totalRemaining := totalLimit - totalUsed
-	if totalRemaining < 0 {
-		totalRemaining = 0
-	}
+	totalRemaining := max(totalLimit-totalUsed, 0)
 
 	logger.Info("[Komari] 总计流量",
 		"limit_gb", bytesToGigabytes(totalLimit),
@@ -1155,10 +1137,7 @@ func (h *TrafficSummaryHandler) loadHistory(ctx context.Context, days int) ([]tr
 	for _, record := range records {
 		delta := record.TotalUsed
 		if hasPrev {
-			delta = record.TotalUsed - prevUsed
-			if delta < 0 {
-				delta = 0
-			}
+			delta = max(record.TotalUsed-prevUsed, 0)
 		}
 
 		prevUsed = record.TotalUsed

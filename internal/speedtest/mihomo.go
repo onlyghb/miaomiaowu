@@ -43,7 +43,7 @@ func mihomoVersion(bin string) string {
 // versionGTE 比较点分版本 a >= b(仅比 X.Y.Z 前三段)。
 func versionGTE(a, b string) bool {
 	pa, pb := strings.Split(a, "."), strings.Split(b, ".")
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		var x, y int
 		if i < len(pa) {
 			x, _ = strconv.Atoi(pa[i])

@@ -87,8 +87,8 @@ func fetchAndConvertLoonRuleSet(url, behavior, policy string) ([]string, bool) {
 	// MRS 是二进制,读不了 —— 取同目录的 .yaml。绝大多数发布 .mrs 的仓库都同时发 .yaml,
 	// 因为 mihomo 之外的客户端都要用后者。
 	candidates := []string{url}
-	if strings.HasSuffix(url, ".mrs") {
-		candidates = []string{strings.TrimSuffix(url, ".mrs") + ".yaml"}
+	if before, ok := strings.CutSuffix(url, ".mrs"); ok {
+		candidates = []string{before + ".yaml"}
 	}
 	for _, u := range candidates {
 		body, err := fetchLoonRuleSetBody(u)
@@ -225,8 +225,8 @@ func ruleEntryToLoon(entry, behavior, policy string) string {
 		// 但比整条丢掉更接近原意。
 		d := entry
 		for _, p := range []string{"+.", "*.", "."} {
-			if strings.HasPrefix(d, p) {
-				return "DOMAIN-SUFFIX," + strings.TrimPrefix(d, p) + "," + policy
+			if after, ok := strings.CutPrefix(d, p); ok {
+				return "DOMAIN-SUFFIX," + after + "," + policy
 			}
 		}
 		if strings.Contains(d, "*") {

@@ -14,7 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"sort"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -569,7 +569,7 @@ func downloadChecksumAndVerify(checksumURL, filePath, assetName string) error {
 }
 
 func parseChecksumForAsset(content, assetName string) (string, error) {
-	for _, rawLine := range strings.Split(content, "\n") {
+	for rawLine := range strings.SplitSeq(content, "\n") {
 		line := strings.TrimSpace(rawLine)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
@@ -850,7 +850,7 @@ func cleanOldBackups(dir string) {
 		return
 	}
 
-	sort.Strings(backups)
+	slices.Sort(backups)
 	for _, name := range backups[:len(backups)-maxBackups] {
 		path := filepath.Join(dir, name)
 		if err := os.Remove(path); err != nil {

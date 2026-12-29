@@ -5,7 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"sort"
+	"slices"
+	"strings"
 	"testing"
 
 	"miaomiaowu/internal/storage"
@@ -21,13 +22,14 @@ func proxyJSON(name, server string, port int) string {
 
 func clashFeed(t *testing.T, proxies ...string) *httptest.Server {
 	t.Helper()
-	body := "proxies:\n"
+	var body strings.Builder
+	body.WriteString("proxies:\n")
 	for _, p := range proxies {
-		body += "  - " + p + "\n"
+		body.WriteString("  - " + p + "\n")
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/yaml")
-		_, _ = w.Write([]byte(body))
+		_, _ = w.Write([]byte(body.String()))
 	}))
 	t.Cleanup(srv.Close)
 	return srv
@@ -56,7 +58,7 @@ func sortedNames(nodes []storage.Node) []string {
 	for i, node := range nodes {
 		out[i] = node.NodeName
 	}
-	sort.Strings(out)
+	slices.Sort(out)
 	return out
 }
 

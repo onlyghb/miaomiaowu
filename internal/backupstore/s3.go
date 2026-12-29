@@ -10,7 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 )
@@ -264,7 +264,7 @@ func canonicalHeaders(req *http.Request) (string, string) {
 		names = append(names, "host")
 		values["host"] = req.URL.Host
 	}
-	sort.Strings(names)
+	slices.Sort(names)
 	var sb strings.Builder
 	for _, n := range names {
 		sb.WriteString(n)

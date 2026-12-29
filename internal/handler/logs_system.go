@@ -116,11 +116,10 @@ func parseLogfmtLine(line string) logRow {
 // cutLogfmtValue 从 s 中定位 key（形如 "time="），取其后的一个 logfmt 值，
 // 返回 (值, 该值之后的剩余串, 是否找到)。值可能带引号也可能是裸 token。
 func cutLogfmtValue(s, key string) (string, string, bool) {
-	idx := strings.Index(s, key)
-	if idx < 0 {
+	_, after, ok := strings.Cut(s, key)
+	if !ok {
 		return "", s, false
 	}
-	after := s[idx+len(key):]
 	if strings.HasPrefix(after, `"`) {
 		// 引号值：找配对的未转义右引号
 		end := 1

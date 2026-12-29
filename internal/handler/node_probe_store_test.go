@@ -8,7 +8,7 @@ import (
 // ring 必须真的封顶:探测每 5 分钟一轮跑很久,不封顶的话内存只增不减。
 func TestNodeProbeRingIsBounded(t *testing.T) {
 	s := NewNodeProbeStore(3)
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		s.Record(1, int64(i), true, "master")
 	}
 	st, ok := s.Snapshot(1)

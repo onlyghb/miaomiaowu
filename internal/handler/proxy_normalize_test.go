@@ -238,7 +238,7 @@ func TestNormalizeClashConfigJSON_InvalidInputUnchanged(t *testing.T) {
 // 经过规范化后生成的 YAML 不应再出现 mihomo 无法解析的标量 ws-opts。
 func TestNormalizeProxyFields_EndToEnd(t *testing.T) {
 	proxies := make([]map[string]any, 0, 91)
-	for i := 0; i < 91; i++ {
+	for i := range 91 {
 		p := map[string]any{
 			"name":    "节点" + string(rune('A'+i%26)) + string(rune('0'+i/26)),
 			"type":    "vmess",

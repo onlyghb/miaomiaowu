@@ -56,10 +56,7 @@ func TestResyncCooldownIsAtLeastFloor(t *testing.T) {
 	s := &NodeProbeScheduler{lastResync: map[string]time.Time{}}
 
 	// 用户把阈值设成 1 分钟,冷却仍必须抬到硬下限
-	cooldown := time.Duration(1) * time.Minute
-	if cooldown < nodeProbeResyncMinInterval {
-		cooldown = nodeProbeResyncMinInterval
-	}
+	cooldown := max(time.Duration(1)*time.Minute, nodeProbeResyncMinInterval)
 	if cooldown != nodeProbeResyncMinInterval {
 		t.Fatalf("冷却 = %s, want 抬到硬下限 %s", cooldown, nodeProbeResyncMinInterval)
 	}

@@ -146,10 +146,7 @@ func (h *probeConfigHandler) handleUpdate(w http.ResponseWriter, r *http.Request
 			return
 		}
 
-		monthlyBytes := int64(math.Round(srv.MonthlyTrafficGB * bytesPerGigabyte))
-		if monthlyBytes < 0 {
-			monthlyBytes = 0
-		}
+		monthlyBytes := max(int64(math.Round(srv.MonthlyTrafficGB*bytesPerGigabyte)), 0)
 
 		sanitized = append(sanitized, sanitizedServer{
 			ServerID:            serverID,

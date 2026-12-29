@@ -7,6 +7,7 @@ import (
 	"miaomiaowu/internal/logger"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"miaomiaowu/internal/util"
 
@@ -388,9 +389,7 @@ func syncNodeToYAMLFiles(subscribeDir, oldNodeName, newNodeName string, clashCon
 					modified = true
 				} else {
 					// Name unchanged: update node config in place
-					for key, value := range newClashConfig {
-						proxyMap[key] = value
-					}
+					maps.Copy(proxyMap, newClashConfig)
 					newProxies = append(newProxies, proxyMap)
 					modified = true
 				}
@@ -853,14 +852,14 @@ func replaceNodeNameInRule(rule, oldName, newName string) string {
 	parts := splitRule(rule)
 	if len(parts) >= 3 && parts[len(parts)-1] == oldName {
 		parts[len(parts)-1] = newName
-		result := ""
+		var result strings.Builder
 		for i, part := range parts {
 			if i > 0 {
-				result += ","
+				result.WriteString(",")
 			}
-			result += part
+			result.WriteString(part)
 		}
-		return result
+		return result.String()
 	}
 	return rule
 }

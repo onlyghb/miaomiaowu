@@ -31,7 +31,7 @@ func TestLegacyTelegramUnchanged(t *testing.T) {
 	if ok, reason := n.CheckEnabled(EventLogin); ok || reason != ReasonEventDisabled {
 		t.Fatalf("登录事件没开: %v %s", ok, reason)
 	}
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		typ, title := EventNodeProbeOffline, "节点不可用"
 		if i%2 == 1 {
 			typ, title = EventNodeProbeOnline, "节点已恢复"
@@ -177,7 +177,7 @@ func TestDispatchChannelsIndependent(t *testing.T) {
 	injectChannel(t, n, 2, fast)
 
 	var wg sync.WaitGroup
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		wg.Add(1)
 		title := string(rune('a' + i))
 		go func() { defer wg.Done(); _ = n.Send(context.Background(), Event{Type: EventLogin, Title: title}) }()
