@@ -22,6 +22,7 @@ interface SaveSubscribeDialogProps {
   onSubscribeFilenameChange: (value: string) => void
   subscribeDescription: string
   onSubscribeDescriptionChange: (value: string) => void
+  nameError?: string
   isPending: boolean
   onSave: () => void
 }
@@ -36,6 +37,7 @@ export function SaveSubscribeDialog({
   onSubscribeFilenameChange,
   subscribeDescription,
   onSubscribeDescriptionChange,
+  nameError,
   isPending,
   onSave,
 }: SaveSubscribeDialogProps) {
@@ -67,8 +69,14 @@ export function SaveSubscribeDialog({
               id='subscribe-name'
               placeholder='例如：我的订阅'
               value={subscribeName}
+              aria-invalid={Boolean(nameError)}
               onChange={(e) => onSubscribeNameChange(e.target.value)}
             />
+            {nameError && (
+              <p className='text-destructive text-xs' role='alert'>
+                {nameError}
+              </p>
+            )}
           </div>
           <div className='space-y-2'>
             <Label htmlFor='subscribe-filename'>文件名（可选）</Label>

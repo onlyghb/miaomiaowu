@@ -37,7 +37,7 @@ export function RuleSelector({
   selectedCategories,
   onCategoriesChange,
 }: RuleSelectorProps) {
-  const [isOpen, setIsOpen] = useState(true)
+  const [isOpen, setIsOpen] = useState(ruleSet === 'custom')
   const {
     data: categories = [],
     isLoading,
@@ -120,9 +120,6 @@ export function RuleSelector({
   const handleRuleSetChange = (value: string) => {
     const newRuleSet = value as PredefinedRuleSetType
     onRuleSetChange(newRuleSet)
-
-    // Always show categories, expanded by default
-    setIsOpen(true)
   }
 
   return (
@@ -163,23 +160,27 @@ export function RuleSelector({
       </p>
 
       <Collapsible open={isOpen} onOpenChange={setIsOpen}>
-        <div className='rounded-lg border p-4'>
-          <div className='mb-3 flex items-center justify-between'>
-            <p className='text-sm font-medium'>
-              已选择 {selectedCategories.length} 个类别
-            </p>
-            <CollapsibleTrigger asChild>
-              <Button variant='ghost' size='sm'>
-                {isOpen ? (
-                  <ChevronUp className='h-4 w-4' />
-                ) : (
-                  <ChevronDown className='h-4 w-4' />
-                )}
-              </Button>
-            </CollapsibleTrigger>
-          </div>
+        <div className='bg-muted/30 rounded-lg border'>
+          <CollapsibleTrigger asChild>
+            <Button
+              type='button'
+              variant='ghost'
+              className='flex h-auto w-full items-center justify-between px-3.5 py-2.5 text-sm font-medium'
+              aria-label={isOpen ? '收起规则类别' : '展开规则类别'}
+            >
+              <span>
+                已选择 {selectedCategories.length} 个类别 ·{' '}
+                {isOpen ? '收起自定义类别' : '展开自定义类别'}
+              </span>
+              {isOpen ? (
+                <ChevronUp className='text-muted-foreground h-4 w-4 shrink-0' />
+              ) : (
+                <ChevronDown className='text-muted-foreground h-4 w-4 shrink-0' />
+              )}
+            </Button>
+          </CollapsibleTrigger>
 
-          <CollapsibleContent>
+          <CollapsibleContent className='border-t p-4'>
             {isLoading && (
               <p className='text-muted-foreground text-sm'>
                 正在加载规则分类...
@@ -198,21 +199,23 @@ export function RuleSelector({
             {!isLoading && !isError && categories.length > 0 && (
               <div className='grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3'>
                 {categories.map((category) => (
-                  <div
+                  <label
                     key={category.name}
-                    className='flex cursor-pointer items-center space-x-2'
-                    onClick={() => handleCategoryToggle(category.name)}
+                    htmlFor={`category-${category.name}`}
+                    className='flex cursor-pointer items-center space-x-2 select-none'
                   >
                     <Checkbox
                       id={`category-${category.name}`}
                       checked={selectedCategories.includes(category.name)}
-                      onCheckedChange={() => {}}
+                      onCheckedChange={() =>
+                        handleCategoryToggle(category.name)
+                      }
                     />
-                    <div className='flex items-center gap-1.5 text-sm leading-none'>
+                    <span className='flex items-center gap-1.5 text-sm leading-none'>
                       <span>{category.icon}</span>
                       <span>{category.label}</span>
-                    </div>
-                  </div>
+                    </span>
+                  </label>
                 ))}
               </div>
             )}
