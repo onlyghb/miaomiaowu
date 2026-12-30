@@ -111,6 +111,10 @@ func (h *subscribeFilesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 		// GET /api/admin/subscribe-files/{id}/users
 		idStr := strings.TrimSuffix(path, "/users")
 		h.handleGetSubscriptionUsers(w, r, idStr)
+	case strings.HasSuffix(path, "/users") && r.Method == http.MethodPut:
+		// PUT /api/admin/subscribe-files/{id}/users
+		idStr := strings.TrimSuffix(path, "/users")
+		h.handleSetSubscriptionUsers(w, r, idStr)
 	case strings.HasSuffix(path, "/content") && r.Method == http.MethodGet:
 		// GET /api/admin/subscribe-files/{filename}/content
 		filename := strings.TrimSuffix(path, "/content")
@@ -1432,6 +1436,42 @@ func (h *subscribeFilesHandler) handleGetSubscriptionUsers(w http.ResponseWriter
 	id, err := strconv.ParseInt(idStr, 10, 64)
 	if err != nil {
 		writeBadRequest(w, "invalid subscription file ID")
+		return
+	}
+
+	users, err := h.repo.GetUsersBySubscriptionID(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	if users == nil {
+		users = []storage.UserShortCodeInfo{}
+	}
+
+	respondJSON(w, http.StatusOK, map[string]any{"users": users})
+}
+
+func (h *subscribeFilesHandler) handleSetSubscriptionUsers(w http.ResponseWriter, r *http.Request, idStr string) {
+	id, err := strconv.ParseInt(idStr, 10, 64)
+	if err != nil || id <= 0 {
+		writeBadRequest(w, "invalid subscription file ID")
+		return
+	}
+
+	var req struct {
+		Usernames []string `json:"usernames"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeBadRequest(w, "请求格式不正确")
+		return
+	}
+
+	if err := h.repo.SetSubscriptionUsers(r.Context(), id, req.Usernames); err != nil {
+		if errors.Is(err, storage.ErrSubscribeFileNotFound) {
+			writeError(w, http.StatusNotFound, errors.New("订阅不存在"))
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
 

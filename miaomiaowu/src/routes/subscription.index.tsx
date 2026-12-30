@@ -1,6 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Link, createFileRoute, redirect } from '@tanstack/react-router'
+import {
+  Link,
+  createFileRoute,
+  redirect,
+  useNavigate,
+  useSearch,
+} from '@tanstack/react-router'
 import { Base64 } from 'js-base64'
 import {
   AlertCircle,
@@ -19,9 +25,11 @@ import {
   Plus,
   QrCode,
   RefreshCw,
+  Search,
   Trash2,
   Upload,
   Users,
+  X,
 } from 'lucide-react'
 import { QRCodeCanvas } from 'qrcode.react'
 import { toast } from 'sonner'
@@ -67,6 +75,12 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { Input } from '@/components/ui/input'
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
   Tooltip,
@@ -75,6 +89,12 @@ import {
 } from '@/components/ui/tooltip'
 import { SubscriptionConfigDialog } from '@/components/subscription/subscription-config-dialog'
 import { SubscriptionDeleteDialog } from '@/components/subscription/subscription-delete-dialog'
+import {
+  type SubscriptionStatusFilter,
+  getNextRadioIndex,
+  getSubscriptionStatus,
+  matchesSubscriptionFilter,
+} from '@/components/subscription/subscription-discovery'
 import {
   type AdminSubscribeFile,
   SubscriptionFormDialog,
@@ -91,6 +111,15 @@ import {
 import { SubscriptionUsersDialog } from '@/components/subscription/subscription-users-dialog'
 
 export const Route = createFileRoute('/subscription/')({
+  validateSearch: (
+    search: Record<string, unknown>
+  ): { focus?: string; action?: string } => ({
+    focus:
+      typeof search.focus === 'string' || typeof search.focus === 'number'
+        ? String(search.focus)
+        : undefined,
+    action: typeof search.action === 'string' ? search.action : undefined,
+  }),
   beforeLoad: () => {
     const token = useAuthStore.getState().auth.accessToken
     if (!token) {
@@ -253,13 +282,34 @@ function SubscriptionCardSkeleton() {
   )
 }
 
+const STATUS_FILTER_OPTIONS: {
+  value: SubscriptionStatusFilter
+  label: string
+}[] = [
+  { value: 'all', label: '全部' },
+  { value: 'active', label: '正常' },
+  { value: 'expiring', label: '即将到期' },
+  { value: 'expired', label: '已过期' },
+]
+
 function SubscriptionPage() {
   const { auth } = useAuthStore()
+  const navigate = useNavigate()
+  const searchParams = useSearch({ strict: false }) as {
+    focus?: string
+    action?: string
+  }
+  const [searchQuery, setSearchQuery] = useState('')
+  const [statusFilter, setStatusFilter] =
+    useState<SubscriptionStatusFilter>('all')
   const [qrTarget, setQrTarget] = useState<QrTarget | null>(null)
   const [expiredCopyTarget, setExpiredCopyTarget] =
     useState<ExpiredCopyTarget | null>(null)
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const formatRadioRefs = useRef<
+    Record<number, Array<HTMLButtonElement | null>>
+  >({})
   const [selectedFormats, setSelectedFormats] = useState<
     Record<number, string>
   >({})
@@ -366,9 +416,60 @@ function SubscriptionPage() {
     staleTime: 60 * 1000,
   })
 
-  const subscribeFiles = subscribeFilesData?.subscriptions ?? []
+  const subscribeFiles = useMemo(
+    () => subscribeFilesData?.subscriptions ?? [],
+    [subscribeFilesData?.subscriptions]
+  )
   const userShortCode = subscribeFilesData?.user_short_code ?? ''
   const shouldFetchUserToken = needsTokenFallback(subscribeFiles, userShortCode)
+
+  const focusedId = useMemo(() => {
+    if (!searchParams.focus) return null
+    const parsed = Number(searchParams.focus)
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null
+  }, [searchParams.focus])
+
+  const isCreateFromSearch = isAdmin && searchParams.action === 'create'
+  const effectiveFormDialogOpen = formDialogOpen || isCreateFromSearch
+
+  useEffect(() => {
+    if (!focusedId || typeof document === 'undefined') return
+    const targetEl = document.getElementById(`subscription-card-${focusedId}`)
+    if (targetEl && typeof targetEl.scrollIntoView === 'function') {
+      targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }
+  }, [focusedId, subscribeFiles.length])
+
+  const statusCounts = useMemo(() => {
+    const now = new Date()
+    const counts: Record<SubscriptionStatusFilter, number> = {
+      all: subscribeFiles.length,
+      active: 0,
+      expiring: 0,
+      expired: 0,
+    }
+    for (const file of subscribeFiles) {
+      const status = getSubscriptionStatus(file.expire_at, now)
+      counts[status] += 1
+    }
+    return counts
+  }, [subscribeFiles])
+
+  const filteredSubscribeFiles = useMemo(() => {
+    const now = new Date()
+    return subscribeFiles.filter((file) => {
+      const adminDetail = isAdmin ? adminFilesById.get(file.id) : undefined
+      return matchesSubscriptionFilter(
+        {
+          ...file,
+          template_filename: adminDetail?.template_filename,
+        },
+        searchQuery,
+        statusFilter,
+        now
+      )
+    })
+  }, [subscribeFiles, isAdmin, adminFilesById, searchQuery, statusFilter])
 
   const {
     data: userTokenData,
@@ -588,7 +689,70 @@ function SubscriptionPage() {
           </Alert>
         ) : null}
 
-        <section className='mt-8 grid grid-cols-1 gap-6 md:grid-cols-2'>
+        {!isSubscriptionsPending &&
+        !isSubscriptionsError &&
+        subscribeFiles.length > 0 ? (
+          <div className='mt-6 flex flex-wrap items-center justify-between gap-3'>
+            <div className='relative min-w-[240px] flex-1 sm:max-w-md'>
+              <Search className='text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2' />
+              <Input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder='搜索订阅名称、描述或模板...'
+                aria-label='搜索订阅'
+                className='h-9 pr-8 pl-9 text-sm'
+              />
+              {searchQuery ? (
+                <button
+                  type='button'
+                  aria-label='清除搜索'
+                  onClick={() => setSearchQuery('')}
+                  className='text-muted-foreground hover:text-foreground absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer rounded p-0.5'
+                >
+                  <X className='size-3.5' />
+                </button>
+              ) : null}
+            </div>
+            <div
+              role='group'
+              aria-label='订阅状态筛选'
+              className='flex flex-wrap items-center gap-1.5'
+            >
+              {STATUS_FILTER_OPTIONS.map((option) => {
+                const active = statusFilter === option.value
+                const count = statusCounts[option.value]
+                return (
+                  <button
+                    key={option.value}
+                    type='button'
+                    aria-pressed={active}
+                    onClick={() => setStatusFilter(option.value)}
+                    className={cn(
+                      'inline-flex cursor-pointer items-center gap-1 rounded-full border px-3 py-1 text-xs font-medium transition-colors',
+                      active
+                        ? 'border-primary bg-primary text-primary-foreground shadow-xs'
+                        : 'border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground'
+                    )}
+                  >
+                    <span>{option.label}</span>
+                    {option.value !== 'all' && count > 0 ? (
+                      <span
+                        className={cn(
+                          'font-mono text-[11px]',
+                          active ? 'opacity-90' : 'opacity-70'
+                        )}
+                      >
+                        {count}
+                      </span>
+                    ) : null}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        ) : null}
+
+        <section className='mt-6 grid grid-cols-1 gap-6 md:grid-cols-2'>
           {isSubscriptionsPending ? (
             <>
               <SubscriptionCardSkeleton />
@@ -641,8 +805,31 @@ function SubscriptionPage() {
                 )}
               </CardHeader>
             </Card>
+          ) : filteredSubscribeFiles.length === 0 ? (
+            <Card className='w-full border-dashed shadow-none md:col-span-2'>
+              <CardHeader className='flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between'>
+                <div className='space-y-1.5'>
+                  <CardTitle>未找到匹配的订阅</CardTitle>
+                  <CardDescription>
+                    当前筛选条件下没有符合的订阅，请尝试更换关键词或重置状态筛选。
+                  </CardDescription>
+                </div>
+                <Button
+                  type='button'
+                  variant='outline'
+                  size='sm'
+                  className='w-fit shrink-0'
+                  onClick={() => {
+                    setSearchQuery('')
+                    setStatusFilter('all')
+                  }}
+                >
+                  重置筛选
+                </Button>
+              </CardHeader>
+            </Card>
           ) : (
-            subscribeFiles.map((file) => {
+            filteredSubscribeFiles.map((file) => {
               const adminDetail = isAdmin
                 ? adminFilesById.get(file.id)
                 : undefined
@@ -665,9 +852,10 @@ function SubscriptionPage() {
                 shouldFetchUserToken && isUserTokenPending && !subscribeURL
               const isUrlBlocked = !isTokenLoading && !subscribeURL
               const isActionBlocked = isTokenLoading || isUrlBlocked
-              const isExpired = Boolean(
-                file.expire_at && new Date(file.expire_at) < new Date()
-              )
+              const subscriptionStatus = getSubscriptionStatus(file.expire_at)
+              const isExpired = subscriptionStatus === 'expired'
+              const isExpiringSoon = subscriptionStatus === 'expiring'
+              const isFocused = focusedId === file.id
               const updatedLabel = file.updated_at
                 ? dateFormatter.format(new Date(file.updated_at))
                 : null
@@ -681,9 +869,12 @@ function SubscriptionPage() {
               return (
                 <Card
                   key={file.id}
+                  id={`subscription-card-${file.id}`}
+                  data-focused={isFocused ? 'true' : undefined}
                   className={cn(
-                    'flex flex-col justify-between transition-opacity',
-                    isExpired && 'opacity-75'
+                    'flex flex-col justify-between transition-all',
+                    isExpired && 'opacity-75',
+                    isFocused && 'ring-primary ring-2 ring-offset-2'
                   )}
                 >
                   <CardHeader className='space-y-2.5'>
@@ -768,10 +959,20 @@ function SubscriptionPage() {
                         isExpired ? (
                           <Badge variant='destructive'>已过期</Badge>
                         ) : (
-                          <Badge variant='outline'>
-                            到期:{' '}
-                            {dateFormatter.format(new Date(file.expire_at))}
-                          </Badge>
+                          <>
+                            {isExpiringSoon ? (
+                              <Badge
+                                variant='outline'
+                                className='border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400'
+                              >
+                                即将到期
+                              </Badge>
+                            ) : null}
+                            <Badge variant='outline'>
+                              到期:{' '}
+                              {dateFormatter.format(new Date(file.expire_at))}
+                            </Badge>
+                          </>
                         )
                       ) : (
                         <Badge
@@ -825,57 +1026,93 @@ function SubscriptionPage() {
                     ) : null}
 
                     {format ? (
-                      <div
-                        className='flex flex-wrap items-center gap-1.5'
-                        role='radiogroup'
-                        aria-label='订阅格式'
-                      >
-                        {FORMATS.map((f) => {
-                          const active = f.key === format.key
-                          return (
-                            <button
-                              key={f.key}
-                              type='button'
-                              role='radio'
-                              aria-checked={active}
-                              onClick={() => {
-                                clearCopiedState(cardCopyKey)
-                                setSelectedFormats((prev) => ({
-                                  ...prev,
-                                  [file.id]: f.key,
-                                }))
-                              }}
-                              className={cn(
-                                'inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors',
-                                active
-                                  ? 'border-primary bg-primary/10 text-primary'
-                                  : 'border-border text-muted-foreground hover:bg-muted hover:text-foreground'
-                              )}
-                            >
-                              <img src={f.icon} alt='' className='size-3.5' />
-                              {f.label}
-                              {f.badge ? (
-                                <span className='text-[10px] opacity-70'>
-                                  {f.badge}
-                                </span>
-                              ) : null}
-                            </button>
-                          )
-                        })}
-                        <Tooltip>
-                          <TooltipTrigger asChild>
+                      <div className='flex flex-wrap items-center gap-1.5'>
+                        <div
+                          className='flex flex-wrap items-center gap-1.5'
+                          role='radiogroup'
+                          aria-label='订阅格式'
+                        >
+                          {FORMATS.map((f, index) => {
+                            const active = f.key === format.key
+                            return (
+                              <button
+                                key={f.key}
+                                ref={(el) => {
+                                  if (!formatRadioRefs.current[file.id]) {
+                                    formatRadioRefs.current[file.id] = []
+                                  }
+                                  formatRadioRefs.current[file.id][index] = el
+                                }}
+                                type='button'
+                                role='radio'
+                                aria-checked={active}
+                                tabIndex={active ? 0 : -1}
+                                onClick={() => {
+                                  clearCopiedState(cardCopyKey)
+                                  setSelectedFormats((prev) => ({
+                                    ...prev,
+                                    [file.id]: f.key,
+                                  }))
+                                }}
+                                onKeyDown={(event) => {
+                                  const nextIndex = getNextRadioIndex(
+                                    index,
+                                    event.key,
+                                    FORMATS.length
+                                  )
+                                  if (nextIndex === null) return
+                                  event.preventDefault()
+                                  const nextFormat = FORMATS[nextIndex]
+                                  if (!nextFormat) return
+                                  clearCopiedState(cardCopyKey)
+                                  setSelectedFormats((prev) => ({
+                                    ...prev,
+                                    [file.id]: nextFormat.key,
+                                  }))
+                                  formatRadioRefs.current[file.id]?.[
+                                    nextIndex
+                                  ]?.focus()
+                                }}
+                                className={cn(
+                                  'inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors',
+                                  active
+                                    ? 'border-primary bg-primary/10 text-primary'
+                                    : 'border-border text-muted-foreground hover:bg-muted hover:text-foreground'
+                                )}
+                              >
+                                <img src={f.icon} alt='' className='size-3.5' />
+                                {f.label}
+                                {f.badge ? (
+                                  <span className='text-[10px] opacity-70'>
+                                    {f.badge}
+                                  </span>
+                                ) : null}
+                              </button>
+                            )
+                          })}
+                        </div>
+                        <Popover>
+                          <PopoverTrigger asChild>
                             <button
                               type='button'
                               aria-label={`${format.label}格式说明`}
-                              className='text-muted-foreground hover:text-foreground inline-flex size-6 cursor-pointer items-center justify-center rounded-md transition-colors'
+                              className='text-muted-foreground hover:text-foreground hover:bg-muted inline-flex size-6 cursor-pointer items-center justify-center rounded-md transition-colors'
                             >
                               <Info className='size-3.5' />
                             </button>
-                          </TooltipTrigger>
-                          <TooltipContent className='max-w-xs leading-relaxed'>
-                            {format.hint}
-                          </TooltipContent>
-                        </Tooltip>
+                          </PopoverTrigger>
+                          <PopoverContent
+                            align='start'
+                            className='w-72 max-w-[calc(100vw-2rem)] p-3 text-xs leading-relaxed'
+                          >
+                            <p className='text-foreground mb-1 font-medium'>
+                              {format.label}
+                            </p>
+                            <p className='text-muted-foreground'>
+                              {format.hint}
+                            </p>
+                          </PopoverContent>
+                        </Popover>
                       </div>
                     ) : null}
 
@@ -1171,11 +1408,18 @@ function SubscriptionPage() {
       {isAdmin ? (
         <>
           <SubscriptionFormDialog
-            open={formDialogOpen}
+            open={effectiveFormDialogOpen}
             onOpenChange={(open) => {
               setFormDialogOpen(open)
               if (!open) {
                 setEditingFile(null)
+                if (isCreateFromSearch) {
+                  void navigate({
+                    to: '/subscription',
+                    search: {},
+                    replace: true,
+                  })
+                }
               }
             }}
             editingFile={editingFile}

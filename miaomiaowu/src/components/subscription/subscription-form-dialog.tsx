@@ -1,6 +1,14 @@
 import { type FormEvent, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertCircle, Loader2, RefreshCw, Search, X } from 'lucide-react'
+import { Link } from '@tanstack/react-router'
+import {
+  AlertCircle,
+  ExternalLink,
+  Loader2,
+  RefreshCw,
+  Search,
+  X,
+} from 'lucide-react'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { handleServerError } from '@/lib/handle-server-error'
@@ -619,9 +627,24 @@ function SubscriptionFormInner({
                   </AlertDescription>
                 </Alert>
               ) : availableTags.length === 0 ? (
-                <p className='text-muted-foreground py-2 text-xs'>
-                  暂无可用节点标签，请先在节点管理中为节点添加标签或改用「全部节点」。
-                </p>
+                <div className='flex flex-wrap items-center justify-between gap-2 py-2 text-xs'>
+                  <p className='text-muted-foreground'>
+                    暂无可用节点标签，请先在节点管理中为节点添加标签或改用「全部节点」。
+                  </p>
+                  <Button
+                    type='button'
+                    variant='outline'
+                    size='sm'
+                    className='h-7 shrink-0 px-2.5 text-xs'
+                    asChild
+                    onClick={onRequestClose}
+                  >
+                    <Link to='/nodes'>
+                      <ExternalLink className='mr-1.5 size-3' />
+                      前往节点管理
+                    </Link>
+                  </Button>
+                </div>
               ) : (
                 <div className='flex max-h-40 flex-wrap gap-2 overflow-y-auto py-0.5'>
                   {availableTags.map(({ tag, enabled, total }) => {
@@ -716,11 +739,28 @@ function SubscriptionFormInner({
                   </AlertDescription>
                 </Alert>
               ) : filteredNodes.length === 0 ? (
-                <p className='text-muted-foreground py-3 text-center text-xs'>
-                  {nodes.length === 0
-                    ? '暂无节点，请先前往节点管理导入节点。'
-                    : '未找到匹配的节点。'}
-                </p>
+                <div className='flex flex-col items-center justify-center gap-2 py-3 text-center text-xs'>
+                  <p className='text-muted-foreground'>
+                    {nodes.length === 0
+                      ? '暂无节点，请先前往节点管理导入节点。'
+                      : '未找到匹配的节点。'}
+                  </p>
+                  {nodes.length === 0 ? (
+                    <Button
+                      type='button'
+                      variant='outline'
+                      size='sm'
+                      className='h-7 px-2.5 text-xs'
+                      asChild
+                      onClick={onRequestClose}
+                    >
+                      <Link to='/nodes'>
+                        <ExternalLink className='mr-1.5 size-3' />
+                        前往节点管理
+                      </Link>
+                    </Button>
+                  ) : null}
+                </div>
               ) : (
                 <div className='max-h-48 space-y-1 overflow-y-auto pr-1'>
                   {filteredNodes.map((node) => {
@@ -770,7 +810,17 @@ function SubscriptionFormInner({
         </div>
 
         <div className='space-y-1.5'>
-          <Label htmlFor='sub-template'>sing-box 模板</Label>
+          <div className='flex items-center justify-between gap-2'>
+            <Label htmlFor='sub-template'>sing-box 模板</Label>
+            <Link
+              to='/templates-v3'
+              onClick={onRequestClose}
+              className='text-primary inline-flex items-center gap-1 text-xs font-medium hover:underline'
+            >
+              <span>管理模板</span>
+              <ExternalLink className='size-3' />
+            </Link>
+          </div>
           {isTemplatesError ? (
             <Alert variant='destructive' className='py-2.5'>
               <AlertCircle />
