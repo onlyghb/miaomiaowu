@@ -465,7 +465,7 @@ function SubscriptionPage() {
             </p>
           </section>
           {isAdmin && (
-            <div className='flex shrink-0 flex-wrap items-center gap-2'>
+            <div className='flex min-w-0 flex-wrap items-center gap-2'>
               <Button
                 type='button'
                 variant='outline'
@@ -953,8 +953,8 @@ function SubscriptionPage() {
       >
         <DialogContent className='sm:max-w-sm'>
           <DialogHeader>
-            <div className='flex flex-wrap items-center gap-2 pr-6'>
-              <DialogTitle className='truncate'>
+            <div className='flex min-w-0 flex-wrap items-center gap-2'>
+              <DialogTitle className='max-w-full min-w-0 truncate'>
                 {qrTarget?.name ?? '订阅二维码'}
               </DialogTitle>
               {qrTarget ? (
@@ -968,13 +968,14 @@ function SubscriptionPage() {
             </DialogDescription>
           </DialogHeader>
           {qrTarget ? (
-            <div className='flex flex-col items-center gap-4'>
-              <div className='rounded-xl border bg-white p-4 shadow-inner'>
+            <div className='flex min-w-0 flex-col items-center gap-4'>
+              <div className='max-w-full rounded-xl border bg-white p-4 shadow-inner'>
                 <QRCodeCanvas
                   value={qrTarget.url}
                   size={220}
                   level='M'
                   includeMargin
+                  className='h-auto max-w-full'
                 />
               </div>
               <div

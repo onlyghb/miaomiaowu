@@ -53,8 +53,8 @@ export function SubscriptionUsersDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className='max-h-[85vh] overflow-y-auto sm:max-w-md'>
         <DialogHeader>
-          <div className='flex flex-wrap items-center gap-2 pr-6'>
-            <DialogTitle className='truncate'>
+          <div className='flex min-w-0 flex-wrap items-center gap-2'>
+            <DialogTitle className='max-w-full min-w-0 truncate'>
               分配用户{file ? ` · ${file.name}` : ''}
             </DialogTitle>
             {!isPending && !isError ? (
@@ -114,7 +114,7 @@ export function SubscriptionUsersDialog({
               return (
                 <div
                   key={user.username}
-                  className='flex items-center justify-between gap-3 px-3 py-2.5'
+                  className='flex min-w-0 items-center justify-between gap-3 px-3 py-2.5'
                 >
                   <span className='min-w-0 truncate text-sm font-medium'>
                     {user.username}
