@@ -7,42 +7,42 @@ import (
 	"testing"
 )
 
-// ?t=meowx(官方客户端 MeowX)按 clash 输出;其它取值照旧。
-func TestResolveClientTypeMeowX(t *testing.T) {
-	cases := map[string]string{"meowx": "clash", "MeowX": "clash", " MEOWX ": "clash", "clash": "clash", "surge": "surge", "": ""}
+func TestResolveClientTypeSingboxAndV2Ray(t *testing.T) {
+	cases := map[string]string{
+		"sing-box": "sing-box",
+		"singbox":  "sing-box",
+		"v2ray":    "v2ray",
+		"uri":      "uri",
+		"":         "sing-box",
+		"auto":     "sing-box",
+	}
 	for raw, want := range cases {
-		r := httptest.NewRequest(http.MethodGet, "/api/clash/subscribe?t="+url.QueryEscape(raw), nil)
+		r := httptest.NewRequest(http.MethodGet, "/sub?t="+url.QueryEscape(raw), nil)
 		if got := resolveClientType(r); got != want {
 			t.Errorf("t=%q: got %q, want %q", raw, got, want)
 		}
 	}
-	r := httptest.NewRequest(http.MethodGet, "/api/clash/subscribe?t=auto", nil)
-	r.Header.Set("User-Agent", "Stash/2.5.0 Clash/1.9.0")
-	if got := resolveClientType(r); got != "stash" {
-		t.Errorf("t=auto 仍按 UA 推断: got %q", got)
+	r := httptest.NewRequest(http.MethodGet, "/sub?t=auto", nil)
+	r.Header.Set("User-Agent", "v2rayNG/1.8.19")
+	if got := resolveClientType(r); got != "v2ray" {
+		t.Errorf("t=auto with v2rayNG UA: got %q, want v2ray", got)
 	}
 }
 
-// UA → 客户端类型。顺序敏感的几条(Stash 含 clash、Surge Mac 含 surge)和后补的 v2ray 兜底、Happ 都钉在这里。
 func TestDetectClientTypeFromUAFamilies(t *testing.T) {
 	cases := map[string]string{
-		"Stash/2.5.0 Clash/1.9.0":             "stash",
-		"Surge Mac/2985":                      "surgemac",
-		"Surge iOS/3272":                      "surge",
-		"Shadowrocket/2070 CFNetwork/1410":    "shadowrocket",
-		"Loon/762 CFNetwork/1410":             "loon",
-		"Quantumult%20X/1.4.1 (iPhone; iOS)":  "qx",
-		"SFA/1.9.3 (sing-box 1.9.3)":          "sing-box",
-		"v2rayN/6.42":                         "v2ray",
-		"v2rayNG/1.8.19":                      "v2ray",
-		"V2rayU/4.2.6":                        "v2ray",
-		"v2rayA/2.2.5":                        "v2ray",
-		"v2ray/5.16.1":                        "v2ray",
-		"Happ/3.26.1":                         "v2ray",
-		"clash-verge/v2.0.0":                  "clash",
-		"mihomo/1.19.0 MeowX/0.4.2 (Android)": "clash",
-		"curl/8.0":                            "",
-		"":                                    "",
+		"SFA/1.9.3 (sing-box 1.9.3)": "sing-box",
+		"SFI/1.11.0 (sing-box)":      "sing-box",
+		"SFM/1.11.0":                 "sing-box",
+		"sing-box/1.11.0":            "sing-box",
+		"v2rayN/6.42":                "v2ray",
+		"v2rayNG/1.8.19":             "v2ray",
+		"V2rayU/4.2.6":               "v2ray",
+		"v2rayA/2.2.5":               "v2ray",
+		"v2ray/5.16.1":               "v2ray",
+		"Happ/3.26.1":                "v2ray",
+		"curl/8.0":                   "",
+		"":                           "",
 	}
 	for ua, want := range cases {
 		if got := detectClientTypeFromUA(ua); got != want {

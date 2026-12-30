@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -607,8 +606,7 @@ func syncSingleExternalSubscriptionWithSelection(ctx context.Context, client *ht
 	displayRenameFailed := false
 	// 同一订阅里、原始名相同的多余节点（无前缀 + 有前缀，或旧前缀 + 新前缀）。更新成功后再删。
 	var prefixDuplicateIDs []int64
-	// 收集需要写回 YAML 的节点更新，循环结束后批量写入，避免每个节点都完整读写一次订阅文件
-	var yamlUpdates []NodeUpdate
+	// 同步节点到数据库
 
 	for nodeIdx, node := range nodesToUpdate {
 		var existingNode *storage.Node
@@ -777,13 +775,6 @@ func syncSingleExternalSubscriptionWithSelection(ctx context.Context, client *ht
 			}
 			logger.Info("[外部订阅同步] 成功更新节点 (ID)", "node_name", existingNode.NodeName, "id", existingNode.ID)
 
-			// Sync to YAML files (handle name change if needed)
-			yamlUpdates = append(yamlUpdates, NodeUpdate{
-				OldName:         oldNodeName,
-				NewName:         existingNode.NodeName,
-				ClashConfigJSON: existingNode.ClashConfig,
-			})
-
 			syncedCount++
 			updatedCount++
 		} else {
@@ -818,12 +809,8 @@ func syncSingleExternalSubscriptionWithSelection(ctx context.Context, client *ht
 
 	logger.Info("[外部订阅同步] 订阅同步完成", "name", sub.Name, "synced_count", syncedCount, "total_count", len(nodesToUpdate), "updated", updatedCount, "created", createdCount, "skipped", skippedCount)
 
-	// 先删掉同一原始名的多余副本，再把保留节点的新名字写回 YAML，避免把刚改好的名字删掉。
+	// 清理同一原始名的多余副本
 	if len(prefixDuplicateIDs) > 0 {
-		renamedFrom := make(map[string]bool, len(yamlUpdates))
-		for _, update := range yamlUpdates {
-			renamedFrom[update.OldName] = true
-		}
 		seenDup := make(map[int64]bool, len(prefixDuplicateIDs))
 		for _, id := range prefixDuplicateIDs {
 			if id == 0 || seenDup[id] || touchedNodeIDs[id] {
@@ -843,17 +830,6 @@ func syncSingleExternalSubscriptionWithSelection(ctx context.Context, client *ht
 			}
 			touchedNodeIDs[id] = true
 			logger.Info("[外部订阅同步] 删除前缀重复节点", "node_name", dupName, "id", id)
-			if subscribeDir != "" && dupName != "" && !renamedFrom[dupName] {
-				if err := deleteNodeFromYAMLFiles(subscribeDir, dupName); err != nil {
-					logger.Info("[外部订阅同步] 从YAML删除前缀重复节点失败", "node_name", dupName, "error", err)
-				}
-			}
-		}
-	}
-
-	if subscribeDir != "" && len(yamlUpdates) > 0 {
-		if err := batchSyncNodesToYAMLFiles(subscribeDir, yamlUpdates); err != nil {
-			logger.Info("[外部订阅同步] 批量同步节点到YAML文件失败", "count", len(yamlUpdates), "error", err)
 		}
 	}
 
@@ -874,11 +850,6 @@ func syncSingleExternalSubscriptionWithSelection(ctx context.Context, client *ht
 			touchedNodeIDs[existing.ID] = true
 			removedOrphans++
 			logger.Info("[外部订阅同步] 删除失效节点", "node_name", existing.NodeName, "id", existing.ID)
-			if subscribeDir != "" {
-				if err := deleteNodeFromYAMLFiles(subscribeDir, existing.NodeName); err != nil {
-					logger.Info("[外部订阅同步] 从YAML删除失效节点失败", "node_name", existing.NodeName, "error", err)
-				}
-			}
 		}
 		if removedOrphans > 0 {
 			logger.Info("[外部订阅同步] 清理失效节点完成", "name", sub.Name, "removed_count", removedOrphans)
@@ -890,15 +861,6 @@ func syncSingleExternalSubscriptionWithSelection(ctx context.Context, client *ht
 	if !displayRenameFailed && !untouchedAppliedPrefixRemains(existingNodes, sub, touchedNodeIDs) {
 		sub.AppliedNamePrefix = sub.NamePrefix
 	}
-
-	// 同步代理集合节点到 YAML（仅处理 mmw 模式）
-	if err := syncProxyProviderNodesToYAML(ctx, repo, subscribeDir, username, sub); err != nil {
-		logger.Info("[外部订阅同步] 同步代理集合节点到YAML失败", "error", err)
-		// 不影响主流程，仅记录日志
-	}
-
-	// 刷新绑定模板的订阅，使聚合/模板订阅及时反映节点变化
-	go RefreshAllTemplateSubscriptions(repo, username)
 
 	return syncedCount, sub, candidates, nil
 }
@@ -1265,182 +1227,6 @@ func NewConfirmExternalSyncHandler(repo *storage.TrafficRepository) http.Handler
 			"message": fmt.Sprintf("已保存 %d 个新增节点", len(created)), "created_count": len(created),
 		})
 	})
-}
-
-// syncProxyProviderNodesToYAML 将代理集合的节点直接同步到订阅 YAML 文件
-// 仅处理 process_mode='mmw' 的代理集合配置
-// 这样用户获取订阅时不需要再请求妙妙屋接口，节点直接在 proxies 中
-func syncProxyProviderNodesToYAML(ctx context.Context, repo *storage.TrafficRepository, subscribeDir, username string, sub storage.ExternalSubscription) error {
-	if repo == nil || subscribeDir == "" {
-		return nil
-	}
-
-	// 获取此外部订阅对应的代理集合配置
-	configs, err := repo.ListProxyProviderConfigsBySubscription(ctx, sub.ID, sub.Username)
-	if err != nil {
-		return fmt.Errorf("list proxy provider configs: %w", err)
-	}
-
-	// 筛选 process_mode='mmw' 的配置
-	var mmwConfigs []storage.ProxyProviderConfig
-	for _, cfg := range configs {
-		if cfg.ProcessMode == "mmw" {
-			mmwConfigs = append(mmwConfigs, cfg)
-		}
-	}
-
-	if len(mmwConfigs) == 0 {
-		logger.Info("[代理集合同步] 外部订阅 没有妙妙屋处理模式的代理集合配置", "name", sub.Name)
-		return nil
-	}
-
-	logger.Info("[代理集合同步] 外部订阅有妙妙屋处理模式的代理集合配置", "name", sub.Name, "count", len(mmwConfigs))
-
-	// 获取所有订阅文件
-	files, err := repo.ListSubscribeFiles(ctx)
-	if err != nil {
-		return fmt.Errorf("list subscribe files: %w", err)
-	}
-
-	// 处理每个代理集合配置
-	cache := GetProxyProviderCache()
-	for _, config := range mmwConfigs {
-		logger.Info("[代理集合同步] 处理代理集合", "name", config.Name)
-
-		var proxiesRaw []any
-
-		// 优先使用缓存
-		if entry, ok := cache.Get(config.ID); ok && !cache.IsExpired(entry) {
-			logger.Info("[代理集合同步] 使用缓存 ID=, 节点数", "id", config.ID, "node_count", entry.NodeCount)
-			proxiesRaw = entry.Nodes
-		} else {
-			// 缓存未命中或过期，刷新缓存
-			entry, err := RefreshProxyProviderCache(&sub, &config)
-			if err != nil {
-				logger.Info("[代理集合同步] 获取代理集合 的节点失败", "name", config.Name, "error", err)
-				continue
-			}
-			proxiesRaw = entry.Nodes
-		}
-
-		if len(proxiesRaw) == 0 {
-			logger.Info("[代理集合同步] 代理集合 没有节点", "name", config.Name)
-			continue
-		}
-
-		logger.Info("[代理集合同步] 代理集合获取到节点", "name", config.Name, "count", len(proxiesRaw))
-
-		// 为节点添加前缀（只使用名称前缀，即第一个 - 之前的部分）
-		namePrefix := config.Name
-		if idx := strings.Index(config.Name, "-"); idx > 0 {
-			namePrefix = config.Name[:idx]
-		}
-		prefix := fmt.Sprintf("〖%s〗", namePrefix)
-
-		// 复制节点数据并添加前缀（避免污染缓存中的原始数据）
-		proxiesCopy := make([]any, len(proxiesRaw))
-		nodeNames := make([]string, 0, len(proxiesRaw))
-		for i, proxy := range proxiesRaw {
-			if proxyMap, ok := proxy.(map[string]any); ok {
-				nodeCopy := copyMapForSync(proxyMap)
-				if originalName, ok := nodeCopy["name"].(string); ok {
-					newName := prefix + originalName
-					nodeCopy["name"] = newName
-					nodeNames = append(nodeNames, newName)
-				}
-				proxiesCopy[i] = nodeCopy
-			}
-		}
-		proxiesRaw = proxiesCopy
-
-		// 更新每个订阅文件
-		for _, file := range files {
-			if err := updateYAMLFileWithProxyProviderNodes(subscribeDir, file.Filename, config.Name, prefix, proxiesRaw, nodeNames); err != nil {
-				logger.Info("[代理集合同步] 更新文件 失败", "filename", file.Filename, "error", err)
-				continue
-			}
-		}
-	}
-
-	return nil
-}
-
-// updateYAMLFileWithProxyProviderNodes 更新单个 YAML 文件，将代理集合节点添加到 proxies 和 proxy-groups
-// 使用 yaml.Node 保持字段顺序，使用 RemoveUnicodeEscapeQuotes 处理 emoji 编码
-func updateYAMLFileWithProxyProviderNodes(subscribeDir, filename, providerName, prefix string, proxies []any, nodeNames []string) error {
-	filePath := fmt.Sprintf("%s/%s", subscribeDir, filename)
-
-	// 读取 YAML 文件
-	content, err := os.ReadFile(filePath)
-	if err != nil {
-		return fmt.Errorf("read file: %w", err)
-	}
-
-	// 使用 yaml.Node 解析以保持字段顺序
-	var rootNode yaml.Node
-	if err := yaml.Unmarshal(content, &rootNode); err != nil {
-		return fmt.Errorf("parse yaml: %w", err)
-	}
-
-	modified, err := syncMMWProxyProviderYAML(&rootNode, providerName, prefix, proxies, nodeNames, mmwYAMLSyncOptions{
-		fallbackMatchExistingGroup: true,
-		pruneStaleByPrefix:         true,
-		logPrefix:                  "[代理集合同步]",
-		filename:                   filename,
-		logDetailedStats:           true,
-	})
-	if err != nil {
-		return err
-	}
-	if !modified {
-		return nil // 没有修改，不需要保存
-	}
-
-	// 编码 YAML，使用 2 空格缩进
-	// Sanitize explicit string tags before encoding to prevent !!str from appearing in output
-	sanitizeExplicitStringTags(&rootNode)
-
-	var buf bytes.Buffer
-	encoder := yaml.NewEncoder(&buf)
-	encoder.SetIndent(2)
-	if err := encoder.Encode(&rootNode); err != nil {
-		return fmt.Errorf("encode yaml: %w", err)
-	}
-	encoder.Close()
-
-	// 处理 unicode 转义和数字引号
-	result := RemoveUnicodeEscapeQuotes(buf.String())
-
-	if err := os.WriteFile(filePath, []byte(result), 0644); err != nil {
-		return fmt.Errorf("write file: %w", err)
-	}
-
-	logger.Info("[代理集合同步] 文件 更新完成", "value", filename)
-	return nil
-}
-
-// copyMapForSync 深拷贝 map（用于代理节点同步，避免污染缓存）
-func copyMapForSync(m map[string]any) map[string]any {
-	result := make(map[string]any)
-	for k, v := range m {
-		switch vv := v.(type) {
-		case map[string]any:
-			result[k] = copyMapForSync(vv)
-		case []any:
-			copied := make([]any, len(vv))
-			for i, item := range vv {
-				if itemMap, ok := item.(map[string]any); ok {
-					copied[i] = copyMapForSync(itemMap)
-				} else {
-					copied[i] = item
-				}
-			}
-			result[k] = copied
-		default:
-			result[k] = v
-		}
-	}
-	return result
 }
 
 // displayPrefixActive reports whether this subscription has a display prefix to

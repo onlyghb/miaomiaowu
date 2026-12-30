@@ -141,9 +141,8 @@ func parseFetchedSubscriptionContent(body []byte) ([]map[string]any, string, err
 }
 
 type nodesHandler struct {
-	repo            *storage.TrafficRepository
-	subscribeDir    string
-	yamlSyncManager *YAMLSyncManager
+	repo         *storage.TrafficRepository
+	subscribeDir string
 }
 
 // NewNodesHandler returns an admin-only handler that manages proxy nodes.
@@ -153,9 +152,8 @@ func NewNodesHandler(repo *storage.TrafficRepository, subscribeDir string) http.
 	}
 
 	return &nodesHandler{
-		repo:            repo,
-		subscribeDir:    subscribeDir,
-		yamlSyncManager: NewYAMLSyncManager(subscribeDir),
+		repo:         repo,
+		subscribeDir: subscribeDir,
 	}
 }
 
@@ -511,16 +509,6 @@ func (h *nodesHandler) handleUpdate(w http.ResponseWriter, r *http.Request, idSe
 
 	logger.Info("[节点更新] 数据库更新成功 - 节点ID, 节点名称", "id", updated.ID, "node_name", updated.NodeName)
 
-	// Sync node changes to YAML files using the sync manager
-	if updated.ClashConfig != "" {
-		newNodeName := updated.NodeName
-		if err := h.yamlSyncManager.SyncNode(oldNodeName, newNodeName, updated.ClashConfig); err != nil {
-			// Log error but don't fail the request
-			// The node update was successful, YAML sync is best-effort
-			// You could add logging here if needed
-		}
-	}
-
 	respondJSON(w, http.StatusOK, map[string]any{
 		"node": convertNode(updated),
 	})
@@ -601,14 +589,6 @@ func (h *nodesHandler) handleUpdateServer(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// Sync node changes to YAML files (server address update) using the sync manager
-	if updated.ClashConfig != "" {
-		nodeName := updated.NodeName
-		if err := h.yamlSyncManager.SyncNode(nodeName, nodeName, updated.ClashConfig); err != nil {
-			// Log error but don't fail the request
-		}
-	}
-
 	respondJSON(w, http.StatusOK, map[string]any{
 		"node": convertNode(updated),
 	})
@@ -677,14 +657,6 @@ func (h *nodesHandler) handleRestoreServer(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	// Sync node changes to YAML files (restore server address) using the sync manager
-	if updated.ClashConfig != "" {
-		nodeName := updated.NodeName
-		if err := h.yamlSyncManager.SyncNode(nodeName, nodeName, updated.ClashConfig); err != nil {
-			// Log error but don't fail the request
-		}
-	}
-
 	respondJSON(w, http.StatusOK, map[string]any{
 		"node": convertNode(updated),
 	})
@@ -735,8 +707,6 @@ func (h *nodesHandler) handleUpdateConfig(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	oldNodeName := node.NodeName
-
 	// 规范化容器字段，避免 "ws-opts": null/"" 被原样入库
 	req.ClashConfig = normalizeClashConfigJSON(req.ClashConfig)
 
@@ -758,15 +728,6 @@ func (h *nodesHandler) handleUpdateConfig(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// Sync to YAML subscription files using the sync manager
-	if updated.ClashConfig != "" {
-		// If node name changed, update old name to new name in YAML files
-		newNodeName := updated.NodeName
-		if err := h.yamlSyncManager.SyncNode(oldNodeName, newNodeName, updated.ClashConfig); err != nil {
-			// Log error but don't fail the request
-		}
-	}
-
 	respondJSON(w, http.StatusOK, map[string]any{
 		"node": convertNode(updated),
 	})
@@ -785,17 +746,6 @@ func (h *nodesHandler) handleDelete(w http.ResponseWriter, r *http.Request, idSe
 		return
 	}
 
-	// Get node name before deletion for YAML sync
-	node, err := h.repo.GetNode(r.Context(), id, username)
-	if err != nil {
-		status := http.StatusInternalServerError
-		if errors.Is(err, storage.ErrNodeNotFound) {
-			status = http.StatusNotFound
-		}
-		writeError(w, status, err)
-		return
-	}
-
 	if err := h.repo.DeleteNode(r.Context(), id, username); err != nil {
 		status := http.StatusInternalServerError
 		if errors.Is(err, storage.ErrNodeNotFound) {
@@ -804,16 +754,6 @@ func (h *nodesHandler) handleDelete(w http.ResponseWriter, r *http.Request, idSe
 		writeError(w, status, err)
 		return
 	}
-
-	// Sync deletion to YAML files using the sync manager
-	if node.NodeName != "" {
-		if err := h.yamlSyncManager.DeleteNode(node.NodeName); err != nil {
-			// Log error but don't fail the request
-		}
-	}
-
-	// 刷新所有绑定模板的订阅（异步执行）
-	go RefreshAllTemplateSubscriptions(h.repo, username)
 
 	respondJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
@@ -829,9 +769,6 @@ func (h *nodesHandler) handleClearAll(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
-
-	// 刷新所有绑定模板的订阅（异步执行）
-	go RefreshAllTemplateSubscriptions(h.repo, username)
 
 	respondJSON(w, http.StatusOK, map[string]string{"status": "cleared"})
 }
@@ -857,19 +794,6 @@ func (h *nodesHandler) handleBatchDelete(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	// Get all node names before deletion for YAML sync
-	nodeNames := make([]string, 0, len(req.NodeIDs))
-	for _, id := range req.NodeIDs {
-		node, err := h.repo.GetNode(r.Context(), id, username)
-		if err != nil {
-			// Skip nodes that don't exist or can't be accessed
-			continue
-		}
-		if node.NodeName != "" {
-			nodeNames = append(nodeNames, node.NodeName)
-		}
-	}
-
 	// Delete nodes from database
 	deletedCount := 0
 	for _, id := range req.NodeIDs {
@@ -878,19 +802,6 @@ func (h *nodesHandler) handleBatchDelete(w http.ResponseWriter, r *http.Request)
 			continue
 		}
 		deletedCount++
-	}
-
-	// Batch sync deletion to YAML files using the sync manager
-	// This is done in a single locked operation for efficiency
-	if len(nodeNames) > 0 {
-		if err := h.yamlSyncManager.BatchDeleteNodes(nodeNames); err != nil {
-			// Log error but don't fail the request
-		}
-	}
-
-	// 刷新所有绑定模板的订阅（异步执行）
-	if deletedCount > 0 {
-		go RefreshAllTemplateSubscriptions(h.repo, username)
 	}
 
 	respondJSON(w, http.StatusOK, map[string]any{
@@ -927,7 +838,6 @@ func (h *nodesHandler) handleBatchRename(w http.ResponseWriter, r *http.Request)
 	successCount := 0
 	failCount := 0
 	var updatedNodes []nodeDTO
-	var yamlUpdates []NodeUpdate // 收集 YAML 同步更新
 
 	for _, update := range req.Updates {
 		if update.NewName == "" {
@@ -941,9 +851,6 @@ func (h *nodesHandler) handleBatchRename(w http.ResponseWriter, r *http.Request)
 			failCount++
 			continue
 		}
-
-		// Save old name for YAML sync
-		oldNodeName := node.NodeName
 
 		// Update node name
 		node.NodeName = update.NewName
@@ -973,25 +880,8 @@ func (h *nodesHandler) handleBatchRename(w http.ResponseWriter, r *http.Request)
 			continue
 		}
 
-		// 收集 YAML 同步更新（不立即同步）
-		if updated.ClashConfig != "" {
-			yamlUpdates = append(yamlUpdates, NodeUpdate{
-				OldName:         oldNodeName,
-				NewName:         update.NewName,
-				ClashConfigJSON: updated.ClashConfig,
-			})
-		}
-
 		successCount++
 		updatedNodes = append(updatedNodes, convertNode(updated))
-	}
-
-	// 批量同步到 YAML 文件（只读写文件一次）
-	if len(yamlUpdates) > 0 {
-		if err := h.yamlSyncManager.BatchSyncNodes(yamlUpdates); err != nil {
-			// Log error but don't fail the request
-			logger.Info("[批量重命名] YAML 同步失败", "error", err)
-		}
 	}
 
 	respondJSON(w, http.StatusOK, map[string]any{
@@ -1018,7 +908,6 @@ func (h *nodesHandler) handleBatchDisableSkipCert(w http.ResponseWriter, r *http
 	}
 	var successCount, failCount, skippedCount int
 	var updatedNodes []nodeDTO
-	var yamlUpdates []NodeUpdate
 	for _, nodeID := range req.NodeIDs {
 		node, err := h.repo.GetNode(r.Context(), nodeID, username)
 		if err != nil {
@@ -1036,14 +925,8 @@ func (h *nodesHandler) handleBatchDisableSkipCert(w http.ResponseWriter, r *http
 			failCount++
 			continue
 		}
-		yamlUpdates = append(yamlUpdates, NodeUpdate{OldName: updated.NodeName, NewName: updated.NodeName, ClashConfigJSON: updated.ClashConfig})
 		successCount++
 		updatedNodes = append(updatedNodes, convertNode(updated))
-	}
-	if len(yamlUpdates) > 0 {
-		if err := h.yamlSyncManager.BatchSyncNodes(yamlUpdates); err != nil {
-			logger.Info("[批量关闭skip-cert-verify] YAML 同步失败", "error", err)
-		}
 	}
 	respondJSON(w, http.StatusOK, map[string]any{
 		"status": "disabled", "success": successCount, "failed": failCount,
@@ -1077,7 +960,6 @@ func (h *nodesHandler) handleBatchRealityOptions(w http.ResponseWriter, r *http.
 	}
 	var successCount, failCount, skippedCount int
 	var updatedNodes []nodeDTO
-	var yamlUpdates []NodeUpdate
 	for _, nodeID := range req.NodeIDs {
 		node, err := h.repo.GetNode(r.Context(), nodeID, username)
 		if err != nil {
@@ -1096,16 +978,8 @@ func (h *nodesHandler) handleBatchRealityOptions(w http.ResponseWriter, r *http.
 			failCount++
 			continue
 		}
-		if updated.ClashConfig != "" {
-			yamlUpdates = append(yamlUpdates, NodeUpdate{OldName: updated.NodeName, NewName: updated.NodeName, ClashConfigJSON: updated.ClashConfig})
-		}
 		successCount++
 		updatedNodes = append(updatedNodes, convertNode(updated))
-	}
-	if len(yamlUpdates) > 0 {
-		if err := h.yamlSyncManager.BatchSyncNodes(yamlUpdates); err != nil {
-			logger.Info("[批量修改REALITY参数] YAML 同步失败", "error", err)
-		}
 	}
 	respondJSON(w, http.StatusOK, map[string]any{
 		"status": "updated", "success": successCount, "failed": failCount,

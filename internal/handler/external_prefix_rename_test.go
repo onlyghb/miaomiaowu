@@ -4,14 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strconv"
 	"testing"
 
 	"miaomiaowu/internal/storage"
-
-	"gopkg.in/yaml.v3"
 )
 
 func TestPlanExternalSubscriptionPrefixRenames(t *testing.T) {
@@ -232,63 +228,6 @@ func TestSaveExternalSubscriptionPrefixRenamesNodes(t *testing.T) {
 			t.Fatalf("omit prefix name %q applied %q", stored.NamePrefix, stored.AppliedNamePrefix)
 		}
 		assertNodeName(t, indexNodes(listUserNodes(t, repo, user)), node.ID, "【aa】香港")
-	})
-
-	t.Run("yaml display names follow the saved prefix", func(t *testing.T) {
-		repo := relayTestRepo(t)
-		if err := repo.CreateUser(context.Background(), user, "", "", "x", "user", ""); err != nil {
-			t.Fatalf("create user: %v", err)
-		}
-		const subURL = "https://airport.example/a"
-		sub := mustExternalSub(t, repo, user, subURL, "【aa】", "【aa】")
-		seedProxyNode(t, repo, user, subURL, "【aa】香港", "1.1.1.1", 443)
-
-		dir := t.TempDir()
-		path := filepath.Join(dir, "sub.yaml")
-		const fixture = `proxies:
-  - name: 【aa】香港
-    type: ss
-    server: 1.1.1.1
-    port: 443
-    cipher: aes-256-gcm
-    password: pw
-proxy-groups:
-  - name: PROXY
-    type: select
-    proxies:
-      - 【aa】香港
-`
-		if err := os.WriteFile(path, []byte(fixture), 0o644); err != nil {
-			t.Fatal(err)
-		}
-
-		h := NewExternalSubscriptionsHandler(repo, dir)
-		putExternalPrefix(t, h, sub.ID, subURL, "[bb]")
-
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var doc struct {
-			Proxies []struct {
-				Name string `yaml:"name"`
-			} `yaml:"proxies"`
-			Groups []struct {
-				Proxies []string `yaml:"proxies"`
-			} `yaml:"proxy-groups"`
-		}
-		if err := yaml.Unmarshal(data, &doc); err != nil {
-			t.Fatalf("yaml: %v\n%s", err, data)
-		}
-		if len(doc.Proxies) != 1 || doc.Proxies[0].Name != "[bb]香港" {
-			t.Fatalf("proxies = %+v\n%s", doc.Proxies, data)
-		}
-		if len(doc.Groups) != 1 || len(doc.Groups[0].Proxies) != 1 || doc.Groups[0].Proxies[0] != "[bb]香港" {
-			t.Fatalf("groups = %+v\n%s", doc.Groups, data)
-		}
-		if stored := mustGetExternalSub(t, repo, sub.ID, user); stored.AppliedNamePrefix != "[bb]" {
-			t.Fatalf("applied = %q", stored.AppliedNamePrefix)
-		}
 	})
 }
 

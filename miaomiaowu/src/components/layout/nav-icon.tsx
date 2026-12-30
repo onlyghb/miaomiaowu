@@ -3,11 +3,8 @@ import { cn } from '@/lib/utils'
 
 const ANIME_NAV_ICONS: Record<string, string> = {
   '/subscription': '/images/anime-nav/subscription.png',
-  '/generator': '/images/anime-nav/generator.png',
   '/nodes': '/images/anime-nav/nodes.png',
-  '/subscribe-files': '/images/anime-nav/subscribe-files.png',
   '/templates-v3': '/images/anime-nav/templates.png',
-  '/custom-rules': '/images/anime-nav/custom-rules.png',
   '/users': '/images/anime-nav/users.png',
   '/system-settings': '/images/anime-nav/settings.png',
 }

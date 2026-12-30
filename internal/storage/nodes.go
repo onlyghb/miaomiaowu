@@ -350,13 +350,6 @@ func (r *TrafficRepository) DeleteNode(ctx context.Context, id int64, username s
 
 		// 如果没有节点使用该订阅链接，删除外部订阅
 		if count == 0 {
-			// 首先获取外部订阅的 ID
-			var subID int64
-			err = r.db.QueryRowContext(ctx, `SELECT id FROM external_subscriptions WHERE username = ? AND url = ?`, username, rawURL).Scan(&subID)
-			if err == nil && subID > 0 {
-				// 删除关联的代理集合配置
-				_, _ = r.db.ExecContext(ctx, `DELETE FROM proxy_provider_configs WHERE external_subscription_id = ?`, subID)
-			}
 			// 删除外部订阅
 			_, err = r.db.ExecContext(ctx, `DELETE FROM external_subscriptions WHERE username = ? AND url = ?`, username, rawURL)
 			if err != nil {

@@ -15,15 +15,12 @@ import (
 
 	"miaomiaowu/internal/auth"
 	"miaomiaowu/internal/storage"
-
-	"gopkg.in/yaml.v3"
 )
 
-// 同一条 token 链接和短链接在节点增删改、禁用及重新启用后均返回最新节点。
+// 短链接在节点增删改、禁用及重新启用后均返回最新 sing-box 节点。
 func TestPermanentSubscriptionTracksAllNodes(t *testing.T) {
 	t.Chdir(t.TempDir())
 	repo := relayTestRepo(t)
-	t.Cleanup(func() { _ = repo.Close() })
 	ctx := context.Background()
 	for _, user := range []struct{ name, role string }{{"admin", storage.RoleAdmin}, {"alice", storage.RoleUser}, {"bob", storage.RoleUser}} {
 		if err := repo.CreateUser(ctx, user.name, "", "", "h", user.role, ""); err != nil {
@@ -73,8 +70,7 @@ func TestPermanentSubscriptionTracksAllNodes(t *testing.T) {
 	if err := repo.SetUserSubscriptions(ctx, "alice", []int64{sf.ID}); err != nil {
 		t.Fatal(err)
 	}
-	token, err := repo.GetOrCreateUserToken(ctx, "alice")
-	if err != nil {
+	if _, err := repo.GetOrCreateUserToken(ctx, "alice"); err != nil {
 		t.Fatal(err)
 	}
 	userCode, err := repo.GetEffectiveUserShortCode(ctx, "alice")
@@ -82,52 +78,35 @@ func TestPermanentSubscriptionTracksAllNodes(t *testing.T) {
 		t.Fatal(err)
 	}
 	sub := NewSubscriptionHandlerConcrete(repo, "subscribes")
-	endpoint := NewSubscriptionEndpoint(auth.NewTokenStore(0), repo, "subscribes")
 	shortLink := NewShortLinkHandler(repo, sub)
 	assertNodes := func(want ...string) {
 		t.Helper()
 		slices.Sort(want)
-		for _, viaShortLink := range []bool{false, true} {
-			w := httptest.NewRecorder()
-			if viaShortLink {
-				if !shortLink.TryServe(w, subFetchReq("/"+sf.FileShortCode+userCode)) {
-					t.Fatal("short link was not handled")
-				}
-			} else {
-				endpoint.ServeHTTP(w, subFetchReq("/api/clash/subscribe?filename=permanent.yaml&token="+token))
+		w := httptest.NewRecorder()
+		if !shortLink.TryServe(w, subFetchReq("/"+sf.FileShortCode+userCode)) {
+			t.Fatal("short link was not handled")
+		}
+		if w.Code != http.StatusOK {
+			t.Fatalf("fetch short link: %d %s", w.Code, w.Body.String())
+		}
+		var cfg struct {
+			Outbounds []struct {
+				Type string `json:"type"`
+				Tag  string `json:"tag"`
+			} `json:"outbounds"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &cfg); err != nil {
+			t.Fatalf("unmarshal sing-box json: %v\n%s", err, w.Body.String())
+		}
+		var got []string
+		for _, ob := range cfg.Outbounds {
+			if ob.Type == "shadowsocks" {
+				got = append(got, ob.Tag)
 			}
-			if w.Code != http.StatusOK {
-				t.Fatalf("fetch short=%v: %d %s", viaShortLink, w.Code, w.Body.String())
-			}
-			var cfg struct {
-				Proxies []struct{ Name string } `yaml:"proxies"`
-				Groups  []struct {
-					Name    string
-					Proxies []string
-				} `yaml:"proxy-groups"`
-			}
-			if err := yaml.Unmarshal(w.Body.Bytes(), &cfg); err != nil {
-				t.Fatal(err)
-			}
-			var got []string
-			for _, p := range cfg.Proxies {
-				got = append(got, p.Name)
-			}
-			slices.Sort(got)
-			if !reflect.DeepEqual(got, want) {
-				t.Fatalf("proxies short=%v: got %v, want %v", viaShortLink, got, want)
-			}
-			for _, group := range cfg.Groups {
-				if group.Name == "PROXY" {
-					members := append([]string(nil), group.Proxies...)
-					slices.Sort(members)
-					expected := append([]string{"DIRECT"}, want...)
-					slices.Sort(expected)
-					if !reflect.DeepEqual(members, expected) {
-						t.Fatalf("group members = %v, want %v", members, expected)
-					}
-				}
-			}
+		}
+		slices.Sort(got)
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("outbounds: got %v, want %v", got, want)
 		}
 	}
 	assertNodes("HK")
@@ -166,10 +145,9 @@ func TestPermanentSubscriptionTracksAllNodes(t *testing.T) {
 	assertNodes("disabled")
 }
 
-func TestPermanentSubscriptionStartsEmptyAndUsesBoundTemplate(t *testing.T) {
+func TestPermanentSubscriptionStartsEmptyAndUsesBoundSingboxTemplate(t *testing.T) {
 	t.Chdir(t.TempDir())
 	repo := relayTestRepo(t)
-	t.Cleanup(func() { _ = repo.Close() })
 	ctx := context.Background()
 	if err := repo.CreateUser(ctx, "admin", "", "", "h", storage.RoleAdmin, ""); err != nil {
 		t.Fatal(err)
@@ -201,12 +179,10 @@ func TestPermanentSubscriptionStartsEmptyAndUsesBoundTemplate(t *testing.T) {
 	if err := os.MkdirAll("rule_templates", 0755); err != nil {
 		t.Fatal(err)
 	}
-	const template = "proxies: []\nproxy-groups:\n  - name: Custom\n    type: select\n    proxies: [__PROXY_NODES__]\nrules:\n  - MATCH,Custom\n"
-	if err := os.WriteFile("rule_templates/test.yaml", []byte(template), 0644); err != nil {
+	if err := os.WriteFile("rule_templates/singbox.json", []byte(sbTestTemplate), 0644); err != nil {
 		t.Fatal(err)
 	}
-	sf.TemplateFilename = "test.yaml"
-	// 即使带有旧筛选值，全节点模式也不应遗漏新节点。
+	sf.TemplateFilename = "singbox.json"
 	sf.SelectedTags = []string{"stale"}
 	sf.SelectedNodeIDs = []int64{999}
 	if _, err := repo.UpdateSubscribeFile(ctx, sf); err != nil {
@@ -214,7 +190,7 @@ func TestPermanentSubscriptionStartsEmptyAndUsesBoundTemplate(t *testing.T) {
 	}
 	h := NewSubscriptionHandlerConcrete(repo, "subscribes")
 	fetch := func() *httptest.ResponseRecorder {
-		r := subFetchReq("/api/clash/subscribe?filename=empty.yaml")
+		r := subFetchReq("/?filename=empty.yaml")
 		r = r.WithContext(auth.ContextWithUsername(ctx, "admin"))
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
@@ -222,35 +198,20 @@ func TestPermanentSubscriptionStartsEmptyAndUsesBoundTemplate(t *testing.T) {
 	}
 	w = fetch()
 	if w.Code != http.StatusOK {
-		t.Fatalf("bound template: %d %s", w.Code, w.Body.String())
+		t.Fatalf("bound sing-box template: %d %s", w.Code, w.Body.String())
 	}
-	root := rootMappingFromYAML(t, w.Body.String())
-	if got := proxyNamesOf(root); !got["relay"] || !got["landing"] || got[noAvailableNodeName] {
-		t.Fatalf("template proxies = %v", got)
+	doc := parseSBTestDoc(t, w.Body.String())
+	if sbFind(doc, "relay") == nil || sbFind(doc, "landing") == nil || sbFind(doc, noAvailableNodeName) != nil {
+		t.Fatalf("unexpected template outbounds:\n%s", w.Body.String())
 	}
-	if got, ok := findGroupProxies(root, "relay-group"); !ok || !reflect.DeepEqual(got, []string{"relay"}) {
-		t.Fatalf("relay group = %v (exists=%v)", got, ok)
-	}
-	if !strings.Contains(w.Body.String(), "dialer-proxy: relay-group") || !strings.Contains(w.Body.String(), "MATCH,Custom") {
-		t.Fatalf("lost relay or template rules: %s", w.Body.String())
+	if rg := sbFind(doc, "relay-group"); rg == nil {
+		t.Fatalf("missing relay-group outbound:\n%s", w.Body.String())
 	}
 	// 模板不可读时报告失败，不能成功返回创建时的空节点快照。
-	if err := os.Remove("rule_templates/test.yaml"); err != nil {
+	if err := os.Remove("rule_templates/singbox.json"); err != nil {
 		t.Fatal(err)
 	}
 	if w := fetch(); w.Code != http.StatusInternalServerError {
 		t.Fatalf("missing bound template must fail, got %d %s", w.Code, w.Body.String())
-	}
-	// Clash 客户端忽略 sing-box 模板时，仍可用内置 Clash 模板动态获取全节点。
-	sf.TemplateFilename = "singbox.json"
-	if _, err := repo.UpdateSubscribeFile(ctx, sf); err != nil {
-		t.Fatal(err)
-	}
-	w = fetch()
-	if w.Code != http.StatusOK {
-		t.Fatalf("Clash fallback from sing-box template: %d %s", w.Code, w.Body.String())
-	}
-	if got := proxyNamesOf(rootMappingFromYAML(t, w.Body.String())); !got["relay"] || !got["landing"] {
-		t.Fatalf("Clash fallback proxies = %v", got)
 	}
 }

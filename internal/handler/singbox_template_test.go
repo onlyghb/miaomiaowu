@@ -398,16 +398,3 @@ func TestLooksLikeSingboxTemplate(t *testing.T) {
 		}
 	}
 }
-
-// 模板预览 / 订阅生成器走 processV3Template:sing-box 模板要按 JSON 注入,不能落到 Clash 处理器。
-func TestProcessV3TemplateRecognizesSingbox(t *testing.T) {
-	h := &TemplateV3Handler{}
-	out, err := h.processV3Template(sbTestTemplate, []map[string]any{sbSS("HK-01")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc := parseSBTestDoc(t, out)
-	if sbFind(doc, "HK-01") == nil || doc.Route.Final != "代理" {
-		t.Fatalf("节点没写进 sing-box 模板:\n%s", out)
-	}
-}

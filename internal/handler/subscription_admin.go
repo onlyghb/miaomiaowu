@@ -435,12 +435,6 @@ func NewSubscriptionListHandler(repo *storage.TrafficRepository) http.Handler {
 
 		payload := make([]item, 0, len(files))
 		for _, file := range files {
-			// Get latest version for this file
-			var latestVersion int64
-			if versions, err := repo.ListRuleVersions(r.Context(), file.Filename, 1); err == nil && len(versions) > 0 {
-				latestVersion = versions[0].Version
-			}
-
 			// Only include file short code if short link is enabled
 			fileShortCode := ""
 			customShortCode := ""
@@ -460,7 +454,6 @@ func NewSubscriptionListHandler(repo *storage.TrafficRepository) http.Handler {
 				RawOutput:       file.RawOutput,
 				ExpireAt:        file.ExpireAt,
 				UpdatedAt:       file.UpdatedAt,
-				LatestVersion:   latestVersion,
 			})
 		}
 
