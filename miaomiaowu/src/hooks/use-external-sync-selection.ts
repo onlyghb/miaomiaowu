@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
+import { getApiErrorMessage } from '@/lib/handle-server-error'
 import type {
   ExternalSyncCandidate,
   ExternalSyncSelection,
@@ -38,8 +39,8 @@ export function useExternalSyncSelection() {
       queryClient.invalidateQueries({ queryKey: ['external-subscriptions'] })
       if (data?.message) toast.success(data.message)
     },
-    onError: (error: any) =>
-      toast.error(error.response?.data?.error || '保存新增节点失败'),
+    onError: (error) =>
+      toast.error(getApiErrorMessage(error, '保存新增节点失败')),
   })
   return {
     selection,

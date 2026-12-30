@@ -117,7 +117,7 @@ if [ ${#STAGED_FRONTEND_ALL_FILES[@]} -gt 0 ] && [ -d "$STAGE_DIR/miaomiaowu" ];
   ln -s "$REPO_ROOT/miaomiaowu/node_modules" "$STAGE_DIR/miaomiaowu/node_modules"
 
   if [ ${#STAGED_ESLINT_FILES[@]} -gt 0 ]; then
-    if ! (cd "$STAGE_DIR/miaomiaowu" && npx eslint --no-warn-ignored "${STAGED_ESLINT_FILES[@]}"); then
+    if ! (cd "$STAGE_DIR/miaomiaowu" && npx eslint --no-warn-ignored --max-warnings=0 "${STAGED_ESLINT_FILES[@]}"); then
       echo "❌ ESLint failed on staged frontend files."
       echo "   Inspect with: cd miaomiaowu && npm run lint"
       STATUS=1

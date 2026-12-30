@@ -5,7 +5,10 @@ import { CircleHelp, Settings } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuthStore } from '@/stores/auth-store'
 import { api } from '@/lib/api'
-import { handleServerError } from '@/lib/handle-server-error'
+import {
+  getApiErrorMessage,
+  handleServerError,
+} from '@/lib/handle-server-error'
 import { Button } from '@/components/ui/button'
 import {
   Card,
@@ -1481,7 +1484,7 @@ function AccessControlCard() {
       queryClient.invalidateQueries({ queryKey: ['access-control'] })
       toast.success('已保存,重启后生效')
     },
-    onError: (e: any) => toast.error(e?.response?.data?.error || '保存失败'),
+    onError: (e) => toast.error(getApiErrorMessage(e, '保存失败')),
   })
 
   return (

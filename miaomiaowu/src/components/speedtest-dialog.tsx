@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
+import { getApiErrorMessage } from '@/lib/handle-server-error'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -51,9 +52,44 @@ function relTime(t: string) {
   return `${Math.floor(h / 24)}天前`
 }
 
+interface SpeedTestResult {
+  id?: number
+  node_id: number
+  status: 'running' | 'ok' | 'failed' | string
+  created_at?: string
+  down_mbps?: number
+  latency_ms?: number
+  egress_ip?: string
+  source?: string
+  error?: string
+}
+
+interface SpeedTester {
+  id: number
+  name?: string
+  online?: boolean
+}
+
+interface SpeedTestNodeInput {
+  id: number
+  node_name: string
+  protocol?: string
+  singbox_config?: string
+}
+
+interface SpeedTestRunRequest {
+  threads: 1 | 8
+  tester_id?: number
+  latency_only?: boolean
+}
+
+interface TesterTokenResponse {
+  token: string
+}
+
 // 前端 running → timeout 阈值:超过 15s 还在 running 视为卡住,允许重测
 const RUNNING_TIMEOUT_MS = 15_000
-function isStaleRunning(r: any): boolean {
+function isStaleRunning(r?: SpeedTestResult): boolean {
   if (r?.status !== 'running') return false
   const started = r?.created_at ? new Date(r.created_at).getTime() : 0
   if (!started) return false
@@ -64,22 +100,22 @@ function useLatestSpeedResults(enabled: boolean) {
   return useQuery({
     queryKey: ['speedtest-latest'],
     queryFn: async () => {
-      const res = await api.get('/api/admin/speedtest/results?latest=1')
-      const map: Record<number, any> = {}
+      const res = await api.get<{ results?: SpeedTestResult[] }>(
+        '/api/admin/speedtest/results?latest=1'
+      )
+      const map: Record<number, SpeedTestResult> = {}
       for (const r of res.data?.results || []) map[r.node_id] = r
       return map
     },
     enabled,
     refetchInterval: (q) =>
-      Object.values(q.state.data || {}).some(
-        (r: any) => r?.status === 'running'
-      )
+      Object.values(q.state.data || {}).some((r) => r?.status === 'running')
         ? 1500
         : false,
   })
 }
 
-function SpeedCell({ r }: { r: any }) {
+function SpeedCell({ r }: { r?: SpeedTestResult }) {
   if (!r) return <span className='text-muted-foreground text-xs'>—</span>
   if (r.status === 'running') {
     if (isStaleRunning(r)) {
@@ -121,7 +157,7 @@ function LatencyCell({
   onProbe,
   busy,
 }: {
-  r: any
+  r?: SpeedTestResult
   onProbe: () => void
   busy: boolean
 }) {
@@ -192,7 +228,7 @@ function LatencyCell({
   )
 }
 
-function EgressIPCell({ r }: { r: any }) {
+function EgressIPCell({ r }: { r?: SpeedTestResult }) {
   if (!r || !r.egress_ip)
     return <span className='text-muted-foreground text-xs'>—</span>
   return (
@@ -209,7 +245,7 @@ export function SpeedTestDialog({
   open: boolean
   onMinimize: () => void
   onClose: () => void
-  nodes: any[]
+  nodes: SpeedTestNodeInput[]
 }) {
   const queryClient = useQueryClient()
 
@@ -239,7 +275,7 @@ export function SpeedTestDialog({
     queryKey: ['speed-testers'],
     queryFn: async () =>
       (await api.get('/api/admin/speedtest/testers')).data as {
-        testers: any[]
+        testers: SpeedTester[]
       },
     enabled: open,
     staleTime: 10000,
@@ -249,7 +285,7 @@ export function SpeedTestDialog({
   const effectiveSource: number | 'master' =
     source !== 'master' &&
     testers.length > 0 &&
-    !testers.some((t: any) => t.id === source)
+    !testers.some((t) => t.id === source)
       ? 'master'
       : source
 
@@ -263,11 +299,15 @@ export function SpeedTestDialog({
   const { data: latestMap } = useLatestSpeedResults(open)
 
   const rows = useMemo(() => {
-    return (nodes || []).map((n: any) => {
+    return (nodes || []).map((n) => {
       let server = '',
         port = 0
       try {
-        const c = JSON.parse(n.singbox_config || '{}')
+        const c = JSON.parse(n.singbox_config || '{}') as {
+          server?: string
+          server_port?: number | string
+          port?: number | string
+        }
         server = c.server || ''
         port = Number(c.server_port ?? c.port) || 0
       } catch {
@@ -286,7 +326,7 @@ export function SpeedTestDialog({
   const runTest = async (nodeIds: number[], latencyOnly = false) => {
     if (nodeIds.length === 0) return
     try {
-      const body: any = { threads }
+      const body: SpeedTestRunRequest = { threads }
       if (effectiveSource !== 'master') body.tester_id = effectiveSource
       if (latencyOnly) body.latency_only = true
       await Promise.all(
@@ -302,8 +342,8 @@ export function SpeedTestDialog({
         )
       }
       queryClient.invalidateQueries({ queryKey: ['speedtest-latest'] })
-    } catch (e: any) {
-      toast.error(e?.response?.data?.error || '发起测速失败')
+    } catch (e) {
+      toast.error(getApiErrorMessage(e, '发起测速失败'))
     }
   }
 
@@ -391,7 +431,7 @@ export function SpeedTestDialog({
               >
                 主控本机
               </Button>
-              {testers.map((x: any) => (
+              {testers.map((x) => (
                 <Button
                   key={x.id}
                   size='sm'
@@ -658,16 +698,14 @@ function HistoryView({
     queryKey: ['speedtest-history', node.id],
     queryFn: async () =>
       (
-        await api.get(
+        await api.get<{ results?: SpeedTestResult[] }>(
           `/api/admin/speedtest/results?node_id=${node.id}&limit=100`
         )
       ).data?.results || [],
     refetchInterval: (q) =>
-      (q.state.data || []).some((r: any) => r?.status === 'running')
-        ? 4000
-        : false,
+      (q.state.data || []).some((r) => r?.status === 'running') ? 4000 : false,
   })
-  const rows = (data || []) as any[]
+  const rows = data || []
   return (
     <>
       <DialogHeader>
@@ -746,9 +784,13 @@ function HistoryView({
                   </td>
                   <td
                     className='text-muted-foreground py-2 text-right text-xs whitespace-nowrap'
-                    title={new Date(r.created_at).toLocaleString()}
+                    title={
+                      r.created_at
+                        ? new Date(r.created_at).toLocaleString()
+                        : ''
+                    }
                   >
-                    {relTime(r.created_at)}
+                    {r.created_at ? relTime(r.created_at) : '—'}
                   </td>
                 </tr>
               ))}
@@ -780,7 +822,7 @@ function TestersView({
     queryKey: ['speed-testers'],
     queryFn: async () =>
       (await api.get('/api/admin/speedtest/testers')).data as {
-        testers: any[]
+        testers: SpeedTester[]
       },
     refetchInterval: 5000,
   })
@@ -788,18 +830,21 @@ function TestersView({
     mutationFn: async () => {
       const finalName = name.trim() || 'mmwx-speedtester'
       const d = (
-        await api.post('/api/admin/speedtest/testers/create', {
-          name: finalName,
-        })
+        await api.post<TesterTokenResponse>(
+          '/api/admin/speedtest/testers/create',
+          {
+            name: finalName,
+          }
+        )
       ).data
       return { ...d, name: finalName }
     },
-    onSuccess: (d: any) => {
+    onSuccess: (d) => {
       setNewCred({ token: d.token, name: d.name })
       qc.invalidateQueries({ queryKey: ['speed-testers'] })
       toast.success('测速端创建成功')
     },
-    onError: (e: any) => toast.error(e?.response?.data?.error || '创建失败'),
+    onError: (e) => toast.error(getApiErrorMessage(e, '创建失败')),
   })
   const revokeMut = useMutation({
     mutationFn: async (id: number) =>
@@ -814,9 +859,12 @@ function TestersView({
   const rotateMut = useMutation({
     mutationFn: async (tester: { id: number; name: string }) => {
       const d = (
-        await api.post('/api/admin/speedtest/testers/rotate-token', {
-          id: tester.id,
-        })
+        await api.post<TesterTokenResponse>(
+          '/api/admin/speedtest/testers/rotate-token',
+          {
+            id: tester.id,
+          }
+        )
       ).data
       return { token: d.token, name: tester.name }
     },
@@ -825,13 +873,12 @@ function TestersView({
       qc.invalidateQueries({ queryKey: ['speed-testers'] })
       toast.success('已生成新令牌,请重新部署测速端')
     },
-    onError: (e: any) =>
-      toast.error(e?.response?.data?.error || '轮换令牌失败'),
+    onError: (e) => toast.error(getApiErrorMessage(e, '轮换令牌失败')),
   })
 
   useEffect(() => {
     if (!autoRotateId) return
-    const tester = (data?.testers || []).find((x: any) => x.id === autoRotateId)
+    const tester = (data?.testers || []).find((x) => x.id === autoRotateId)
     if (tester && !tester.online) {
       rotateMut.mutate({
         id: tester.id,
@@ -983,7 +1030,7 @@ function TestersView({
             {(data?.testers || []).length === 0 ? (
               <p className='text-muted-foreground text-xs'>暂无测速端</p>
             ) : (
-              (data?.testers || []).map((x: any) => (
+              (data?.testers || []).map((x) => (
                 <div
                   key={x.id}
                   className='flex items-center justify-between rounded-md border px-3 py-1.5 text-xs'

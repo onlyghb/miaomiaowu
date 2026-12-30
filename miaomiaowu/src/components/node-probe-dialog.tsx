@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Activity, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
+import { getApiErrorMessage } from '@/lib/handle-server-error'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -159,8 +160,8 @@ export function NodeProbePanel({ active = true }: { active?: boolean }) {
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ['node-probe'] })
     },
-    onError: (e: any) => {
-      toast.error(e.response?.data?.error || '保存失败')
+    onError: (e) => {
+      toast.error(getApiErrorMessage(e, '保存失败'))
     },
   })
 
@@ -171,8 +172,8 @@ export function NodeProbePanel({ active = true }: { active?: boolean }) {
       queryClient.invalidateQueries({ queryKey: ['node-probe'] })
       queryClient.invalidateQueries({ queryKey: ['nodes'] })
     },
-    onError: (e: any) => {
-      toast.error(e.response?.data?.error || '操作失败')
+    onError: (e) => {
+      toast.error(getApiErrorMessage(e, '操作失败'))
     },
   })
 

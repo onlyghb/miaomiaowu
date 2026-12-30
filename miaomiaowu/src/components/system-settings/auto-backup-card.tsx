@@ -9,6 +9,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CloudUpload, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
+import { getApiErrorMessage } from '@/lib/handle-server-error'
 import { Button } from '@/components/ui/button'
 import {
   Card,
@@ -115,7 +116,7 @@ export function AutoBackupCard() {
       setDraft(null)
       toast.success('自动备份设置已保存')
     },
-    onError: (e: any) => toast.error(e?.response?.data?.error || '保存失败'),
+    onError: (e) => toast.error(getApiErrorMessage(e, '保存失败')),
   })
 
   const testMutation = useMutation({
@@ -129,14 +130,16 @@ export function AutoBackupCard() {
       r.success
         ? toast.success(r.message || '连接正常')
         : toast.error(r.error || '连接失败'),
-    onError: (e: any) => toast.error(e?.response?.data?.error || '测试失败'),
+    onError: (e) => toast.error(getApiErrorMessage(e, '测试失败')),
   })
 
   const runMutation = useMutation({
     mutationFn: async () =>
-      (await api.post('/api/admin/backup/auto/run', {})).data,
-    onSuccess: (r: any) => toast.success(r?.message || '已开始备份'),
-    onError: (e: any) => toast.error(e?.response?.data?.error || '触发失败'),
+      (await api.post('/api/admin/backup/auto/run', {})).data as {
+        message?: string
+      },
+    onSuccess: (r) => toast.success(r?.message || '已开始备份'),
+    onError: (e) => toast.error(getApiErrorMessage(e, '触发失败')),
   })
 
   return (

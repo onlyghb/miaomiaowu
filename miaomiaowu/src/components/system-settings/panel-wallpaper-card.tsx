@@ -13,6 +13,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Loader2, Upload, Wallpaper } from 'lucide-react'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
+import { getApiErrorMessage } from '@/lib/handle-server-error'
 import { Button } from '@/components/ui/button'
 import {
   Card,
@@ -99,7 +100,7 @@ export function PanelWallpaperCard() {
       toast.success('面板外观已保存,正在刷新以套用')
       setTimeout(() => window.location.reload(), 600)
     },
-    onError: (e: any) => toast.error(e?.response?.data?.error || '保存失败'),
+    onError: (e) => toast.error(getApiErrorMessage(e, '保存失败')),
   })
 
   const fileRef = useRef<HTMLInputElement>(null)
@@ -122,7 +123,7 @@ export function PanelWallpaperCard() {
       toast.success('壁纸已上传并应用,正在刷新')
       setTimeout(() => window.location.reload(), 600)
     },
-    onError: (e: any) => toast.error(e?.response?.data?.error || '上传失败'),
+    onError: (e) => toast.error(getApiErrorMessage(e, '上传失败')),
   })
 
   return (

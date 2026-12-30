@@ -20,7 +20,7 @@ This sets `git config core.hooksPath .githooks` and ensures `.githooks/*` are ex
 - `.githooks/pre-commit`: Checks exact staged index contents before committing (exporting the Git index into a temporary directory via `git checkout-index --all` and cleaning it up on exit so unstaged working-tree edits never leak into checks):
   - Runs `scripts/check-no-binaries.sh --staged` to block compiled binaries or oversized files.
   - Runs `gofmt -l` on staged non-deleted `.go` files and `go vet` on affected existing Go packages inside the staged snapshot (creating a temporary `internal/web/dist/.pre-commit-placeholder` inside the snapshot directory without touching the working tree so `//go:embed dist/*` in `internal/web/handler.go` succeeds).
-  - Reuses `miaomiaowu/node_modules` via symlink inside the staged snapshot and runs `npx eslint --no-warn-ignored` on staged non-deleted `.ts`/`.tsx` files, `npx prettier --check --ignore-unknown` on staged non-deleted files inside `miaomiaowu/`, TypeScript project checks (`npx tsc --noEmit -p tsconfig.app.json` and `npx tsc --noEmit -p tsconfig.node.json`), and `npx knip` whenever frontend files are staged (including staged deletions).
+  - Reuses `miaomiaowu/node_modules` via symlink inside the staged snapshot and runs `npx eslint --no-warn-ignored --max-warnings=0` on staged non-deleted `.ts`/`.tsx` files, `npx prettier --check --ignore-unknown` on staged non-deleted files inside `miaomiaowu/`, TypeScript project checks (`npx tsc --noEmit -p tsconfig.app.json` and `npx tsc --noEmit -p tsconfig.node.json`), and `npx knip` whenever frontend files are staged (including staged deletions).
 - `.githooks/post-commit`: Does **not** trigger releases automatically; prints a reminder to run `bash scripts/release.sh` manually if a commit message contains `[release]`.
 
 ## Important Build Order Requirement
@@ -42,6 +42,7 @@ npm run knip
 npm run build
 ```
 
+- `npm run lint` runs `eslint . --max-warnings=0` and fails on any ESLint error or warning.
 - Auto-format frontend files with `npm run format`.
 - `npm run build` runs TypeScript compilation (`tsc -b`), bundles the Vite app into `../internal/web/dist`, and injects site config.
 - To verify repository hygiene and single-lockfile compliance locally (matching `.github/workflows/repo-hygiene.yml`), run from the repository root:

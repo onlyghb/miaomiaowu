@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "npm run build:only && node scripts/inject-site-config.js",
     "build:only": "tsc -b && vite build",
-    "lint": "eslint .",
+    "lint": "eslint . --max-warnings=0",
     "preview": "vite preview",
     "format:check": "prettier --check .",
     "format": "prettier --write .",
