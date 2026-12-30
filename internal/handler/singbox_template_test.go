@@ -1,9 +1,16 @@
 package handler
 
 import (
+	"bytes"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	ruletemplates "miaomiaowu/rule_templates"
 )
 
 // sbTestDoc 测试里只关心这几段。
@@ -299,9 +306,9 @@ func TestInjectSingboxTemplate_PrunesDanglingRefs(t *testing.T) {
 	}
 }
 
-// sing-box 解析配置时任何一个出站不合格都是整份拒载。两种不发,别的节点照常:
-// snell(sing-box 客户端还不支持)、REALITY 公钥为空的节点(invalid public_key)。
-func TestInjectSingboxTemplate_SkipsNodesThatBreakWholeConfig(t *testing.T) {
+// sing-box 解析配置时任何一个出站不合格都是整份拒载。
+// sing-box 1.14 原生支持 snell 节点，应照常下发；REALITY 公钥为空或格式错误时仍需过滤(invalid public_key)。
+func TestInjectSingboxTemplate_PreservesSnellAndSkipsInvalidReality(t *testing.T) {
 	reality := func(name, publicKey string) map[string]any {
 		return map[string]any{
 			"name": name, "type": "vless", "server": "4.4.4.4", "port": 443, "uuid": "11111111-2222-3333-4444-555555555555",
@@ -316,16 +323,19 @@ func TestInjectSingboxTemplate_SkipsNodesThatBreakWholeConfig(t *testing.T) {
 		t.Fatalf("注入失败: %v", err)
 	}
 	doc := parseSBTestDoc(t, out)
-	for _, name := range []string{"SNELL-01", "REALITY-空公钥", "REALITY-坏公钥"} {
+	for _, name := range []string{"REALITY-空公钥", "REALITY-坏公钥"} {
 		if sbFind(doc, name) != nil {
 			t.Errorf("%s 会让 sing-box 拒载整份配置,不该下发", name)
 		}
 	}
+	if ob := sbFind(doc, "SNELL-01"); ob == nil || ob["type"] != "snell" {
+		t.Fatalf("sing-box 1.14 原生支持 snell，应照常下发:\n%s", out)
+	}
 	if ob := sbFind(doc, "REALITY-好"); ob == nil || ob["type"] != "vless" {
 		t.Fatalf("公钥合法的 REALITY 节点应照常下发:\n%s", out)
 	}
-	if got := strings.Join(sbMembers(sbFind(doc, "代理")), ","); got != "自动,REALITY-好,HK-01,直连" {
-		t.Errorf("分组里只该有真正下发的节点,实际 %s", got)
+	if got := strings.Join(sbMembers(sbFind(doc, "代理")), ","); got != "自动,SNELL-01,REALITY-好,HK-01,直连" {
+		t.Errorf("分组里应包含 snell、合法 REALITY 和 SS 节点,实际 %s", got)
 	}
 }
 
@@ -370,6 +380,12 @@ func TestValidateSingboxTemplate(t *testing.T) {
 		{"出站没有 tag", `{"outbounds": [{"type":"direct"}]}`, "tag"},
 		{"tag 重复", `{"outbounds": [{"type":"direct","tag":"a"},{"type":"block","tag":"a"}]}`, "重复"},
 		{"成员不是字符串", `{"outbounds": [{"type":"selector","tag":"a","outbounds":[1]}]}`, "字符串数组"},
+		{"弃用 download_detour", `{"outbounds":[{"type":"direct","tag":"direct"}],"route":{"rule_set":[{"type":"remote","tag":"cn","format":"binary","url":"https://example.com/cn.srs","download_detour":"direct"}]}}`, "download_detour"},
+		{"未定义 default_http_client", `{"outbounds":[{"type":"direct","tag":"direct"}],"route":{"default_http_client":"missing_client"}}`, "default_http_client"},
+		{"legacy DNS address 缺少 type", `{"dns":{"servers":[{"tag":"legacy","address":"https://1.1.1.1/dns-query"}]},"outbounds":[{"type":"direct","tag":"direct"}]}`, "address"},
+		{"http_clients 缺少 tag", `{"http_clients":[{"detour":"direct"}],"outbounds":[{"type":"direct","tag":"direct"}]}`, "tag"},
+		{"services 缺少 type", `{"services":[{"tag":"api"}],"outbounds":[{"type":"direct","tag":"direct"}]}`, "type"},
+		{"内置 1.14 模板", builtinSingboxTemplate, ""},
 	}
 	for _, c := range cases {
 		err := validateSingboxTemplate(c.content)
@@ -381,6 +397,130 @@ func TestValidateSingboxTemplate(t *testing.T) {
 		case c.wantErr != "" && !strings.Contains(err.Error(), c.wantErr):
 			t.Errorf("%s: 报错里应提到 %q,实际 %v", c.name, c.wantErr, err)
 		}
+	}
+}
+
+func TestValidateSingboxTemplateDetailed_DeprecatedAndSections(t *testing.T) {
+	tpl := `{
+  "http_clients": [{ "tag": "hc1", "engine": "invalid" }],
+  "dns": { "servers": [{ "tag": "d1", "address": "1.1.1.1" }] },
+  "outbounds": [{ "type": "direct", "tag": "direct" }],
+  "route": {
+    "default_http_client": "missing",
+    "rule_set": [
+      { "type": "remote", "tag": "cn", "format": "binary", "url": "https://example.com/cn.srs", "download_detour": "direct" }
+    ]
+  }
+}`
+	res := validateSingboxTemplateDetailed(tpl)
+	if res.Valid {
+		t.Fatalf("expected invalid template")
+	}
+	if res.DeprecatedCount < 2 {
+		t.Errorf("expected at least 2 deprecated diagnostics (download_detour + legacy dns address), got %d: %+v", res.DeprecatedCount, res.Diagnostics)
+	}
+	sections := map[string]bool{}
+	for _, d := range res.Diagnostics {
+		sections[d.Section] = true
+	}
+	for _, want := range []string{"http_clients", "dns", "route"} {
+		if !sections[want] {
+			t.Errorf("expected diagnostic in section %q, got %+v", want, res.Diagnostics)
+		}
+	}
+}
+
+func TestRuleTemplatesEnsure_SeedsWithoutOverwriting(t *testing.T) {
+	dir := t.TempDir()
+	if err := ruletemplates.Ensure(dir); err != nil {
+		t.Fatalf("Ensure failed: %v", err)
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("ReadDir failed: %v", err)
+	}
+	jsonCount := 0
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		jsonCount++
+		raw, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			t.Fatalf("ReadFile %s: %v", e.Name(), err)
+		}
+		text := string(raw)
+		if !strings.Contains(text, `"$schema"`) {
+			t.Errorf("starter preset %s missing $schema", e.Name())
+		}
+		if !strings.Contains(text, `"http_clients"`) || !strings.Contains(text, `"default_http_client"`) {
+			t.Errorf("starter preset %s missing http_clients / default_http_client", e.Name())
+		}
+		if strings.Contains(text, `"download_detour"`) {
+			t.Errorf("starter preset %s must not contain deprecated download_detour", e.Name())
+		}
+		if verr := validateSingboxTemplate(text); verr != nil {
+			t.Errorf("starter preset %s failed 1.14 validation: %v", e.Name(), verr)
+		}
+	}
+	if jsonCount == 0 {
+		t.Fatalf("expected at least one embedded .json starter preset")
+	}
+
+	// Modify a seeded file and re-run Ensure to confirm it is never overwritten
+	target := filepath.Join(dir, "singbox_v114_default.json")
+	custom := `{"custom_user_marker": true}`
+	if err := os.WriteFile(target, []byte(custom), 0o644); err != nil {
+		t.Fatalf("WriteFile custom: %v", err)
+	}
+	if err := ruletemplates.Ensure(dir); err != nil {
+		t.Fatalf("second Ensure failed: %v", err)
+	}
+	after, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatalf("ReadFile after second Ensure: %v", err)
+	}
+	if string(after) != custom {
+		t.Fatalf("Ensure overwrote existing user-modified template: got %q, want %q", string(after), custom)
+	}
+}
+
+func TestRuleTemplatesHandler_ValidateEndpoint(t *testing.T) {
+	h := NewRuleTemplatesHandler(nil)
+
+	body, _ := json.Marshal(map[string]string{"content": builtinSingboxTemplate})
+	req := httptest.NewRequest(http.MethodPost, "/api/admin/rule-templates/validate", bytes.NewReader(body))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var res SingboxTemplateValidationResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+	if !res.Valid || res.ErrorCount != 0 || res.DeprecatedCount != 0 {
+		t.Fatalf("expected valid builtin template result, got %+v", res)
+	}
+
+	badBody, _ := json.Marshal(map[string]string{
+		"content": `{"outbounds":[{"type":"direct","tag":"d"}],"route":{"rule_set":[{"type":"remote","tag":"cn","format":"binary","url":"https://example.com/cn.srs","download_detour":"d"}]}}`,
+	})
+	req2 := httptest.NewRequest(http.MethodPost, "/api/admin/rule-templates/validate", bytes.NewReader(badBody))
+	rec2 := httptest.NewRecorder()
+	h.ServeHTTP(rec2, req2)
+
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("expected 200 for validate endpoint, got %d", rec2.Code)
+	}
+	var badRes SingboxTemplateValidationResult
+	if err := json.Unmarshal(rec2.Body.Bytes(), &badRes); err != nil {
+		t.Fatalf("unmarshal bad response: %v", err)
+	}
+	if badRes.Valid || badRes.DeprecatedCount == 0 {
+		t.Fatalf("expected invalid result with deprecated_count > 0, got %+v", badRes)
 	}
 }
 
