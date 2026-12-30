@@ -385,7 +385,7 @@ function SubscriptionFormInner({
     modeOptions.find((option) => option.value === selectionMode)?.hint ?? ''
 
   return (
-    <form onSubmit={handleSubmit} className='space-y-5'>
+    <form onSubmit={handleSubmit} className='min-w-0 space-y-5'>
       <DialogHeader>
         <DialogTitle>{isEdit ? '编辑订阅' : '新建订阅'}</DialogTitle>
         <DialogDescription>
@@ -588,7 +588,7 @@ function SubscriptionFormInner({
                         key={node.id}
                         htmlFor={checkboxId}
                         className={cn(
-                          'flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-xs transition-colors',
+                          'flex min-w-0 cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-xs transition-colors',
                           checked
                             ? 'bg-primary/10'
                             : 'hover:bg-muted/70 bg-transparent'
@@ -597,6 +597,7 @@ function SubscriptionFormInner({
                         <Checkbox
                           id={checkboxId}
                           checked={checked}
+                          className='shrink-0'
                           onCheckedChange={() => toggleNodeId(node.id)}
                         />
                         <span className='min-w-0 flex-1 truncate font-medium'>
@@ -658,7 +659,7 @@ function SubscriptionFormInner({
                 value={expireAtLocal}
                 onChange={(e) => setExpireAtLocal(e.target.value)}
                 disabled={saveMutation.isPending}
-                className='flex-1'
+                className='min-w-0 flex-1'
               />
               {expireAtLocal ? (
                 <Button

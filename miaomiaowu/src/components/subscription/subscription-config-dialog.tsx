@@ -49,13 +49,16 @@ export function SubscriptionConfigDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className='max-h-[90vh] overflow-y-auto sm:max-w-3xl'>
         <DialogHeader>
-          <div className='flex flex-wrap items-center gap-2 pr-6'>
-            <DialogTitle className='truncate'>
+          <div className='flex min-w-0 flex-wrap items-center gap-2'>
+            <DialogTitle className='max-w-full min-w-0 truncate'>
               查看 / 编辑配置{file ? ` · ${file.name}` : ''}
             </DialogTitle>
             {file ? (
-              <Badge variant='outline' className='shrink-0 font-mono text-xs'>
-                {file.filename}
+              <Badge
+                variant='outline'
+                className='max-w-full shrink-0 font-mono text-xs'
+              >
+                <span className='truncate'>{file.filename}</span>
               </Badge>
             ) : null}
           </div>
@@ -166,7 +169,7 @@ function SubscriptionConfigEditor({
   }
 
   return (
-    <div className='space-y-3'>
+    <div className='min-w-0 space-y-3'>
       <div className='flex flex-wrap items-center justify-between gap-2 text-xs'>
         <div className='text-muted-foreground flex items-center gap-2'>
           <span>{lineCount} 行</span>
@@ -204,7 +207,7 @@ function SubscriptionConfigEditor({
         }}
         disabled={saveMutation.isPending}
         spellCheck={false}
-        className='max-h-[55vh] min-h-[360px] resize-y font-mono text-xs leading-relaxed'
+        className='field-sizing-fixed max-h-[55vh] min-h-[360px] w-full min-w-0 resize-y font-mono text-xs leading-relaxed'
         placeholder='在此编辑 sing-box JSON 或 YAML 配置内容...'
       />
 

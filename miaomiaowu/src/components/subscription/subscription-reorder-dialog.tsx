@@ -103,7 +103,7 @@ function SortableSubscriptionRow({
       ref={setNodeRef}
       style={style}
       className={cn(
-        'bg-card flex items-center gap-2.5 rounded-lg border px-3 py-2.5 transition-shadow',
+        'bg-card flex min-w-0 items-center gap-2.5 rounded-lg border px-3 py-2.5 transition-shadow',
         isDragging && 'ring-primary/40 z-10 shadow-md ring-2'
       )}
     >
@@ -111,7 +111,7 @@ function SortableSubscriptionRow({
         type='button'
         disabled={disabled}
         aria-label={`拖拽排序 ${file.name}`}
-        className='text-muted-foreground hover:text-foreground cursor-grab touch-none rounded p-1 active:cursor-grabbing disabled:cursor-not-allowed disabled:opacity-40'
+        className='text-muted-foreground hover:text-foreground shrink-0 cursor-grab touch-none rounded p-1 active:cursor-grabbing disabled:cursor-not-allowed disabled:opacity-40'
         {...attributes}
         {...listeners}
       >
@@ -213,7 +213,7 @@ function SubscriptionReorderInner({
   }
 
   return (
-    <div className='space-y-4'>
+    <div className='min-w-0 space-y-4'>
       <DialogHeader>
         <DialogTitle>调整订阅排序</DialogTitle>
         <DialogDescription>
@@ -263,7 +263,7 @@ function SubscriptionReorderInner({
           <RotateCcw className='mr-1.5 size-3.5' />
           重置顺序
         </Button>
-        <div className='flex items-center gap-2'>
+        <div className='flex items-center justify-end gap-2'>
           <Button
             type='button'
             variant='outline'
