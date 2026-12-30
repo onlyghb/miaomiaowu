@@ -1,5 +1,15 @@
-import { AxiosError } from 'axios'
+import { AxiosError, isAxiosError } from 'axios'
 import { toast } from 'sonner'
+
+export function getApiErrorMessage(error: unknown, fallback: string): string {
+  if (isAxiosError<{ error?: unknown }>(error)) {
+    const message = error.response?.data?.error
+    if (typeof message === 'string' && message) {
+      return message
+    }
+  }
+  return fallback
+}
 
 export function handleServerError(error: unknown) {
   // eslint-disable-next-line no-console

@@ -26,19 +26,19 @@ export default defineConfig(
     rules: {
       ...reactHooks.configs.recommended.rules,
       'react-refresh/only-export-components': [
-        'warn',
+        'error',
         { allowConstantExport: true },
       ],
-      'no-console': 'warn', // 改为警告而不是错误
-      'prefer-const': 'warn', // 改为警告
-      '@typescript-eslint/no-explicit-any': 'warn', // 允许 any 类型但显示警告
-      '@typescript-eslint/ban-ts-comment': 'warn', // 允许 @ts-nocheck 和 @ts-ignore，但显示警告
+      'no-console': 'error',
+      'prefer-const': 'error',
+      '@typescript-eslint/no-explicit-any': 'error',
+      '@typescript-eslint/ban-ts-comment': 'error',
       'react-hooks/set-state-in-effect': 'error',
       'react-compiler/react-compiler': 'off', // 禁用 React 编译器检查
-      '@tanstack/query/exhaustive-deps': 'warn', // TanStack Query 依赖检查改为警告
+      '@tanstack/query/exhaustive-deps': 'error',
       'no-unused-vars': 'off',
       '@typescript-eslint/no-unused-vars': [
-        'warn', // 改为警告
+        'error',
         {
           args: 'all',
           argsIgnorePattern: '^_',
@@ -51,7 +51,7 @@ export default defineConfig(
       ],
       // Enforce type-only imports for TypeScript types
       '@typescript-eslint/consistent-type-imports': [
-        'warn', // 改为警告
+        'error',
         {
           prefer: 'type-imports',
           fixStyle: 'inline-type-imports',
@@ -59,7 +59,7 @@ export default defineConfig(
         },
       ],
       // Prevent duplicate imports from the same module
-      'no-duplicate-imports': 'warn', // 改为警告
+      'no-duplicate-imports': 'error',
     },
   }
 )

@@ -38,8 +38,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
-import { DataTable } from '@/components/data-table'
-import type { DataTableColumn } from '@/components/data-table'
+import { DataTable, type DataTableColumn } from '@/components/data-table'
 
 export const Route = createFileRoute('/users')({
   beforeLoad: () => {

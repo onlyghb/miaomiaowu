@@ -492,8 +492,8 @@ function SettingsPage() {
                           await navigator.clipboard.writeText(tokenValue)
                           toast.success('Token 已复制')
                           return
-                        } catch (error) {
-                          console.error('copy token failed', error)
+                        } catch {
+                          // Fall through to the user-facing toast below
                         }
                       }
                       toast.error('复制失败(需要https)，请手动复制')

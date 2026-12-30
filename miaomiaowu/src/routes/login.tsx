@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { useForm } from 'react-hook-form'
+import { useForm, useWatch } from 'react-hook-form'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, redirect, useNavigate } from '@tanstack/react-router'
 import { Upload, AlertTriangle, ArrowLeft, KeyRound } from 'lucide-react'
@@ -129,6 +129,10 @@ function LoginView() {
       remember_me: false,
     },
   })
+  const rememberMe = useWatch({
+    control: form.control,
+    name: 'remember_me',
+  })
 
   const login = useMutation({
     mutationFn: async (values: LoginFormValues) => {
@@ -225,7 +229,7 @@ function LoginView() {
             <div className='flex items-center space-x-2'>
               <Checkbox
                 id='remember_me'
-                checked={form.watch('remember_me')}
+                checked={rememberMe}
                 onCheckedChange={(checked) =>
                   form.setValue('remember_me', checked === true)
                 }
@@ -276,6 +280,22 @@ function LoginView() {
   )
 }
 
+interface TurnstileApi {
+  render: (
+    container: HTMLElement,
+    options: {
+      sitekey: string
+      callback: (token: string) => void
+      'expired-callback': () => void
+      'error-callback': () => void
+    }
+  ) => void
+}
+
+type WindowWithTurnstile = Window & {
+  turnstile?: TurnstileApi
+}
+
 function TurnstileWidget({
   siteKey,
   onToken,
@@ -285,8 +305,9 @@ function TurnstileWidget({
 }) {
   const containerRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
+    const win = window as WindowWithTurnstile
     const render = () => {
-      const turnstile = (window as any).turnstile
+      const turnstile = win.turnstile
       if (turnstile && containerRef.current) {
         containerRef.current.innerHTML = ''
         turnstile.render(containerRef.current, {
@@ -301,7 +322,7 @@ function TurnstileWidget({
       'script[data-turnstile]'
     ) as HTMLScriptElement | null
     if (existing) {
-      if ((window as any).turnstile) render()
+      if (win.turnstile) render()
       else existing.addEventListener('load', render, { once: true })
     } else {
       const script = document.createElement('script')

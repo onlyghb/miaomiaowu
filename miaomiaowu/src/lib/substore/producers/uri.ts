@@ -122,7 +122,63 @@ interface Proxy {
   id?: string
   resolved?: boolean
   'no-resolve'?: boolean
-  [key: string]: any
+  udp?: boolean
+  mode?: string
+  'idle-session-check-interval'?: number | string
+  'idle-session-timeout'?: number | string
+  'min-idle-session'?: number | string
+  'port-range'?: string
+  transport?: string
+  mtu?: number | string
+  multiplexing?: string
+  'handshake-mode'?: string
+  'traffic-pattern'?: string
+  username?: string
+  [key: string]: unknown
+}
+
+interface TransportOpts {
+  path?: string | string[]
+  headers?: {
+    Host?: string | string[]
+  }
+  'v2ray-http-upgrade'?: boolean
+  'grpc-service-name'?: string
+  '_grpc-type'?: string
+  '_grpc-authority'?: string
+  [key: string]: unknown
+}
+
+interface VmessUriPayload {
+  v: string
+  ps: string
+  add: string
+  port: string
+  id?: string
+  aid: string
+  scy?: string
+  net: string
+  type: string
+  tls: string
+  alpn?: string
+  fp?: string
+  sni?: string
+  udp?: boolean
+  path?: string
+  host?: string
+}
+
+function getTransportOpts(proxy: Proxy): TransportOpts | undefined {
+  if (!proxy.network) return undefined
+  const opts = proxy[`${proxy.network}-opts`]
+  if (opts && typeof opts === 'object' && !Array.isArray(opts)) {
+    return opts as TransportOpts
+  }
+  return undefined
+}
+
+function asString(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined
 }
 
 interface Producer {
@@ -196,13 +252,14 @@ function vless(proxy: Proxy): string {
     vlessType = 'httpupgrade'
   }
 
+  const vlessTransportOpts = getTransportOpts(proxy)
   let vlessTransport = `&type=${encodeURIComponent(vlessType || '')}`
   if (['grpc'].includes(proxy.network || '')) {
     // https://github.com/XTLS/Xray-core/issues/91
     vlessTransport += `&mode=${encodeURIComponent(
-      proxy[`${proxy.network}-opts`]?.['_grpc-type'] || 'gun'
+      vlessTransportOpts?.['_grpc-type'] || 'gun'
     )}`
-    const authority = proxy[`${proxy.network}-opts`]?.['_grpc-authority']
+    const authority = vlessTransportOpts?.['_grpc-authority']
     if (authority) {
       vlessTransport += `&authority=${encodeURIComponent(authority)}`
     }
@@ -215,10 +272,11 @@ function vless(proxy: Proxy): string {
     vlessTransport += `&mode=${encodeURIComponent(proxy.mode) || 'auto'}`
   }
 
-  const vlessTransportServiceName =
-    proxy[`${proxy.network}-opts`]?.[`${proxy.network}-service-name`]
-  const vlessTransportPath = proxy[`${proxy.network}-opts`]?.path
-  const vlessTransportHost = proxy[`${proxy.network}-opts`]?.headers?.Host
+  const vlessTransportServiceName = asString(
+    vlessTransportOpts?.[`${proxy.network}-service-name`]
+  )
+  const vlessTransportPath = vlessTransportOpts?.path
+  const vlessTransportHost = vlessTransportOpts?.headers?.Host
   if (vlessTransportPath) {
     vlessTransport += `&path=${encodeURIComponent(
       Array.isArray(vlessTransportPath)
@@ -389,7 +447,7 @@ export default function URI_Producer(): Producer {
         ) {
           net = 'httpupgrade'
         }
-        const vmessResult: any = {
+        const vmessResult: VmessUriPayload = {
           v: '2',
           ps: proxy.name,
           add: proxy.server,
@@ -412,27 +470,25 @@ export default function URI_Producer(): Producer {
         }
         // obfs
         if (proxy.network) {
-          const vmessTransportPath = proxy[`${proxy.network}-opts`]?.path
-          const vmessTransportHost =
-            proxy[`${proxy.network}-opts`]?.headers?.Host
+          const vmessTransportOpts = getTransportOpts(proxy)
+          const vmessTransportPath = vmessTransportOpts?.path
+          const vmessTransportHost = vmessTransportOpts?.headers?.Host
 
           if (['grpc'].includes(proxy.network)) {
-            vmessResult.path =
-              proxy[`${proxy.network}-opts`]?.['grpc-service-name']
+            vmessResult.path = vmessTransportOpts?.['grpc-service-name']
             // https://github.com/XTLS/Xray-core/issues/91
-            vmessResult.type =
-              proxy[`${proxy.network}-opts`]?.['_grpc-type'] || 'gun'
-            vmessResult.host =
-              proxy[`${proxy.network}-opts`]?.['_grpc-authority']
+            vmessResult.type = vmessTransportOpts?.['_grpc-type'] || 'gun'
+            vmessResult.host = vmessTransportOpts?.['_grpc-authority']
           } else if (['kcp', 'quic'].includes(proxy.network)) {
             // https://github.com/XTLS/Xray-core/issues/91
             vmessResult.type =
-              proxy[`${proxy.network}-opts`]?.[`_${proxy.network}-type`] ||
-              'none'
-            vmessResult.host =
-              proxy[`${proxy.network}-opts`]?.[`_${proxy.network}-host`]
-            vmessResult.path =
-              proxy[`${proxy.network}-opts`]?.[`_${proxy.network}-path`]
+              asString(vmessTransportOpts?.[`_${proxy.network}-type`]) || 'none'
+            vmessResult.host = asString(
+              vmessTransportOpts?.[`_${proxy.network}-host`]
+            )
+            vmessResult.path = asString(
+              vmessTransportOpts?.[`_${proxy.network}-path`]
+            )
           } else {
             if (vmessTransportPath) {
               vmessResult.path = Array.isArray(vmessTransportPath)
@@ -461,12 +517,14 @@ export default function URI_Producer(): Producer {
           ) {
             trojanType = 'httpupgrade'
           }
+          const trojanTransportOpts = getTransportOpts(proxy)
           trojanTransport = `&type=${encodeURIComponent(trojanType)}`
           if (['grpc'].includes(proxy.network)) {
-            const trojanTransportServiceName =
-              proxy[`${proxy.network}-opts`]?.[`${proxy.network}-service-name`]
+            const trojanTransportServiceName = asString(
+              trojanTransportOpts?.[`${proxy.network}-service-name`]
+            )
             const trojanTransportAuthority =
-              proxy[`${proxy.network}-opts`]?.['_grpc-authority']
+              trojanTransportOpts?.['_grpc-authority']
             if (trojanTransportServiceName) {
               trojanTransport += `&serviceName=${encodeURIComponent(
                 trojanTransportServiceName
@@ -478,12 +536,11 @@ export default function URI_Producer(): Producer {
               )}`
             }
             trojanTransport += `&mode=${encodeURIComponent(
-              proxy[`${proxy.network}-opts`]?.['_grpc-type'] || 'gun'
+              trojanTransportOpts?.['_grpc-type'] || 'gun'
             )}`
           }
-          const trojanTransportPath = proxy[`${proxy.network}-opts`]?.path
-          const trojanTransportHost =
-            proxy[`${proxy.network}-opts`]?.headers?.Host
+          const trojanTransportPath = trojanTransportOpts?.path
+          const trojanTransportHost = trojanTransportOpts?.headers?.Host
           if (trojanTransportPath) {
             trojanTransport += `&path=${encodeURIComponent(
               Array.isArray(trojanTransportPath)
@@ -603,10 +660,11 @@ export default function URI_Producer(): Producer {
           if (!['name', 'type', 'server', 'port'].includes(key)) {
             const i = key.replace(/-/, '_')
             if (['alpn'].includes(key)) {
-              if (proxy[key]) {
+              const val = proxy[key]
+              if (val) {
                 hysteriaParams.push(
                   `${i}=${encodeURIComponent(
-                    Array.isArray(proxy[key]) ? proxy[key][0] : proxy[key]
+                    String(Array.isArray(val) ? val[0] : val)
                   )}`
                 )
               }
@@ -636,7 +694,9 @@ export default function URI_Producer(): Producer {
               // UDP: 转换为 1/0
               hysteriaParams.push(`udp=${proxy[key] ? '1' : '0'}`)
             } else if (proxy[key] && !/^_/i.test(key)) {
-              hysteriaParams.push(`${i}=${encodeURIComponent(proxy[key])}`)
+              hysteriaParams.push(
+                `${i}=${encodeURIComponent(String(proxy[key]))}`
+              )
             }
           }
         })
@@ -663,10 +723,11 @@ export default function URI_Producer(): Producer {
             ) {
               const i = key.replace(/-/, '_')
               if (['alpn'].includes(key)) {
-                if (proxy[key]) {
+                const val = proxy[key]
+                if (val) {
                   tuicParams.push(
                     `${i}=${encodeURIComponent(
-                      Array.isArray(proxy[key]) ? proxy[key][0] : proxy[key]
+                      String(Array.isArray(val) ? val[0] : val)
                     )}`
                   )
                 }
@@ -690,7 +751,7 @@ export default function URI_Producer(): Producer {
                 tuicParams.push(`udp=${proxy[key] ? '1' : '0'}`)
               } else if (proxy[key] && !/^_/i.test(key)) {
                 tuicParams.push(
-                  `${i.replace(/-/g, '_')}=${encodeURIComponent(proxy[key])}`
+                  `${i.replace(/-/g, '_')}=${encodeURIComponent(String(proxy[key]))}`
                 )
               }
             }
@@ -825,7 +886,9 @@ export default function URI_Producer(): Producer {
               // UDP: 转换为 1/0
               wireguardParams.push(`udp=${proxy[key] ? '1' : '0'}`)
             } else if (proxy[key] && !/^_/i.test(key)) {
-              wireguardParams.push(`${key}=${encodeURIComponent(proxy[key])}`)
+              wireguardParams.push(
+                `${key}=${encodeURIComponent(String(proxy[key]))}`
+              )
             }
           }
         })
