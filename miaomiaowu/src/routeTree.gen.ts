@@ -12,10 +12,12 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as UsersRouteImport } from './routes/users'
 import { Route as SystemSettingsRouteImport } from './routes/system-settings'
 import { Route as SubscriptionRouteImport } from './routes/subscription'
+import { Route as SubscribeFilesRouteImport } from './routes/subscribe-files'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as NodesRouteImport } from './routes/nodes'
 import { Route as LogsRouteImport } from './routes/logs'
 import { Route as LoginRouteImport } from './routes/login'
+import { Route as GeneratorRouteImport } from './routes/generator'
 import { Route as ChangePasswordRouteImport } from './routes/change-password'
 import { Route as R404RouteImport } from './routes/404'
 import { Route as IndexRouteImport } from './routes/index'
@@ -38,6 +40,11 @@ const SubscriptionRoute = SubscriptionRouteImport.update({
   path: '/subscription',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SubscribeFilesRoute = SubscribeFilesRouteImport.update({
+  id: '/subscribe-files',
+  path: '/subscribe-files',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SettingsRoute = SettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
@@ -56,6 +63,11 @@ const LogsRoute = LogsRouteImport.update({
 const LoginRoute = LoginRouteImport.update({
   id: '/login',
   path: '/login',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const GeneratorRoute = GeneratorRouteImport.update({
+  id: '/generator',
+  path: '/generator',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ChangePasswordRoute = ChangePasswordRouteImport.update({
@@ -93,10 +105,12 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/404': typeof R404Route
   '/change-password': typeof ChangePasswordRoute
+  '/generator': typeof GeneratorRoute
   '/login': typeof LoginRoute
   '/logs': typeof LogsRoute
   '/nodes': typeof NodesRouteWithChildren
   '/settings': typeof SettingsRoute
+  '/subscribe-files': typeof SubscribeFilesRoute
   '/subscription': typeof SubscriptionRouteWithChildren
   '/system-settings': typeof SystemSettingsRoute
   '/users': typeof UsersRoute
@@ -108,9 +122,11 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/404': typeof R404Route
   '/change-password': typeof ChangePasswordRoute
+  '/generator': typeof GeneratorRoute
   '/login': typeof LoginRoute
   '/logs': typeof LogsRoute
   '/settings': typeof SettingsRoute
+  '/subscribe-files': typeof SubscribeFilesRoute
   '/system-settings': typeof SystemSettingsRoute
   '/users': typeof UsersRoute
   '/nodes': typeof NodesIndexRoute
@@ -122,10 +138,12 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/404': typeof R404Route
   '/change-password': typeof ChangePasswordRoute
+  '/generator': typeof GeneratorRoute
   '/login': typeof LoginRoute
   '/logs': typeof LogsRoute
   '/nodes': typeof NodesRouteWithChildren
   '/settings': typeof SettingsRoute
+  '/subscribe-files': typeof SubscribeFilesRoute
   '/subscription': typeof SubscriptionRouteWithChildren
   '/system-settings': typeof SystemSettingsRoute
   '/users': typeof UsersRoute
@@ -139,10 +157,12 @@ export interface FileRouteTypes {
     | '/'
     | '/404'
     | '/change-password'
+    | '/generator'
     | '/login'
     | '/logs'
     | '/nodes'
     | '/settings'
+    | '/subscribe-files'
     | '/subscription'
     | '/system-settings'
     | '/users'
@@ -154,9 +174,11 @@ export interface FileRouteTypes {
     | '/'
     | '/404'
     | '/change-password'
+    | '/generator'
     | '/login'
     | '/logs'
     | '/settings'
+    | '/subscribe-files'
     | '/system-settings'
     | '/users'
     | '/nodes'
@@ -167,10 +189,12 @@ export interface FileRouteTypes {
     | '/'
     | '/404'
     | '/change-password'
+    | '/generator'
     | '/login'
     | '/logs'
     | '/nodes'
     | '/settings'
+    | '/subscribe-files'
     | '/subscription'
     | '/system-settings'
     | '/users'
@@ -183,10 +207,12 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   R404Route: typeof R404Route
   ChangePasswordRoute: typeof ChangePasswordRoute
+  GeneratorRoute: typeof GeneratorRoute
   LoginRoute: typeof LoginRoute
   LogsRoute: typeof LogsRoute
   NodesRoute: typeof NodesRouteWithChildren
   SettingsRoute: typeof SettingsRoute
+  SubscribeFilesRoute: typeof SubscribeFilesRoute
   SubscriptionRoute: typeof SubscriptionRouteWithChildren
   SystemSettingsRoute: typeof SystemSettingsRoute
   UsersRoute: typeof UsersRoute
@@ -216,6 +242,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SubscriptionRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/subscribe-files': {
+      id: '/subscribe-files'
+      path: '/subscribe-files'
+      fullPath: '/subscribe-files'
+      preLoaderRoute: typeof SubscribeFilesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/settings': {
       id: '/settings'
       path: '/settings'
@@ -242,6 +275,13 @@ declare module '@tanstack/react-router' {
       path: '/login'
       fullPath: '/login'
       preLoaderRoute: typeof LoginRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/generator': {
+      id: '/generator'
+      path: '/generator'
+      fullPath: '/generator'
+      preLoaderRoute: typeof GeneratorRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/change-password': {
@@ -315,10 +355,12 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   R404Route: R404Route,
   ChangePasswordRoute: ChangePasswordRoute,
+  GeneratorRoute: GeneratorRoute,
   LoginRoute: LoginRoute,
   LogsRoute: LogsRoute,
   NodesRoute: NodesRouteWithChildren,
   SettingsRoute: SettingsRoute,
+  SubscribeFilesRoute: SubscribeFilesRoute,
   SubscriptionRoute: SubscriptionRouteWithChildren,
   SystemSettingsRoute: SystemSettingsRoute,
   UsersRoute: UsersRoute,

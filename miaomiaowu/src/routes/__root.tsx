@@ -2,16 +2,19 @@ import { useEffect, useState } from 'react'
 import { type QueryClient } from '@tanstack/react-query'
 import {
   createRootRouteWithContext,
+  Link,
   Outlet,
   useRouterState,
 } from '@tanstack/react-router'
 import { ReactQueryDevtools } from '@tanstack/react-query-devtools'
 import { TanStackRouterDevtools } from '@tanstack/react-router-devtools'
+import { Home } from 'lucide-react'
 import { useAuthStore } from '@/stores/auth-store'
 import {
   applyThemeStyleToDocument,
   getInitialThemeStyle,
 } from '@/lib/theme-style'
+import { Button } from '@/components/ui/button'
 import { Toaster } from '@/components/ui/sonner'
 import { AnimeStarfield } from '@/components/anime-starfield'
 import { DebugFloatingViewer } from '@/components/debug-floating-viewer'
@@ -76,6 +79,12 @@ export const Route = createRootRouteWithContext<{
     <div className='flex min-h-svh flex-col items-center justify-center gap-4 px-4 text-center'>
       <h1 className='text-3xl font-semibold tracking-tight'>页面不存在</h1>
       <p className='text-muted-foreground'>请检查链接或返回首页。</p>
+      <Button asChild variant='outline'>
+        <Link to='/subscription'>
+          <Home className='mr-2 h-4 w-4' />
+          返回订阅中心
+        </Link>
+      </Button>
     </div>
   ),
   errorComponent: ({ error }) => (
