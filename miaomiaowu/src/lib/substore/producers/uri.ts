@@ -181,117 +181,201 @@ function asString(value: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined
 }
 
+function firstString(value: string | string[] | undefined): string | undefined {
+  return Array.isArray(value) ? value[0] : value
+}
+
+function formatQueryParam(key: string, value: string | undefined): string {
+  return value ? `${key}=${encodeURIComponent(value)}` : ''
+}
+
+function formatUdpParam(udp: boolean | undefined): string {
+  return udp !== undefined ? `udp=${udp ? '1' : '0'}` : ''
+}
+
+function normalizeTransportNetwork(
+  proxy: Proxy,
+  fallback?: string
+): string | undefined {
+  let net = proxy.network || fallback
+  if (proxy.network === 'ws' && proxy['ws-opts']?.['v2ray-http-upgrade']) {
+    net = 'httpupgrade'
+  }
+  return net
+}
+
+function formatGrpcParams(
+  opts: TransportOpts | undefined,
+  order: 'mode-authority' | 'serviceName-authority-mode'
+): string {
+  // https://github.com/XTLS/Xray-core/issues/91
+  const mode = `&mode=${encodeURIComponent(opts?.['_grpc-type'] || 'gun')}`
+  const authority = opts?.['_grpc-authority']
+    ? `&authority=${encodeURIComponent(opts['_grpc-authority'])}`
+    : ''
+  if (order === 'mode-authority') {
+    return `${mode}${authority}`
+  }
+  const serviceName = asString(opts?.['grpc-service-name'])
+  const serviceNameParam = serviceName
+    ? `&serviceName=${encodeURIComponent(serviceName)}`
+    : ''
+  return `${serviceNameParam}${authority}${mode}`
+}
+
+function formatTransportPathHost(opts: TransportOpts | undefined): string {
+  let result = ''
+  const path = firstString(opts?.path)
+  if (path) {
+    result += `&path=${encodeURIComponent(path)}`
+  }
+  const host = firstString(opts?.headers?.Host)
+  if (host) {
+    result += `&host=${encodeURIComponent(host)}`
+  }
+  return result
+}
+
+interface TlsRealityOptions {
+  insecureKey: 'allowInsecure' | 'insecure'
+  alpnMode: 'encoded' | 'array-raw-comma'
+  gateExtraModeOnReality?: boolean
+}
+
+function extractTlsRealityParams(proxy: Proxy, options: TlsRealityOptions) {
+  const realityOpts = proxy['reality-opts']
+  const security = realityOpts ? 'reality' : proxy.tls ? 'tls' : 'none'
+  const pbk = realityOpts
+    ? formatQueryParam('pbk', realityOpts['public-key'])
+    : ''
+  const sid = realityOpts
+    ? formatQueryParam('sid', realityOpts['short-id'])
+    : ''
+  const spx = realityOpts
+    ? formatQueryParam('spx', realityOpts['_spider-x'])
+    : ''
+  let alpn = ''
+  if (options.alpnMode === 'array-raw-comma') {
+    if (proxy.alpn && Array.isArray(proxy.alpn)) {
+      alpn = `alpn=${proxy.alpn.map(encodeURIComponent).join(',')}`
+    }
+  } else if (proxy.alpn) {
+    alpn = formatQueryParam(
+      'alpn',
+      Array.isArray(proxy.alpn) ? proxy.alpn.join(',') : proxy.alpn
+    )
+  }
+  const includeExtraMode =
+    !options.gateExtraModeOnReality || Boolean(realityOpts)
+  return {
+    security,
+    pbk,
+    sid,
+    spx,
+    alpn,
+    insecure: proxy['skip-cert-verify'] ? `${options.insecureKey}=1` : '',
+    sni: formatQueryParam('sni', proxy.sni),
+    fp: formatQueryParam('fp', proxy['client-fingerprint']),
+    mode: includeExtraMode ? formatQueryParam('mode', proxy._mode) : '',
+    extra: includeExtraMode ? formatQueryParam('extra', proxy._extra) : '',
+  }
+}
+
+interface CollectProxyQueryParamsOptions {
+  excludeKeys: string[]
+  normalizeKey: (key: string) => string
+  alpnFirstElement?: boolean
+  skipCertVerifyParam?: string
+  fastOpenParam?: string
+  booleanFlagKeys?: string[]
+  rawKeyMap?: Record<string, string>
+}
+
+function collectProxyQueryParams(
+  proxy: Proxy,
+  options: CollectProxyQueryParamsOptions
+): string[] {
+  const params: string[] = []
+  Object.keys(proxy).forEach((key) => {
+    if (options.excludeKeys.includes(key)) {
+      return
+    }
+    if (options.alpnFirstElement && key === 'alpn') {
+      const val = proxy.alpn
+      if (val) {
+        params.push(
+          `${options.normalizeKey(key)}=${encodeURIComponent(
+            String(firstString(val))
+          )}`
+        )
+      }
+      return
+    }
+    if (options.skipCertVerifyParam && key === 'skip-cert-verify') {
+      if (proxy[key]) {
+        params.push(options.skipCertVerifyParam)
+      }
+      return
+    }
+    if (options.fastOpenParam && ['tfo', 'fast-open'].includes(key)) {
+      if (proxy[key] && !params.includes(options.fastOpenParam)) {
+        params.push(options.fastOpenParam)
+      }
+      return
+    }
+    if (options.booleanFlagKeys?.includes(key)) {
+      if (proxy[key]) {
+        params.push(`${options.normalizeKey(key)}=1`)
+      }
+      return
+    }
+    if (options.rawKeyMap && key in options.rawKeyMap) {
+      params.push(`${options.rawKeyMap[key]}=${proxy[key]}`)
+      return
+    }
+    if (key === 'udp') {
+      const udpParam = formatUdpParam(proxy.udp)
+      if (udpParam) {
+        params.push(udpParam)
+      }
+      return
+    }
+    if (proxy[key] && !/^_/i.test(key)) {
+      params.push(
+        `${options.normalizeKey(key)}=${encodeURIComponent(String(proxy[key]))}`
+      )
+    }
+  })
+  return params
+}
+
 interface Producer {
   type: string
   produce: (proxy: Proxy) => string
 }
 
 function vless(proxy: Proxy): string {
-  let security = 'none'
-  const isReality = proxy['reality-opts']
-  let sid = ''
-  let pbk = ''
-  let spx = ''
-  if (isReality) {
-    security = 'reality'
-    const publicKey = proxy['reality-opts']?.['public-key']
-    if (publicKey) {
-      pbk = `&pbk=${encodeURIComponent(publicKey)}`
-    }
-    const shortId = proxy['reality-opts']?.['short-id']
-    if (shortId) {
-      sid = `&sid=${encodeURIComponent(shortId)}`
-    }
-    const spiderX = proxy['reality-opts']?.['_spider-x']
-    if (spiderX) {
-      spx = `&spx=${encodeURIComponent(spiderX)}`
-    }
-  } else if (proxy.tls) {
-    security = 'tls'
-  }
-  let alpn = ''
-  if (proxy.alpn) {
-    alpn = `&alpn=${encodeURIComponent(
-      Array.isArray(proxy.alpn) ? proxy.alpn.join(',') : proxy.alpn
-    )}`
-  }
-  let allowInsecure = ''
-  if (proxy['skip-cert-verify']) {
-    allowInsecure = `&allowInsecure=1`
-  }
-  let sni = ''
-  if (proxy.sni) {
-    sni = `&sni=${encodeURIComponent(proxy.sni)}`
-  }
-  let fp = ''
-  if (proxy['client-fingerprint']) {
-    fp = `&fp=${encodeURIComponent(proxy['client-fingerprint'])}`
-  }
-  let flow = ''
-  if (proxy.flow) {
-    flow = `&flow=${encodeURIComponent(proxy.flow)}`
-  }
-  let extra = ''
-  if (proxy._extra) {
-    extra = `&extra=${encodeURIComponent(proxy._extra)}`
-  }
-  let mode = ''
-  if (proxy._mode) {
-    mode = `&mode=${encodeURIComponent(proxy._mode)}`
-  }
-  let pqv = ''
-  if (proxy._pqv) {
-    pqv = `&pqv=${encodeURIComponent(proxy._pqv)}`
-  }
-  let encryption = ''
-  if (proxy.encryption) {
-    encryption = `&encryption=${encodeURIComponent(proxy.encryption)}`
-  }
-  let vlessType = proxy.network === 'splithttp' ? 'xhttp' : proxy.network
-  if (proxy.network === 'ws' && proxy['ws-opts']?.['v2ray-http-upgrade']) {
-    vlessType = 'httpupgrade'
-  }
-
+  const tls = extractTlsRealityParams(proxy, {
+    insecureKey: 'allowInsecure',
+    alpnMode: 'encoded',
+  })
+  const vlessType =
+    proxy.network === 'splithttp' ? 'xhttp' : normalizeTransportNetwork(proxy)
   const vlessTransportOpts = getTransportOpts(proxy)
   let vlessTransport = `&type=${encodeURIComponent(vlessType || '')}`
-  if (['grpc'].includes(proxy.network || '')) {
-    // https://github.com/XTLS/Xray-core/issues/91
-    vlessTransport += `&mode=${encodeURIComponent(
-      vlessTransportOpts?.['_grpc-type'] || 'gun'
-    )}`
-    const authority = vlessTransportOpts?.['_grpc-authority']
-    if (authority) {
-      vlessTransport += `&authority=${encodeURIComponent(authority)}`
-    }
+  if (proxy.network === 'grpc') {
+    vlessTransport += formatGrpcParams(vlessTransportOpts, 'mode-authority')
   }
-
   if (
     ['splithttp', 'xhttp'].includes(proxy.network || '') &&
     proxy.mode !== undefined
   ) {
     vlessTransport += `&mode=${encodeURIComponent(proxy.mode) || 'auto'}`
   }
-
+  vlessTransport += formatTransportPathHost(vlessTransportOpts)
   const vlessTransportServiceName = asString(
     vlessTransportOpts?.[`${proxy.network}-service-name`]
   )
-  const vlessTransportPath = vlessTransportOpts?.path
-  const vlessTransportHost = vlessTransportOpts?.headers?.Host
-  if (vlessTransportPath) {
-    vlessTransport += `&path=${encodeURIComponent(
-      Array.isArray(vlessTransportPath)
-        ? vlessTransportPath[0]
-        : vlessTransportPath
-    )}`
-  }
-
-  if (vlessTransportHost) {
-    vlessTransport += `&host=${encodeURIComponent(
-      Array.isArray(vlessTransportHost)
-        ? vlessTransportHost[0]
-        : vlessTransportHost
-    )}`
-  }
   if (vlessTransportServiceName) {
     vlessTransport += `&serviceName=${encodeURIComponent(
       vlessTransportServiceName
@@ -306,19 +390,28 @@ function vless(proxy: Proxy): string {
     }
   }
 
-  // UDP
-  let udpParam = ''
-  if (proxy.udp !== undefined) {
-    udpParam = `&udp=${proxy.udp ? '1' : '0'}`
-  }
+  const trailing = [
+    tls.alpn,
+    tls.insecure,
+    tls.sni,
+    tls.fp,
+    formatQueryParam('flow', proxy.flow),
+    tls.sid,
+    tls.spx,
+    tls.pbk,
+    tls.mode,
+    tls.extra,
+    formatQueryParam('pqv', proxy._pqv),
+    formatQueryParam('encryption', proxy.encryption),
+    formatUdpParam(proxy.udp),
+  ].filter(Boolean)
+  const trailingQuery = trailing.length > 0 ? `&${trailing.join('&')}` : ''
 
   return `vless://${proxy.uuid}@${proxy.server}:${
     proxy.port
   }?security=${encodeURIComponent(
-    security
-  )}${vlessTransport}${alpn}${allowInsecure}${sni}${fp}${flow}${sid}${spx}${pbk}${mode}${extra}${pqv}${encryption}${udpParam}#${encodeURIComponent(
-    proxy.name
-  )}`
+    tls.security
+  )}${vlessTransport}${trailingQuery}#${encodeURIComponent(proxy.name)}`
 }
 
 export default function URI_Producer(): Producer {
@@ -358,10 +451,8 @@ export default function URI_Producer(): Producer {
     }
     switch (proxy.type) {
       case 'socks5':
-        let socks5Params = ''
-        if (proxy.udp !== undefined) {
-          socks5Params = `?udp=${proxy.udp ? '1' : '0'}`
-        }
+        const socks5Udp = formatUdpParam(proxy.udp)
+        const socks5Params = socks5Udp ? `?${socks5Udp}` : ''
         result = `socks://${encodeURIComponent(
           Base64.encode(`${proxy.username ?? ''}:${proxy.password ?? ''}`)
         )}@${proxy.server}:${proxy.port}${socks5Params}#${encodeURIComponent(proxy.name)}`
@@ -413,9 +504,10 @@ export default function URI_Producer(): Producer {
           }tfo=1`
         }
         // UDP
-        if (proxy.udp !== undefined) {
+        const ssUdp = formatUdpParam(proxy.udp)
+        if (ssUdp) {
           const hasParams = proxy.plugin || proxy['udp-over-tcp'] || proxy.tfo
-          result = `${result}${hasParams ? '&' : '?'}udp=${proxy.udp ? '1' : '0'}`
+          result = `${result}${hasParams ? '&' : '?'}${ssUdp}`
         }
         result += `#${encodeURIComponent(proxy.name)}`
         break
@@ -437,15 +529,10 @@ export default function URI_Producer(): Producer {
       case 'vmess':
         // V2RayN URI format
         let type = ''
-        let net = proxy.network || 'tcp'
+        let net = normalizeTransportNetwork(proxy, 'tcp') || 'tcp'
         if (proxy.network === 'http') {
           net = 'tcp'
           type = 'http'
-        } else if (
-          proxy.network === 'ws' &&
-          proxy['ws-opts']?.['v2ray-http-upgrade']
-        ) {
-          net = 'httpupgrade'
         }
         const vmessResult: VmessUriPayload = {
           v: '2',
@@ -490,15 +577,13 @@ export default function URI_Producer(): Producer {
               vmessTransportOpts?.[`_${proxy.network}-path`]
             )
           } else {
-            if (vmessTransportPath) {
-              vmessResult.path = Array.isArray(vmessTransportPath)
-                ? vmessTransportPath[0]
-                : vmessTransportPath
+            const vmessPath = firstString(vmessTransportPath)
+            if (vmessPath) {
+              vmessResult.path = vmessPath
             }
-            if (vmessTransportHost) {
-              vmessResult.host = Array.isArray(vmessTransportHost)
-                ? vmessTransportHost[0]
-                : vmessTransportHost
+            const vmessHost = firstString(vmessTransportHost)
+            if (vmessHost) {
+              vmessResult.host = vmessHost
             }
           }
         }
@@ -510,104 +595,39 @@ export default function URI_Producer(): Producer {
       case 'trojan':
         let trojanTransport = ''
         if (proxy.network) {
-          let trojanType = proxy.network
-          if (
-            proxy.network === 'ws' &&
-            proxy['ws-opts']?.['v2ray-http-upgrade']
-          ) {
-            trojanType = 'httpupgrade'
-          }
+          const trojanType = normalizeTransportNetwork(proxy) || ''
           const trojanTransportOpts = getTransportOpts(proxy)
           trojanTransport = `&type=${encodeURIComponent(trojanType)}`
-          if (['grpc'].includes(proxy.network)) {
-            const trojanTransportServiceName = asString(
-              trojanTransportOpts?.[`${proxy.network}-service-name`]
+          if (proxy.network === 'grpc') {
+            trojanTransport += formatGrpcParams(
+              trojanTransportOpts,
+              'serviceName-authority-mode'
             )
-            const trojanTransportAuthority =
-              trojanTransportOpts?.['_grpc-authority']
-            if (trojanTransportServiceName) {
-              trojanTransport += `&serviceName=${encodeURIComponent(
-                trojanTransportServiceName
-              )}`
-            }
-            if (trojanTransportAuthority) {
-              trojanTransport += `&authority=${encodeURIComponent(
-                trojanTransportAuthority
-              )}`
-            }
-            trojanTransport += `&mode=${encodeURIComponent(
-              trojanTransportOpts?.['_grpc-type'] || 'gun'
-            )}`
           }
-          const trojanTransportPath = trojanTransportOpts?.path
-          const trojanTransportHost = trojanTransportOpts?.headers?.Host
-          if (trojanTransportPath) {
-            trojanTransport += `&path=${encodeURIComponent(
-              Array.isArray(trojanTransportPath)
-                ? trojanTransportPath[0]
-                : trojanTransportPath
-            )}`
-          }
-          if (trojanTransportHost) {
-            trojanTransport += `&host=${encodeURIComponent(
-              Array.isArray(trojanTransportHost)
-                ? trojanTransportHost[0]
-                : trojanTransportHost
-            )}`
-          }
+          trojanTransport += formatTransportPathHost(trojanTransportOpts)
         }
-        let trojanFp = ''
-        if (proxy['client-fingerprint']) {
-          trojanFp = `&fp=${encodeURIComponent(proxy['client-fingerprint'])}`
-        }
-        let trojanAlpn = ''
-        if (proxy.alpn) {
-          trojanAlpn = `&alpn=${encodeURIComponent(
-            Array.isArray(proxy.alpn) ? proxy.alpn.join(',') : proxy.alpn
-          )}`
-        }
-        const trojanIsReality = proxy['reality-opts']
-        let trojanSid = ''
-        let trojanPbk = ''
-        let trojanSpx = ''
-        let trojanSecurity = '&security=none'
-        let trojanMode = ''
-        let trojanExtra = ''
-        if (trojanIsReality) {
-          trojanSecurity = `&security=reality`
-          const publicKey = proxy['reality-opts']?.['public-key']
-          if (publicKey) {
-            trojanPbk = `&pbk=${encodeURIComponent(publicKey)}`
-          }
-          const shortId = proxy['reality-opts']?.['short-id']
-          if (shortId) {
-            trojanSid = `&sid=${encodeURIComponent(shortId)}`
-          }
-          const spiderX = proxy['reality-opts']?.['_spider-x']
-          if (spiderX) {
-            trojanSpx = `&spx=${encodeURIComponent(spiderX)}`
-          }
-          if (proxy._extra) {
-            trojanExtra = `&extra=${encodeURIComponent(proxy._extra)}`
-          }
-          if (proxy._mode) {
-            trojanMode = `&mode=${encodeURIComponent(proxy._mode)}`
-          }
-        } else if (proxy.tls) {
-          // TLS = true
-          trojanSecurity = `&security=tls`
-        }
-        // UDP
-        let trojanUdp = ''
-        if (proxy.udp !== undefined) {
-          trojanUdp = `&udp=${proxy.udp ? '1' : '0'}`
-        }
+        const trojanTls = extractTlsRealityParams(proxy, {
+          insecureKey: 'allowInsecure',
+          alpnMode: 'encoded',
+          gateExtraModeOnReality: true,
+        })
+        const trojanTrailing = [
+          trojanTls.alpn,
+          trojanTls.fp,
+          `security=${trojanTls.security}`,
+          trojanTls.sid,
+          trojanTls.pbk,
+          trojanTls.spx,
+          trojanTls.mode,
+          trojanTls.extra,
+          formatUdpParam(proxy.udp),
+        ].filter(Boolean)
 
         result = `trojan://${proxy.password}@${proxy.server}:${
           proxy.port
         }?sni=${encodeURIComponent(proxy.sni || proxy.server)}${
-          proxy['skip-cert-verify'] ? '&allowInsecure=1' : ''
-        }${trojanTransport}${trojanAlpn}${trojanFp}${trojanSecurity}${trojanSid}${trojanPbk}${trojanSpx}${trojanMode}${trojanExtra}${trojanUdp}#${encodeURIComponent(
+          trojanTls.insecure ? `&${trojanTls.insecure}` : ''
+        }${trojanTransport}&${trojanTrailing.join('&')}#${encodeURIComponent(
           proxy.name
         )}`
         break
@@ -645,8 +665,9 @@ export default function URI_Producer(): Producer {
           hysteria2params.push(`fastopen=1`)
         }
         // UDP
-        if (proxy.udp !== undefined) {
-          hysteria2params.push(`udp=${proxy.udp ? '1' : '0'}`)
+        const hysteria2Udp = formatUdpParam(proxy.udp)
+        if (hysteria2Udp) {
+          hysteria2params.push(hysteria2Udp)
         }
         result = `hysteria2://${encodeURIComponent(proxy.password || '')}@${
           proxy.server
@@ -655,50 +676,21 @@ export default function URI_Producer(): Producer {
         )}#${encodeURIComponent(proxy.name)}`
         break
       case 'hysteria':
-        const hysteriaParams: string[] = []
-        Object.keys(proxy).forEach((key) => {
-          if (!['name', 'type', 'server', 'port'].includes(key)) {
-            const i = key.replace(/-/, '_')
-            if (['alpn'].includes(key)) {
-              const val = proxy[key]
-              if (val) {
-                hysteriaParams.push(
-                  `${i}=${encodeURIComponent(
-                    String(Array.isArray(val) ? val[0] : val)
-                  )}`
-                )
-              }
-            } else if (['skip-cert-verify'].includes(key)) {
-              if (proxy[key]) {
-                hysteriaParams.push(`insecure=1`)
-              }
-            } else if (['tfo', 'fast-open'].includes(key)) {
-              if (proxy[key] && !hysteriaParams.includes('fastopen=1')) {
-                hysteriaParams.push(`fastopen=1`)
-              }
-            } else if (['ports'].includes(key)) {
-              hysteriaParams.push(`mport=${proxy[key]}`)
-            } else if (['auth-str'].includes(key)) {
-              hysteriaParams.push(`auth=${proxy[key]}`)
-            } else if (['up'].includes(key)) {
-              hysteriaParams.push(`upmbps=${proxy[key]}`)
-            } else if (['down'].includes(key)) {
-              hysteriaParams.push(`downmbps=${proxy[key]}`)
-            } else if (['_obfs'].includes(key)) {
-              hysteriaParams.push(`obfs=${proxy[key]}`)
-            } else if (['obfs'].includes(key)) {
-              hysteriaParams.push(`obfsParam=${proxy[key]}`)
-            } else if (['sni'].includes(key)) {
-              hysteriaParams.push(`peer=${proxy[key]}`)
-            } else if (['udp'].includes(key)) {
-              // UDP: 转换为 1/0
-              hysteriaParams.push(`udp=${proxy[key] ? '1' : '0'}`)
-            } else if (proxy[key] && !/^_/i.test(key)) {
-              hysteriaParams.push(
-                `${i}=${encodeURIComponent(String(proxy[key]))}`
-              )
-            }
-          }
+        const hysteriaParams = collectProxyQueryParams(proxy, {
+          excludeKeys: ['name', 'type', 'server', 'port'],
+          normalizeKey: (key) => key.replace(/-/, '_'),
+          alpnFirstElement: true,
+          skipCertVerifyParam: 'insecure=1',
+          fastOpenParam: 'fastopen=1',
+          rawKeyMap: {
+            ports: 'mport',
+            'auth-str': 'auth',
+            up: 'upmbps',
+            down: 'downmbps',
+            _obfs: 'obfs',
+            obfs: 'obfsParam',
+            sni: 'peer',
+          },
         })
 
         result = `hysteria://${proxy.server}:${
@@ -708,53 +700,24 @@ export default function URI_Producer(): Producer {
 
       case 'tuic':
         if (!proxy.token || proxy.token.length === 0) {
-          const tuicParams: string[] = []
-          Object.keys(proxy).forEach((key) => {
-            if (
-              ![
-                'name',
-                'type',
-                'uuid',
-                'password',
-                'server',
-                'port',
-                'tls',
-              ].includes(key)
-            ) {
-              const i = key.replace(/-/, '_')
-              if (['alpn'].includes(key)) {
-                const val = proxy[key]
-                if (val) {
-                  tuicParams.push(
-                    `${i}=${encodeURIComponent(
-                      String(Array.isArray(val) ? val[0] : val)
-                    )}`
-                  )
-                }
-              } else if (['skip-cert-verify'].includes(key)) {
-                if (proxy[key]) {
-                  tuicParams.push(`allow_insecure=1`)
-                }
-              } else if (['tfo', 'fast-open'].includes(key)) {
-                if (proxy[key] && !tuicParams.includes('fast_open=1')) {
-                  tuicParams.push(`fast_open=1`)
-                }
-              } else if (
-                ['disable-sni', 'reduce-rtt'].includes(key) &&
-                proxy[key]
-              ) {
-                tuicParams.push(`${i.replace(/-/g, '_')}=1`)
-              } else if (['congestion-controller'].includes(key)) {
-                tuicParams.push(`congestion_control=${proxy[key]}`)
-              } else if (['udp'].includes(key)) {
-                // UDP: 转换为 1/0
-                tuicParams.push(`udp=${proxy[key] ? '1' : '0'}`)
-              } else if (proxy[key] && !/^_/i.test(key)) {
-                tuicParams.push(
-                  `${i.replace(/-/g, '_')}=${encodeURIComponent(String(proxy[key]))}`
-                )
-              }
-            }
+          const tuicParams = collectProxyQueryParams(proxy, {
+            excludeKeys: [
+              'name',
+              'type',
+              'uuid',
+              'password',
+              'server',
+              'port',
+              'tls',
+            ],
+            normalizeKey: (key) => key.replace(/-/g, '_'),
+            alpnFirstElement: true,
+            skipCertVerifyParam: 'allow_insecure=1',
+            fastOpenParam: 'fast_open=1',
+            booleanFlagKeys: ['disable-sni', 'reduce-rtt'],
+            rawKeyMap: {
+              'congestion-controller': 'congestion_control',
+            },
           })
 
           result = `tuic://${encodeURIComponent(
@@ -766,65 +729,32 @@ export default function URI_Producer(): Producer {
         break
       case 'anytls':
         // 参考 hysteria2 的实现方式，构建 anytls URL
-        const anytlsParams: string[] = []
-
-        // skip-cert-verify
-        if (proxy['skip-cert-verify']) {
-          anytlsParams.push('insecure=1')
-        }
-
-        // SNI
-        if (proxy.sni) {
-          anytlsParams.push(`sni=${encodeURIComponent(proxy.sni)}`)
-        }
-
-        // client-fingerprint
-        if (proxy['client-fingerprint']) {
-          anytlsParams.push(
-            `fp=${encodeURIComponent(proxy['client-fingerprint'])}`
-          )
-        }
-
-        // REALITY：不带这三个参数，复制出去的链接导入后就退化成普通 AnyTLS。
-        // 与后端 proxyparser 的 encodeAnyTLS 保持一致。
-        if (proxy['reality-opts']) {
-          anytlsParams.push('security=reality')
-          const anytlsPbk = proxy['reality-opts']['public-key']
-          if (anytlsPbk) {
-            anytlsParams.push(`pbk=${encodeURIComponent(anytlsPbk)}`)
-          }
-          const anytlsSid = proxy['reality-opts']['short-id']
-          if (anytlsSid) {
-            anytlsParams.push(`sid=${encodeURIComponent(anytlsSid)}`)
-          }
-        }
-
-        // ALPN
-        if (proxy.alpn && Array.isArray(proxy.alpn)) {
-          anytlsParams.push(
-            `alpn=${proxy.alpn.map(encodeURIComponent).join(',')}`
-          )
-        }
-
-        // UDP
-        if (proxy.udp !== undefined) {
-          anytlsParams.push(`udp=${proxy.udp ? '1' : '0'}`)
-        }
-
-        // idle session 相关参数（anytls 特有）
-        if (proxy['idle-session-check-interval']) {
-          anytlsParams.push(
-            `idleSessionCheckInterval=${proxy['idle-session-check-interval']}`
-          )
-        }
-        if (proxy['idle-session-timeout']) {
-          anytlsParams.push(
-            `idleSessionTimeout=${proxy['idle-session-timeout']}`
-          )
-        }
-        if (proxy['min-idle-session']) {
-          anytlsParams.push(`minIdleSession=${proxy['min-idle-session']}`)
-        }
+        const anytlsTls = extractTlsRealityParams(proxy, {
+          insecureKey: 'insecure',
+          alpnMode: 'array-raw-comma',
+        })
+        const anytlsParams = [
+          anytlsTls.insecure,
+          anytlsTls.sni,
+          anytlsTls.fp,
+          // REALITY：不带这三个参数，复制出去的链接导入后就退化成普通 AnyTLS。
+          // 与后端 proxyparser 的 encodeAnyTLS 保持一致。
+          ...(proxy['reality-opts']
+            ? ['security=reality', anytlsTls.pbk, anytlsTls.sid]
+            : []),
+          anytlsTls.alpn,
+          formatUdpParam(proxy.udp),
+          // idle session 相关参数（anytls 特有）
+          proxy['idle-session-check-interval']
+            ? `idleSessionCheckInterval=${proxy['idle-session-check-interval']}`
+            : '',
+          proxy['idle-session-timeout']
+            ? `idleSessionTimeout=${proxy['idle-session-timeout']}`
+            : '',
+          proxy['min-idle-session']
+            ? `minIdleSession=${proxy['min-idle-session']}`
+            : '',
+        ].filter(Boolean)
 
         // 构建 URL: anytls://password@server:port/?params#name
         result = `anytls://${encodeURIComponent(proxy.password || '')}@${
@@ -866,31 +796,20 @@ export default function URI_Producer(): Producer {
         )}@${proxy.server}?${mieruParams.join('&')}`
         break
       case 'wireguard':
-        const wireguardParams: string[] = []
-
-        Object.keys(proxy).forEach((key) => {
-          if (
-            ![
-              'name',
-              'type',
-              'server',
-              'port',
-              'ip',
-              'ipv6',
-              'private-key',
-            ].includes(key)
-          ) {
-            if (['public-key'].includes(key)) {
-              wireguardParams.push(`publickey=${proxy[key]}`)
-            } else if (['udp'].includes(key)) {
-              // UDP: 转换为 1/0
-              wireguardParams.push(`udp=${proxy[key] ? '1' : '0'}`)
-            } else if (proxy[key] && !/^_/i.test(key)) {
-              wireguardParams.push(
-                `${key}=${encodeURIComponent(String(proxy[key]))}`
-              )
-            }
-          }
+        const wireguardParams = collectProxyQueryParams(proxy, {
+          excludeKeys: [
+            'name',
+            'type',
+            'server',
+            'port',
+            'ip',
+            'ipv6',
+            'private-key',
+          ],
+          normalizeKey: (key) => key,
+          rawKeyMap: {
+            'public-key': 'publickey',
+          },
         })
         if (proxy.ip && proxy.ipv6) {
           wireguardParams.push(`address=${proxy.ip}/32,${proxy.ipv6}/128`)
