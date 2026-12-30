@@ -4,6 +4,7 @@ import { createFileRoute, redirect } from '@tanstack/react-router'
 import { RefreshCw, ShieldBan, ShieldCheck } from 'lucide-react'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
+import { handleServerError } from '@/lib/handle-server-error'
 import { profileQueryFn } from '@/lib/profile'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -18,7 +19,9 @@ import {
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { LogFilesPanel } from '@/components/log-files-panel'
+import { QueryErrorAlert } from '@/components/query-error-alert'
 
 export const Route = createFileRoute('/logs')({
   beforeLoad: async ({ context }) => {
@@ -39,12 +42,11 @@ export const Route = createFileRoute('/logs')({
 function LogsPage() {
   return (
     <div className='bg-background min-h-svh'>
-      <main className='mx-auto max-w-6xl px-4 pt-24 pb-10'>
-        <h1 className='text-3xl font-semibold'>日志管理</h1>
-        <p className='text-muted-foreground mt-2'>
-          查看系统运行日志、安全事件、当前封禁和后台任务执行结果。
-        </p>
-        <Tabs defaultValue='system' className='mt-6'>
+      <main className='mx-auto w-full max-w-6xl px-4 py-8 pt-24 sm:px-6'>
+        <section className='space-y-2'>
+          <h1 className='text-3xl font-semibold tracking-tight'>日志管理</h1>
+        </section>
+        <Tabs defaultValue='system' className='mt-8'>
           <TabsList>
             <TabsTrigger value='system'>系统日志</TabsTrigger>
             <TabsTrigger value='security'>安全日志</TabsTrigger>
@@ -85,7 +87,7 @@ function SystemLogPanel() {
   const [lines, setLines] = useState(100)
   const [autoRefresh, setAutoRefresh] = useState(true)
 
-  const { data, isFetching, refetch } = useQuery({
+  const { data, isError, isFetching, refetch } = useQuery({
     queryKey: ['admin-logs-system', level, q, lines],
     queryFn: async () => {
       const params = new URLSearchParams({ lines: String(lines) })
@@ -168,24 +170,33 @@ function SystemLogPanel() {
           自动刷新
         </label>
       </div>
-      <div className='bg-background/50 border'>
-        <pre
-          ref={preRef}
-          className='h-[60svh] overflow-y-auto p-3 text-xs leading-relaxed break-all whitespace-pre-wrap'
-        >
-          {rows.length === 0 ? (
-            <span className='text-muted-foreground'>
-              {data?.error
-                ? `读取日志失败: ${data.error}（${data.log_path}）`
-                : data?.note
-                  ? `${data.note}（${data.log_path}）`
-                  : '暂无日志'}
-            </span>
-          ) : (
-            rows.map((row, i) => <LogLine key={i} row={row} />)
-          )}
-        </pre>
-      </div>
+      {isError ? (
+        <QueryErrorAlert
+          title='加载系统日志失败'
+          description='无法获取系统运行日志，请检查网络连接后重试。'
+          isRetrying={isFetching}
+          onRetry={() => void refetch()}
+        />
+      ) : (
+        <div className='bg-background/50 border'>
+          <pre
+            ref={preRef}
+            className='h-[60svh] overflow-y-auto p-3 text-xs leading-relaxed break-all whitespace-pre-wrap'
+          >
+            {rows.length === 0 ? (
+              <span className='text-muted-foreground'>
+                {data?.error
+                  ? `读取日志失败: ${data.error}（${data.log_path}）`
+                  : data?.note
+                    ? `${data.note}（${data.log_path}）`
+                    : '暂无日志'}
+              </span>
+            ) : (
+              rows.map((row, i) => <LogLine key={i} row={row} />)
+            )}
+          </pre>
+        </div>
+      )}
       <LogFilesPanel />
     </div>
   )
@@ -248,6 +259,8 @@ type OperationLog = {
 function SecurityPanel() {
   const client = useQueryClient()
   const [ip, setIP] = useState('')
+  const [confirmPermanentBanOpen, setConfirmPermanentBanOpen] = useState(false)
+  const trimmedIP = ip.trim()
   const bans = useQuery<SecurityBan[]>({
     queryKey: ['security-bans'],
     queryFn: async () =>
@@ -266,12 +279,14 @@ function SecurityPanel() {
       .then(() => client.invalidateQueries({ queryKey: ['security-events'] }))
   const ban = useMutation({
     mutationFn: async (permanent: boolean) =>
-      api.post('/api/admin/security/bans', { ip, permanent }),
+      api.post('/api/admin/security/bans', { ip: trimmedIP, permanent }),
     onSuccess: () => {
       setIP('')
+      setConfirmPermanentBanOpen(false)
       toast.success('IP 已封禁')
       refresh()
     },
+    onError: handleServerError,
   })
   const unban = useMutation({
     mutationFn: async (value: string) =>
@@ -280,6 +295,7 @@ function SecurityPanel() {
       toast.success('IP 已解封')
       refresh()
     },
+    onError: handleServerError,
   })
   return (
     <div className='mt-4 space-y-4'>
@@ -295,7 +311,7 @@ function SecurityPanel() {
             placeholder='IPv4 或 IPv6'
           />
           <Button
-            disabled={!ip || ban.isPending}
+            disabled={!trimmedIP || ban.isPending}
             onClick={() => ban.mutate(false)}
           >
             <ShieldBan className='mr-2 h-4 w-4' />
@@ -303,13 +319,24 @@ function SecurityPanel() {
           </Button>
           <Button
             variant='destructive'
-            disabled={!ip || ban.isPending}
-            onClick={() => ban.mutate(true)}
+            disabled={!trimmedIP || ban.isPending}
+            onClick={() => setConfirmPermanentBanOpen(true)}
           >
             永久封禁
           </Button>
         </CardContent>
       </Card>
+      <ConfirmDialog
+        open={confirmPermanentBanOpen}
+        onOpenChange={setConfirmPermanentBanOpen}
+        title='确认永久封禁 IP'
+        desc={`确定要永久封禁 ${trimmedIP} 吗？永久封禁不会自动过期，需手动解封。`}
+        cancelBtnText='取消'
+        confirmText='确认永久封禁'
+        destructive
+        isLoading={ban.isPending}
+        handleConfirm={() => ban.mutate(true)}
+      />
       <Card>
         <CardHeader className='flex-row items-center justify-between'>
           <CardTitle className='text-base'>
@@ -320,50 +347,60 @@ function SecurityPanel() {
           </Button>
         </CardHeader>
         <CardContent>
-          <div className='overflow-x-auto'>
-            <table className='w-full text-sm'>
-              <thead>
-                <tr className='border-b text-left'>
-                  <th className='py-2'>IP</th>
-                  <th>原因</th>
-                  <th>到期时间</th>
-                  <th>操作者</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {bans.data?.map((b) => (
-                  <tr key={b.ip} className='border-b'>
-                    <td className='py-2 font-mono'>{b.ip}</td>
-                    <td>{b.reason}</td>
-                    <td>
-                      {b.permanent ? (
-                        <Badge>永久</Badge>
-                      ) : (
-                        formatTime(b.expires_at)
-                      )}
-                    </td>
-                    <td>{b.actor || '-'}</td>
-                    <td className='text-right'>
-                      <Button
-                        size='sm'
-                        variant='outline'
-                        onClick={() => unban.mutate(b.ip)}
-                      >
-                        <ShieldCheck className='mr-1 h-4 w-4' />
-                        解封
-                      </Button>
-                    </td>
+          {bans.isError ? (
+            <QueryErrorAlert
+              title='加载封禁列表失败'
+              description='无法获取当前封禁列表，请检查网络连接后重试。'
+              isRetrying={bans.isFetching}
+              onRetry={() => void bans.refetch()}
+            />
+          ) : (
+            <div className='overflow-x-auto'>
+              <table className='w-full text-sm'>
+                <thead>
+                  <tr className='border-b text-left'>
+                    <th className='py-2'>IP</th>
+                    <th>原因</th>
+                    <th>到期时间</th>
+                    <th>操作者</th>
+                    <th />
                   </tr>
-                ))}
-              </tbody>
-            </table>
-            {!bans.data?.length && (
-              <p className='text-muted-foreground py-6 text-center'>
-                暂无活动封禁
-              </p>
-            )}
-          </div>
+                </thead>
+                <tbody>
+                  {bans.data?.map((b) => (
+                    <tr key={b.ip} className='border-b'>
+                      <td className='py-2 font-mono'>{b.ip}</td>
+                      <td>{b.reason}</td>
+                      <td>
+                        {b.permanent ? (
+                          <Badge>永久</Badge>
+                        ) : (
+                          formatTime(b.expires_at)
+                        )}
+                      </td>
+                      <td>{b.actor || '-'}</td>
+                      <td className='text-right'>
+                        <Button
+                          size='sm'
+                          variant='outline'
+                          disabled={unban.isPending}
+                          onClick={() => unban.mutate(b.ip)}
+                        >
+                          <ShieldCheck className='mr-1 h-4 w-4' />
+                          解封
+                        </Button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {!bans.data?.length && (
+                <p className='text-muted-foreground py-6 text-center'>
+                  暂无活动封禁
+                </p>
+              )}
+            </div>
+          )}
         </CardContent>
       </Card>
       <Card>
@@ -371,32 +408,41 @@ function SecurityPanel() {
           <CardTitle className='text-base'>安全事件</CardTitle>
         </CardHeader>
         <CardContent>
-          <div className='max-h-[420px] overflow-auto'>
-            <table className='w-full text-sm'>
-              <thead>
-                <tr className='border-b text-left'>
-                  <th className='py-2'>时间</th>
-                  <th>类型</th>
-                  <th>IP</th>
-                  <th>路径/详情</th>
-                </tr>
-              </thead>
-              <tbody>
-                {events.data?.map((e) => (
-                  <tr key={e.id} className='border-b'>
-                    <td className='py-2 whitespace-nowrap'>
-                      {formatTime(e.at)}
-                    </td>
-                    <td>
-                      <Badge variant='outline'>{e.kind}</Badge>
-                    </td>
-                    <td className='font-mono'>{e.ip}</td>
-                    <td>{e.path || e.detail || '-'}</td>
+          {events.isError ? (
+            <QueryErrorAlert
+              title='加载安全事件失败'
+              description='无法获取安全事件日志，请检查网络连接后重试。'
+              isRetrying={events.isFetching}
+              onRetry={() => void events.refetch()}
+            />
+          ) : (
+            <div className='max-h-[420px] overflow-auto'>
+              <table className='w-full text-sm'>
+                <thead>
+                  <tr className='border-b text-left'>
+                    <th className='py-2'>时间</th>
+                    <th>类型</th>
+                    <th>IP</th>
+                    <th>路径/详情</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {events.data?.map((e) => (
+                    <tr key={e.id} className='border-b'>
+                      <td className='py-2 whitespace-nowrap'>
+                        {formatTime(e.at)}
+                      </td>
+                      <td>
+                        <Badge variant='outline'>{e.kind}</Badge>
+                      </td>
+                      <td className='font-mono'>{e.ip}</td>
+                      <td>{e.path || e.detail || '-'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </CardContent>
       </Card>
     </div>
@@ -421,45 +467,54 @@ function TaskPanel() {
         </Button>
       </CardHeader>
       <CardContent>
-        <div className='overflow-x-auto'>
-          <table className='w-full text-sm'>
-            <thead>
-              <tr className='border-b text-left'>
-                <th className='py-2'>开始时间</th>
-                <th>任务</th>
-                <th>状态</th>
-                <th>耗时</th>
-                <th>详情</th>
-              </tr>
-            </thead>
-            <tbody>
-              {runs.data?.map((run) => (
-                <tr key={run.id} className='border-b'>
-                  <td className='py-2 whitespace-nowrap'>
-                    {formatTime(run.started_at)}
-                  </td>
-                  <td>{run.task_name}</td>
-                  <td>
-                    <Badge
-                      variant={
-                        run.status === 'error' ? 'destructive' : 'outline'
-                      }
-                    >
-                      {run.status}
-                    </Badge>
-                  </td>
-                  <td>{run.duration_ms} ms</td>
-                  <td>{run.detail || '-'}</td>
+        {runs.isError ? (
+          <QueryErrorAlert
+            title='加载任务日志失败'
+            description='无法获取后台任务执行记录，请检查网络连接后重试。'
+            isRetrying={runs.isFetching}
+            onRetry={() => void runs.refetch()}
+          />
+        ) : (
+          <div className='overflow-x-auto'>
+            <table className='w-full text-sm'>
+              <thead>
+                <tr className='border-b text-left'>
+                  <th className='py-2'>开始时间</th>
+                  <th>任务</th>
+                  <th>状态</th>
+                  <th>耗时</th>
+                  <th>详情</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-          {!runs.data?.length && (
-            <p className='text-muted-foreground py-6 text-center'>
-              暂无任务记录
-            </p>
-          )}
-        </div>
+              </thead>
+              <tbody>
+                {runs.data?.map((run) => (
+                  <tr key={run.id} className='border-b'>
+                    <td className='py-2 whitespace-nowrap'>
+                      {formatTime(run.started_at)}
+                    </td>
+                    <td>{run.task_name}</td>
+                    <td>
+                      <Badge
+                        variant={
+                          run.status === 'error' ? 'destructive' : 'outline'
+                        }
+                      >
+                        {run.status}
+                      </Badge>
+                    </td>
+                    <td>{run.duration_ms} ms</td>
+                    <td>{run.detail || '-'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {!runs.data?.length && (
+              <p className='text-muted-foreground py-6 text-center'>
+                暂无任务记录
+              </p>
+            )}
+          </div>
+        )}
       </CardContent>
     </Card>
   )
@@ -483,41 +538,50 @@ function OperationPanel() {
         </Button>
       </CardHeader>
       <CardContent>
-        <div className='overflow-x-auto'>
-          <table className='w-full text-sm'>
-            <thead>
-              <tr className='border-b text-left'>
-                <th className='py-2'>时间</th>
-                <th>操作者</th>
-                <th>操作</th>
-                <th>路径</th>
-                <th>状态</th>
-                <th>来源 IP</th>
-              </tr>
-            </thead>
-            <tbody>
-              {logs.data?.map((log) => (
-                <tr key={log.id} className='border-b'>
-                  <td className='py-2 whitespace-nowrap'>
-                    {formatTime(log.at)}
-                  </td>
-                  <td>{log.actor || '-'}</td>
-                  <td>
-                    <Badge variant='outline'>{log.method}</Badge>
-                  </td>
-                  <td className='font-mono'>{log.path}</td>
-                  <td>{log.status}</td>
-                  <td className='font-mono'>{log.ip}</td>
+        {logs.isError ? (
+          <QueryErrorAlert
+            title='加载操作日志失败'
+            description='无法获取管理员操作记录，请检查网络连接后重试。'
+            isRetrying={logs.isFetching}
+            onRetry={() => void logs.refetch()}
+          />
+        ) : (
+          <div className='overflow-x-auto'>
+            <table className='w-full text-sm'>
+              <thead>
+                <tr className='border-b text-left'>
+                  <th className='py-2'>时间</th>
+                  <th>操作者</th>
+                  <th>操作</th>
+                  <th>路径</th>
+                  <th>状态</th>
+                  <th>来源 IP</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-          {!logs.data?.length && (
-            <p className='text-muted-foreground py-6 text-center'>
-              暂无操作记录
-            </p>
-          )}
-        </div>
+              </thead>
+              <tbody>
+                {logs.data?.map((log) => (
+                  <tr key={log.id} className='border-b'>
+                    <td className='py-2 whitespace-nowrap'>
+                      {formatTime(log.at)}
+                    </td>
+                    <td>{log.actor || '-'}</td>
+                    <td>
+                      <Badge variant='outline'>{log.method}</Badge>
+                    </td>
+                    <td className='font-mono'>{log.path}</td>
+                    <td>{log.status}</td>
+                    <td className='font-mono'>{log.ip}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {!logs.data?.length && (
+              <p className='text-muted-foreground py-6 text-center'>
+                暂无操作记录
+              </p>
+            )}
+          </div>
+        )}
       </CardContent>
     </Card>
   )

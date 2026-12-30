@@ -19,9 +19,17 @@ import {
   getGeoIPInfo,
   hasRegionEmoji,
 } from '@/lib/country-flag'
+import { profileQueryFn } from '@/lib/profile'
 import { type ClashProxy, type ProxyNode } from '@/lib/proxy-types'
 import URI_Producer from '@/lib/substore/producers/uri'
 import { useExternalSyncSelection } from '@/hooks/use-external-sync-selection'
+import {
+  Card,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card'
+import { Skeleton } from '@/components/ui/skeleton'
 import { ExternalSyncNodeDialog } from '@/components/external-sync-node-dialog'
 import { HideNodesDialog } from '@/components/hide-nodes-dialog'
 import { NodeProbeDialog } from '@/components/node-probe-dialog'
@@ -45,6 +53,7 @@ import {
   type TcpingResult,
   type TempNode,
 } from '@/components/nodes/types'
+import { QueryErrorAlert } from '@/components/query-error-alert'
 import { SpeedTestDialog } from '@/components/speedtest-dialog'
 
 export const Route = createFileRoute('/nodes/')({
@@ -263,14 +272,32 @@ function NodesPage() {
     [updateNodeOrderMutate]
   )
 
+  const {
+    data: profile,
+    isLoading: profileLoading,
+    isError: profileError,
+  } = useQuery({
+    queryKey: ['profile'],
+    queryFn: profileQueryFn,
+    enabled: Boolean(auth.accessToken),
+    staleTime: 5 * 60 * 1000,
+  })
+  const isAdmin = Boolean(profile?.is_admin)
+
   // Fetch saved nodes
-  const { data: nodesData } = useQuery({
+  const {
+    data: nodesData,
+    isPending: isNodesPending,
+    isError: isNodesError,
+    isFetching: isNodesFetching,
+    refetch: refetchNodes,
+  } = useQuery({
     queryKey: ['nodes'],
     queryFn: async () => {
       const response = await api.get('/api/admin/nodes')
       return response.data as { nodes: ParsedNode[] }
     },
-    enabled: Boolean(auth.accessToken),
+    enabled: Boolean(isAdmin && auth.accessToken),
   })
 
   const savedNodes = useMemo(() => nodesData?.nodes ?? [], [nodesData?.nodes])
@@ -280,7 +307,7 @@ function NodesPage() {
     queryKey: ['nodes-hidden'],
     queryFn: async () =>
       (await api.get('/api/admin/nodes/hidden')).data as { ids: number[] },
-    enabled: Boolean(auth.accessToken),
+    enabled: Boolean(isAdmin && auth.accessToken),
   })
   const hiddenNodeIds = useMemo(
     () => new Set<number>(hiddenNodesQ.data?.ids ?? []),
@@ -1376,9 +1403,26 @@ function NodesPage() {
     }
   }
 
+  if (!profileLoading && (!isAdmin || profileError)) {
+    return (
+      <div className='bg-background min-h-svh'>
+        <main className='mx-auto flex w-full max-w-3xl flex-col items-center justify-center gap-4 px-4 py-20 pt-24 text-center sm:px-6'>
+          <Card className='w-full border-dashed shadow-none'>
+            <CardHeader>
+              <CardTitle>权限不足</CardTitle>
+              <CardDescription>
+                只有管理员可以访问节点管理页面。
+              </CardDescription>
+            </CardHeader>
+          </Card>
+        </main>
+      </div>
+    )
+  }
+
   return (
     <div className='bg-background min-h-svh'>
-      <main className='mx-auto w-full max-w-7xl space-y-4 px-4 pt-24 pb-24 sm:px-6'>
+      <main className='mx-auto w-full max-w-7xl space-y-4 px-4 py-8 pt-24 pb-24 sm:px-6'>
         <NodeWorkbenchToolbar
           totalNodes={visibleListNodes.length}
           filteredNodesCount={filteredNodes.length}
@@ -1418,100 +1462,116 @@ function NodesPage() {
           canClearAll={savedNodes.length > 0}
         />
 
-        <NodeTable
-          nodes={paginatedNodes}
-          totalFilteredNodes={filteredNodes.length}
-          selectedNodeIds={selectedNodeIds}
-          activeInspectNodeId={inspectNodeId}
-          hiddenNodeIds={hiddenNodeIds}
-          showHiddenNodes={showHiddenNodes}
-          nodeIdToName={nodeIdToName}
-          tcpingResults={tcpingResults}
-          resolvingIpFor={resolvingIpFor}
-          addingRegionEmojiFor={addingRegionEmojiFor}
-          editingNode={editingNode}
-          isUpdatingNodeName={updateNodeNameMutation.isPending}
-          isDeletingNode={deleteMutation.isPending}
-          activeDragId={activeDragId}
-          dragOverlayNodes={dragOverlayNodes}
-          page={page}
-          pageSize={pageSize}
-          totalPages={totalPages}
-          onPageChange={setPage}
-          onPageSizeChange={(size) => {
-            setPageSize(size)
-            setPage(1)
-          }}
-          onDragStart={handleDragStart}
-          onDragEnd={handleDragEnd}
-          onDragCancel={() => setActiveDragId(null)}
-          onToggleSelect={(dbId, checked) => {
-            setSelectedNodeIds((prev) => {
-              const next = new Set(prev)
-              if (checked) next.add(dbId)
-              else next.delete(dbId)
-              return next
-            })
-          }}
-          onToggleSelectAllPage={(checked) => {
-            setSelectedNodeIds((prev) => {
-              const next = new Set(prev)
-              for (const n of paginatedNodes) {
-                if (!n.isSaved || n.dbId === undefined) continue
-                if (checked) next.add(n.dbId)
-                else next.delete(n.dbId)
+        {profileLoading || isNodesPending ? (
+          <div className='bg-card border-border space-y-3 rounded-xl border p-4 shadow-xs'>
+            <Skeleton className='h-9 w-full' />
+            {Array.from({ length: 6 }).map((_, index) => (
+              <Skeleton key={index} className='h-12 w-full' />
+            ))}
+          </div>
+        ) : isNodesError ? (
+          <QueryErrorAlert
+            title='加载节点列表失败'
+            description='无法获取节点列表，请检查网络连接后重试。'
+            isRetrying={isNodesFetching}
+            onRetry={() => void refetchNodes()}
+          />
+        ) : (
+          <NodeTable
+            nodes={paginatedNodes}
+            totalFilteredNodes={filteredNodes.length}
+            selectedNodeIds={selectedNodeIds}
+            activeInspectNodeId={inspectNodeId}
+            hiddenNodeIds={hiddenNodeIds}
+            showHiddenNodes={showHiddenNodes}
+            nodeIdToName={nodeIdToName}
+            tcpingResults={tcpingResults}
+            resolvingIpFor={resolvingIpFor}
+            addingRegionEmojiFor={addingRegionEmojiFor}
+            editingNode={editingNode}
+            isUpdatingNodeName={updateNodeNameMutation.isPending}
+            isDeletingNode={deleteMutation.isPending}
+            activeDragId={activeDragId}
+            dragOverlayNodes={dragOverlayNodes}
+            page={page}
+            pageSize={pageSize}
+            totalPages={totalPages}
+            onPageChange={setPage}
+            onPageSizeChange={(size) => {
+              setPageSize(size)
+              setPage(1)
+            }}
+            onDragStart={handleDragStart}
+            onDragEnd={handleDragEnd}
+            onDragCancel={() => setActiveDragId(null)}
+            onToggleSelect={(dbId, checked) => {
+              setSelectedNodeIds((prev) => {
+                const next = new Set(prev)
+                if (checked) next.add(dbId)
+                else next.delete(dbId)
+                return next
+              })
+            }}
+            onToggleSelectAllPage={(checked) => {
+              setSelectedNodeIds((prev) => {
+                const next = new Set(prev)
+                for (const n of paginatedNodes) {
+                  if (!n.isSaved || n.dbId === undefined) continue
+                  if (checked) next.add(n.dbId)
+                  else next.delete(n.dbId)
+                }
+                return next
+              })
+            }}
+            onInspectNode={(node) => setInspectNodeId(node.id)}
+            onTcping={(node) => void handleTcping(node)}
+            onCopyUri={(dbNode) => void handleCopyUri(dbNode)}
+            onShowQrCode={handleShowQrCode}
+            onOpenTempSub={(dbId) => {
+              setTempSubSingleNodeId(dbId)
+              setTempSubUrl('')
+              setTempSubOpen(true)
+            }}
+            onOpenTagManage={(dbId) => setTagManageNodeId(dbId)}
+            onOpenExchange={(dbNode) => setExchangeSourceNode(dbNode)}
+            onUnbindRelayGroup={(nodeId) =>
+              unbindRelayGroupMutation.mutate(nodeId)
+            }
+            onResolveIp={(node) => void handleResolveIp(node)}
+            onRestoreServer={(node) => {
+              if (node.dbId) restoreNodeServerMutation.mutate(node.dbId)
+            }}
+            onAddSingleRegionEmoji={(node) =>
+              void handleAddSingleRegionEmoji(node)
+            }
+            onNameEditStart={(node) =>
+              setEditingNode({ id: node.id, value: node.name })
+            }
+            onNameEditChange={(value) =>
+              setEditingNode((prev) => (prev ? { ...prev, value } : prev))
+            }
+            onNameEditSubmit={(node) => {
+              if (!editingNode) return
+              const trimmed = editingNode.value.trim()
+              if (!trimmed) {
+                toast.error('节点名称不能为空')
+                return
               }
-              return next
-            })
-          }}
-          onInspectNode={(node) => setInspectNodeId(node.id)}
-          onTcping={(node) => void handleTcping(node)}
-          onCopyUri={(dbNode) => void handleCopyUri(dbNode)}
-          onShowQrCode={handleShowQrCode}
-          onOpenTempSub={(dbId) => {
-            setTempSubSingleNodeId(dbId)
-            setTempSubUrl('')
-            setTempSubOpen(true)
-          }}
-          onOpenTagManage={(dbId) => setTagManageNodeId(dbId)}
-          onOpenExchange={(dbNode) => setExchangeSourceNode(dbNode)}
-          onUnbindRelayGroup={(nodeId) =>
-            unbindRelayGroupMutation.mutate(nodeId)
-          }
-          onResolveIp={(node) => void handleResolveIp(node)}
-          onRestoreServer={(node) => {
-            if (node.dbId) restoreNodeServerMutation.mutate(node.dbId)
-          }}
-          onAddSingleRegionEmoji={(node) =>
-            void handleAddSingleRegionEmoji(node)
-          }
-          onNameEditStart={(node) =>
-            setEditingNode({ id: node.id, value: node.name })
-          }
-          onNameEditChange={(value) =>
-            setEditingNode((prev) => (prev ? { ...prev, value } : prev))
-          }
-          onNameEditSubmit={(node) => {
-            if (!editingNode) return
-            const trimmed = editingNode.value.trim()
-            if (!trimmed) {
-              toast.error('节点名称不能为空')
-              return
-            }
-            if (trimmed === node.name) {
-              setEditingNode(null)
-              return
-            }
-            if (node.dbId !== undefined) {
-              updateNodeNameMutation.mutate({ id: node.dbId, name: trimmed })
-            }
-          }}
-          onNameEditCancel={() => setEditingNode(null)}
-          onDelete={(dbId) => {
-            if (dbId !== undefined) deleteMutation.mutate(dbId)
-          }}
-          onDeleteTemp={() => {}}
-        />
+              if (trimmed === node.name) {
+                setEditingNode(null)
+                return
+              }
+              if (node.dbId !== undefined) {
+                updateNodeNameMutation.mutate({ id: node.dbId, name: trimmed })
+              }
+            }}
+            onNameEditCancel={() => setEditingNode(null)}
+            onDelete={(dbId) => {
+              if (dbId !== undefined) deleteMutation.mutate(dbId)
+            }}
+            onDeleteTemp={() => {}}
+          />
+        )}
       </main>
 
       {/* Floating Contextual Bulk Action Bar */}

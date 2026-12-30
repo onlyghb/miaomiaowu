@@ -39,6 +39,7 @@ import {
   InputOTPSlot,
 } from '@/components/ui/input-otp'
 import { Label } from '@/components/ui/label'
+import { QueryErrorAlert } from '@/components/query-error-alert'
 
 type ProfileFormValues = {
   username: string
@@ -69,14 +70,26 @@ function SettingsPage() {
   const { auth } = useAuthStore()
   const { themeStyle, setThemeStyle } = useThemeStyleStore()
 
-  const { data: profile, isLoading: loadingProfile } = useQuery({
+  const {
+    data: profile,
+    isLoading: loadingProfile,
+    isError: isProfileError,
+    isFetching: isProfileFetching,
+    refetch: refetchProfile,
+  } = useQuery({
     queryKey: ['profile'],
     queryFn: profileQueryFn,
     enabled: Boolean(auth.accessToken),
     staleTime: 5 * 60 * 1000,
   })
 
-  const { data: tokenData, isLoading: loadingToken } = useQuery({
+  const {
+    data: tokenData,
+    isLoading: loadingToken,
+    isError: isTokenError,
+    isFetching: isTokenFetching,
+    refetch: refetchToken,
+  } = useQuery({
     queryKey: ['user-token'],
     queryFn: async () => {
       const response = await api.get('/api/user/token')
@@ -264,15 +277,22 @@ function SettingsPage() {
           <h1 className='text-3xl font-semibold tracking-tight'>个人设置</h1>
         </section>
 
+        {isProfileError && (
+          <QueryErrorAlert
+            className='mt-6'
+            title='加载个人资料失败'
+            description='无法获取当前账号信息，请检查网络连接后重试。'
+            isRetrying={isProfileFetching}
+            onRetry={() => void refetchProfile()}
+          />
+        )}
+
         <div className='mt-8 grid gap-6 lg:grid-cols-2'>
           {/* 左侧：个人资料 */}
           <div className='space-y-6'>
             <Card>
               <CardHeader>
                 <CardTitle>个人资料</CardTitle>
-                <CardDescription>
-                  修改用户名、昵称、邮箱和头像链接。
-                </CardDescription>
               </CardHeader>
               <CardContent>
                 <form className='space-y-5' onSubmit={submitProfile}>
@@ -283,8 +303,8 @@ function SettingsPage() {
                     </Avatar>
                     <div className='text-muted-foreground text-sm'>
                       {profile?.is_admin
-                        ? '管理员头像默认根据角色区分，设置自定义链接将覆盖默认头像。'
-                        : '支持使用任意公开可访问的图片链接。'}
+                        ? '设置自定义链接将覆盖默认管理员头像。'
+                        : '支持公开可访问的图片链接。'}
                     </div>
                   </div>
 
@@ -314,7 +334,7 @@ function SettingsPage() {
                   </div>
 
                   <div className='space-y-2'>
-                    <Label htmlFor='email'>邮箱 (暂不可用)</Label>
+                    <Label htmlFor='email'>邮箱</Label>
                     <Input
                       id='email'
                       type='email'
@@ -348,9 +368,6 @@ function SettingsPage() {
             <Card>
               <CardHeader>
                 <CardTitle>界面风格</CardTitle>
-                <CardDescription>
-                  选择界面显示风格，切换后即时生效无需刷新页面
-                </CardDescription>
               </CardHeader>
               <CardContent>
                 <div className='flex flex-wrap gap-2'>
@@ -382,7 +399,7 @@ function SettingsPage() {
               <CardHeader>
                 <CardTitle>自定义订阅连接</CardTitle>
                 <CardDescription>
-                  设置后短链接中将使用自定义连接替代系统随机生成的部分。只允许字母和数字，留空则使用系统默认。
+                  替换短链接中的随机部分，仅限字母和数字，留空恢复默认。
                 </CardDescription>
               </CardHeader>
               <CardContent className='space-y-3'>
@@ -474,9 +491,18 @@ function SettingsPage() {
                 </CardDescription>
               </CardHeader>
               <CardContent className='space-y-4'>
-                <div className='bg-muted/40 rounded-md border p-3 font-mono text-xs break-all shadow-inner sm:text-sm'>
-                  {loadingToken ? '加载中…' : tokenValue || '尚未生成'}
-                </div>
+                {isTokenError ? (
+                  <QueryErrorAlert
+                    title='加载订阅 Token 失败'
+                    description='无法获取当前订阅 Token，请重试。'
+                    isRetrying={isTokenFetching}
+                    onRetry={() => void refetchToken()}
+                  />
+                ) : (
+                  <div className='bg-muted/40 rounded-md border p-3 font-mono text-xs break-all shadow-inner sm:text-sm'>
+                    {loadingToken ? '加载中…' : tokenValue || '尚未生成'}
+                  </div>
+                )}
                 <div className='flex flex-wrap gap-2'>
                   <Button
                     size='sm'
@@ -513,9 +539,6 @@ function SettingsPage() {
 
                 <div className='space-y-2 border-t pt-4'>
                   <Label>订阅短链接</Label>
-                  <p className='text-muted-foreground text-xs'>
-                    重置所有订阅的短链接。短链接在订阅链接页面显示。
-                  </p>
                   <Button
                     size='sm'
                     variant='outline'
@@ -934,11 +957,7 @@ function PasskeyCard() {
     <Card>
       <CardHeader>
         <CardTitle>Passkey</CardTitle>
-        <CardDescription>
-          用指纹、面容或设备 PIN 登录,不必再输密码。支持 iCloud 钥匙串、Google
-          密码管理器、Windows Hello、1Password 等 ——
-          它们都是同一个标准,无需分别设置。
-        </CardDescription>
+        <CardDescription>使用指纹、面容或设备 PIN 无密码登录。</CardDescription>
       </CardHeader>
       <CardContent className='space-y-4'>
         {passkeys.length === 0 ? (

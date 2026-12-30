@@ -85,15 +85,15 @@ const TYPE_LABELS: Record<string, string> = {
 }
 
 const TYPE_HINTS: Record<string, string> = {
-  smtp: '用自己的邮箱发通知:填发件邮箱的 SMTP 服务器。QQ / 163 / Gmail 等要先在邮箱设置里开启 SMTP,「密码」填授权码(应用专用密码)而不是登录密码。端口与加密方式要对应:465 选 SSL/TLS,587 选 STARTTLS。邮箱服务商对短时间大量发信很敏感,建议只订阅离线、到期这类关键事件。',
+  smtp: '填写发件邮箱 SMTP 信息（密码填授权码，465 选 SSL/TLS，587 选 STARTTLS）；建议仅订阅关键告警事件。',
   serverchan:
-    '在 sct.ftqq.com 获取 SendKey(Turbo 版 SCT 开头,Server酱³ 为 sctp 开头)。注意:免费版每天只能推送 5 条,建议只订阅离线、到期这类关键事件。',
+    '在 sct.ftqq.com 获取 SendKey（SCT / sctp 开头）；免费版每日限 5 条，建议仅订阅关键事件。',
   feishu:
-    '在飞书群里添加「自定义机器人」,复制 Webhook 地址;开了「签名校验」就把密钥也填上。飞书限制每个机器人每秒 5 条、每分钟 100 条,超出的消息会排队或被丢弃。',
+    '填写飞书群自定义机器人 Webhook，开启签名校验时补充密钥（每分钟限 100 条）。',
   dingtalk:
-    '在钉钉群里添加「自定义机器人」,安全设置建议选「加签」并填上 SEC 开头的密钥;若用「自定义关键词」,消息里必须含有该关键词。钉钉限制每个机器人每分钟 20 条,超出会被限流 10 分钟。',
-  bark: '在 Bark App 里复制推送链接,直接粘贴到 Device Key 即可(会自动拆出服务器地址);自建服务器填自己的地址。',
-  telegram: '再加一个 Telegram 机器人 / 群组(比如把告警单独发到另一个群)。',
+    '填写钉钉群自定义机器人 Webhook，建议选加签并填 SEC 密钥（每分钟限 20 条）。',
+  bark: '直接粘贴 Bark 推送链接或填写 Device Key，自建服务可自定义服务器地址。',
+  telegram: '添加额外的 Telegram 机器人或群组接收通知。',
 }
 
 const EVENT_LABELS: Record<string, string> = {
@@ -380,7 +380,7 @@ export function NotifyChannelsCard({
               推送渠道
             </CardTitle>
             <CardDescription className='mt-1.5'>
-              「通知推送」里开启的事件会推送到下面所有已启用的渠道;每个渠道可以只订阅一部分事件。渠道之间互不影响,某个渠道发送失败会在这里显示原因。
+              将已开启的事件分发至下方启用的渠道，各渠道可独立筛选事件。
             </CardDescription>
           </div>
           <Button size='sm' onClick={openCreate}>
@@ -624,12 +624,12 @@ export function NotifyChannelsCard({
               ))}
               {(PARAM_FIELDS[draft.type] ?? []).some((f) => f.password) ? (
                 <p className='text-muted-foreground text-xs'>
-                  密码只保存在服务器上,不会再显示;留空保存会沿用原密码。不需要登录时清空用户名即可。
+                  密码仅保存于服务端且不回显，留空沿用原值；免登录请清空用户名。
                 </p>
               ) : (
                 draft.id !== null && (
                   <p className='text-muted-foreground text-xs'>
-                    已保存的密钥只显示掩码,保持不变就不会覆盖。
+                    已保存密钥以掩码显示，未修改则保持原值。
                   </p>
                 )
               )}

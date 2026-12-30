@@ -203,8 +203,7 @@ export function NavMenuCard() {
           <Menu className='size-5' /> 菜单排序
         </CardTitle>
         <CardDescription>
-          拖动调整顺序,开关控制是否摆进导航。对所有人生效。 隐藏只是不显示入口
-          —— 路由还在,知道地址仍能进入,所以它用来整理界面,不能当权限用。
+          拖动排序、开关显隐，对所有用户生效。隐藏仅收起导航入口，不作为权限控制（直接访问路径仍可进入）。
         </CardDescription>
       </CardHeader>
       <CardContent className='space-y-3'>

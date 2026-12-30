@@ -44,26 +44,22 @@ export function CACertNoPinCard() {
       <CardHeader className='pb-4'>
         <CardTitle>正规 CA 证书节点不固定证书指纹</CardTitle>
         <CardDescription>
-          订阅默认会把节点的证书指纹写进去(如 HY2 链接的
-          pinSHA256),客户端只认这一张证书 —— Let&apos;s Encrypt 等正规证书每
-          60~90 天续期一次,续期后客户端会连不上,直到重新更新订阅。
+          避免正规 CA
+          证书续期后因指纹固定导致连接失败；自签证书节点仍会固定指纹。
         </CardDescription>
       </CardHeader>
       <CardContent>
         <div className='flex items-start justify-between gap-4 rounded-lg border p-3'>
           <div className='min-w-0 space-y-1'>
-            <div className='text-sm font-medium'>
-              正规 CA 证书节点不固定证书指纹
-            </div>
+            <div className='text-sm font-medium'>启用不固定指纹</div>
             <p className='text-muted-foreground text-xs'>
               {enabled
-                ? '已开启:证书由正规 CA 签发的节点,订阅里不再带证书指纹,并关闭「跳过证书验证」,客户端按域名正常校验,证书续期不受影响。自签证书的节点照旧固定指纹。'
-                : '已关闭:所有 TLS 节点照旧输出证书指纹(与以前一致)。'}
+                ? '已开启：正规 CA 节点不固定指纹并按域名正常校验证书；自签证书节点仍固定指纹。'
+                : '已关闭：所有 TLS 节点均固定证书指纹。'}
             </p>
             <p className='text-muted-foreground text-xs'>
-              判断依据:开启后立刻、之后每天一次,对 TCP TLS
-              节点握手一次,看证书能否用系统根证书按域名校验通过(结果见日志管理的「节点证书
-              CA 校验」任务)。HY2 / TUIC 等 QUIC 节点无法判断,照旧固定指纹。
+              每日校验 TCP TLS 节点证书（结果见日志管理）；QUIC 节点（HY2 /
+              TUIC）照旧固定指纹。
             </p>
           </div>
           <Switch

@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useState } from 'react'
 import {
   DndContext,
   DragOverlay,
@@ -68,6 +68,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Twemoji } from '@/components/twemoji'
 import { NodeConfigActions } from './node-config-actions'
 import { NodeDeleteDialog } from './node-delete-dialog'
@@ -211,8 +212,7 @@ function RowActionsMenu({
   onRestoreServer,
   onAddSingleRegionEmoji,
   onNameEditStart,
-  onDelete,
-  onDeleteTemp,
+  onRequestDelete,
 }: {
   node: TempNode
   server: string
@@ -230,8 +230,7 @@ function RowActionsMenu({
   onRestoreServer: (node: TempNode) => void
   onAddSingleRegionEmoji: (node: TempNode) => void
   onNameEditStart: (node: { id: string; name: string }) => void
-  onDelete: (dbId: number | undefined) => void
-  onDeleteTemp: (id: string) => void
+  onRequestDelete: (node: TempNode) => void
 }) {
   const hasOriginalServer = Boolean(
     node.dbNode?.original_server || node.originalServer
@@ -372,9 +371,7 @@ function RowActionsMenu({
           <DropdownMenuItem
             className='text-destructive focus:text-destructive cursor-pointer gap-2'
             disabled={Boolean(node.isSaved && isDeletingNode)}
-            onClick={() =>
-              node.isSaved ? onDelete(node.dbId) : onDeleteTemp(node.id)
-            }
+            onClick={() => onRequestDelete(node)}
           >
             <Trash2 className='size-4' />
             <span>删除节点</span>
@@ -413,8 +410,7 @@ interface SortableDesktopRowProps {
   onNameEditChange: (value: string) => void
   onNameEditSubmit: (node: TempNode) => void
   onNameEditCancel: () => void
-  onDelete: (dbId: number | undefined) => void
-  onDeleteTemp: (id: string) => void
+  onRequestDelete: (node: TempNode) => void
 }
 
 const SortableDesktopRow = React.memo(function SortableDesktopRow({
@@ -445,8 +441,7 @@ const SortableDesktopRow = React.memo(function SortableDesktopRow({
   onNameEditChange,
   onNameEditSubmit,
   onNameEditCancel,
-  onDelete,
-  onDeleteTemp,
+  onRequestDelete,
 }: SortableDesktopRowProps) {
   const {
     attributes,
@@ -669,8 +664,7 @@ const SortableDesktopRow = React.memo(function SortableDesktopRow({
           onRestoreServer={onRestoreServer}
           onAddSingleRegionEmoji={onAddSingleRegionEmoji}
           onNameEditStart={onNameEditStart}
-          onDelete={onDelete}
-          onDeleteTemp={onDeleteTemp}
+          onRequestDelete={onRequestDelete}
         />
       </TableCell>
     </TableRow>
@@ -721,6 +715,7 @@ export function NodeTable({
   onDelete,
   onDeleteTemp,
 }: NodeTableProps) {
+  const [deleteTarget, setDeleteTarget] = useState<TempNode | null>(null)
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(TouchSensor, {
@@ -845,8 +840,7 @@ export function NodeTable({
                         onNameEditChange={onNameEditChange}
                         onNameEditSubmit={onNameEditSubmit}
                         onNameEditCancel={onNameEditCancel}
-                        onDelete={onDelete}
-                        onDeleteTemp={onDeleteTemp}
+                        onRequestDelete={setDeleteTarget}
                       />
                     )
                   })
@@ -1101,6 +1095,32 @@ export function NodeTable({
           )}
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null)
+        }}
+        title='确认删除'
+        desc={
+          deleteTarget
+            ? `确定要删除节点 "${deleteTarget.name || '未知'}" 吗？${deleteTarget.isSaved ? '此操作不可撤销。' : ''}`
+            : ''
+        }
+        cancelBtnText='取消'
+        confirmText='删除'
+        destructive
+        isLoading={Boolean(deleteTarget?.isSaved && isDeletingNode)}
+        handleConfirm={() => {
+          if (!deleteTarget) return
+          if (deleteTarget.isSaved) {
+            onDelete(deleteTarget.dbId)
+          } else {
+            onDeleteTemp(deleteTarget.id)
+          }
+          setDeleteTarget(null)
+        }}
+      />
     </div>
   )
 }
