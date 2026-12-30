@@ -8,7 +8,6 @@ on:
 
 permissions:
   contents: read
-  pull-requests: write
 
 concurrency:
   group: sync-upstream
@@ -19,6 +18,9 @@ jobs:
     # Cross-repository comparisons require a fork in the same fork network.
     if: github.event.repository.fork == true
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
       - name: Open a PR from upstream main into this fork
         env:
