@@ -14,6 +14,7 @@ import { toast } from 'sonner'
 import { useAuthStore } from '@/stores/auth-store'
 import { useCommandPaletteStore } from '@/stores/command-palette-store'
 import { api } from '@/lib/api'
+import { getApiErrorMessage } from '@/lib/handle-server-error'
 import {
   adminNavLinks,
   applyNavMenuConfig,
@@ -197,8 +198,7 @@ export function CommandPalette() {
                           queryClient.invalidateQueries({ queryKey: ['nodes'] })
                           return res.data?.message || '外部订阅同步成功'
                         },
-                        error: (error) =>
-                          error.response?.data?.error || '同步失败',
+                        error: (error) => getApiErrorMessage(error, '同步失败'),
                       }
                     )
                   })

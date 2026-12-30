@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Download, FileJson2, Link as LinkIcon, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
+import { getApiErrorMessage } from '@/lib/handle-server-error'
 import { type ClashProxy, type ProxyNode } from '@/lib/proxy-types'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -187,11 +188,9 @@ export function SingboxImportDialog({
       onImportNodes(tempNodes, finalTag)
       setRawInput('')
     } catch (err: unknown) {
-      const axiosErr = err as { response?: { data?: { error?: string } } }
-      const msg =
-        axiosErr.response?.data?.error ||
-        (err instanceof Error ? err.message : '解析失败')
-      toast.error(msg)
+      toast.error(
+        getApiErrorMessage(err, err instanceof Error ? err.message : '解析失败')
+      )
     } finally {
       setParsing(false)
     }
