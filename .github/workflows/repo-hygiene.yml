@@ -38,3 +38,6 @@ jobs:
             exit 1
           fi
           echo "OK: miaomiaowu/package-lock.json is tracked and no alternate lockfiles are present."
+
+      - name: Check shell script syntax and ShellCheck
+        run: bash scripts/check-shell-scripts.sh

@@ -178,17 +178,17 @@ create_systemd_service() {
     echo ""
     if [ -t 0 ]; then
         # 交互式环境，可以读取用户输入
-        read -p "请输入端口号（默认 8080，直接回车使用默认值）: " PORT_INPUT
+        read -r -p "请输入端口号（默认 8080，直接回车使用默认值）: " PORT_INPUT
         if [ -z "$PORT_INPUT" ]; then
             PORT_INPUT=8080
         fi
     else
         # 非交互式环境（如管道），使用默认值
-        PORT_INPUT=${PORT:-8080}
+        PORT_INPUT="${PORT:-8080}"
         echo_info "使用端口: $PORT_INPUT"
     fi
 
-    cat > /etc/systemd/system/${SERVICE_NAME}.service <<EOF
+    cat > "/etc/systemd/system/${SERVICE_NAME}.service" <<EOF
 [Unit]
 Description=Traffic Info - 妙妙屋个人订阅管理系统
 After=network.target
@@ -225,11 +225,11 @@ EOF
 # 启动服务
 start_service() {
     echo_info "启动服务..."
-    systemctl enable ${SERVICE_NAME}.service
-    systemctl start ${SERVICE_NAME}.service
+    systemctl enable "${SERVICE_NAME}.service"
+    systemctl start "${SERVICE_NAME}.service"
     sleep 2
 
-    if systemctl is-active --quiet ${SERVICE_NAME}.service; then
+    if systemctl is-active --quiet "${SERVICE_NAME}.service"; then
         echo_info "服务启动成功！"
         return 0
     else
@@ -241,8 +241,8 @@ start_service() {
 # 显示状态
 show_status() {
     # 从 systemd 服务文件中读取端口号
-    CONFIGURED_PORT=$(grep "Environment=\"PORT=" /etc/systemd/system/${SERVICE_NAME}.service | sed 's/.*PORT=\([0-9]*\).*/\1/')
-    CONFIGURED_PORT=${CONFIGURED_PORT:-8080}
+    CONFIGURED_PORT=$(grep "Environment=\"PORT=" "/etc/systemd/system/${SERVICE_NAME}.service" | sed 's/.*PORT=\([0-9]*\).*/\1/')
+    CONFIGURED_PORT="${CONFIGURED_PORT:-8080}"
 
     echo ""
     echo "======================================"
@@ -287,7 +287,7 @@ update_service() {
 
     # 停止服务
     echo_info "停止服务..."
-    systemctl stop ${SERVICE_NAME}.service || true
+    systemctl stop "${SERVICE_NAME}.service" || true
 
     # 备份当前二进制文件
     if [ -f "$INSTALL_DIR/$SERVICE_NAME" ]; then
@@ -303,23 +303,23 @@ update_service() {
     echo "$VERSION" > "$DATA_DIR/.version"
 
     # 询问是否修改端口（支持非交互式环境）
-    CURRENT_PORT=$(grep "Environment=\"PORT=" /etc/systemd/system/${SERVICE_NAME}.service 2>/dev/null | sed 's/.*PORT=\([0-9]*\).*/\1/')
-    CURRENT_PORT=${CURRENT_PORT:-8080}
+    CURRENT_PORT=$(grep "Environment=\"PORT=" "/etc/systemd/system/${SERVICE_NAME}.service" 2>/dev/null | sed 's/.*PORT=\([0-9]*\).*/\1/')
+    CURRENT_PORT="${CURRENT_PORT:-8080}"
     echo ""
     if [ -e /dev/tty ]; then
         # 交互式环境
-        read -p "请输入端口号（默认 $CURRENT_PORT，直接回车使用默认值）: " PORT_INPUT
+        read -r -p "请输入端口号（默认 $CURRENT_PORT，直接回车使用默认值）: " PORT_INPUT
         if [ -z "$PORT_INPUT" ]; then
-            PORT_INPUT=$CURRENT_PORT
+            PORT_INPUT="$CURRENT_PORT"
         fi
     else
         # 非交互式环境，保持当前端口或使用环境变量
-        PORT_INPUT=${PORT:-$CURRENT_PORT}
+        PORT_INPUT="${PORT:-$CURRENT_PORT}"
         echo_info "使用端口: $PORT_INPUT"
     fi
 
     # 更新 systemd 服务文件中的端口
-    sed -i "s/Environment=\"PORT=[0-9]*\"/Environment=\"PORT=$PORT_INPUT\"/" /etc/systemd/system/${SERVICE_NAME}.service
+    sed -i "s/Environment=\"PORT=[0-9]*\"/Environment=\"PORT=$PORT_INPUT\"/" "/etc/systemd/system/${SERVICE_NAME}.service"
 
     # 重新加载 systemd 配置
     systemctl daemon-reload
@@ -342,7 +342,7 @@ update_service() {
     else
         echo_error "更新后服务启动失败，正在回滚..."
         mv "$INSTALL_DIR/${SERVICE_NAME}.bak" "$INSTALL_DIR/$SERVICE_NAME"
-        systemctl start ${SERVICE_NAME}.service
+        systemctl start "${SERVICE_NAME}.service"
         echo_error "已回滚到之前版本，请查看日志: journalctl -u $SERVICE_NAME -n 50"
         exit 1
     fi
@@ -368,19 +368,18 @@ uninstall_service() {
 
     # 停止并禁用服务
     echo_info "停止并禁用服务..."
-    systemctl stop ${SERVICE_NAME}.service || true
-    systemctl disable ${SERVICE_NAME}.service || true
+    systemctl stop "${SERVICE_NAME}.service" || true
+    systemctl disable "${SERVICE_NAME}.service" || true
     echo_info "✓ 服务已停止"
     echo ""
 
     # 询问是否保留配置和数据
-    KEEP_DATA=false
     if [ -t 0 ]; then
         # 交互式环境
         echo "是否保留配置和数据？"
         echo "  1) 完全删除（删除所有文件和数据）"
         echo "  2) 保留数据（保留 $DATA_DIR 和 $CONFIG_DIR 目录）"
-        read -p "请选择 (1/2，默认 2): " CHOICE
+        read -r -p "请选择 (1/2，默认 2): " CHOICE
 
         if [ "$CHOICE" = "1" ]; then
             KEEP_DATA=false
@@ -389,6 +388,7 @@ uninstall_service() {
         fi
     else
         # 非交互式环境，检查环境变量
+        KEEP_DATA="${KEEP_DATA:-false}"
         if [ "$KEEP_DATA" != "false" ]; then
             KEEP_DATA=true
         fi
@@ -402,7 +402,7 @@ uninstall_service() {
 
     # 删除 systemd 服务文件
     echo_info "删除 systemd 服务..."
-    rm -f /etc/systemd/system/${SERVICE_NAME}.service
+    rm -f "/etc/systemd/system/${SERVICE_NAME}.service"
     systemctl daemon-reload
     echo_info "✓ systemd 服务已删除"
     echo ""
@@ -439,13 +439,13 @@ uninstall_service() {
 # 主函数
 main() {
     # 检查命令行参数
-    if [ "$1" = "update" ]; then
+    if [ "${1:-}" = "update" ]; then
         echo_info "进入更新模式..."
         check_root
         check_architecture
         install_dependencies
         update_service
-    elif [ "$1" = "uninstall" ]; then
+    elif [ "${1:-}" = "uninstall" ]; then
         echo_info "进入卸载模式..."
         check_root
         uninstall_service

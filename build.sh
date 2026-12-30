@@ -27,7 +27,7 @@ fi
 # 1. 构建前端
 echo ""
 echo "[1/4] 构建前端项目..."
-cd "$FRONTEND_DIR"
+cd "$FRONTEND_DIR" || exit 1
 if [ ! -d "node_modules" ]; then
     echo "安装前端依赖..."
     npm install
@@ -35,7 +35,7 @@ fi
 
 echo "编译前端代码..."
 npm run build
-cd ..
+cd .. || exit 1
 echo "前端构建完成 ✓"
 
 # 2. 构建 Go 后端 (Linux amd64)
