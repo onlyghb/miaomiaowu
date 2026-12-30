@@ -156,9 +156,9 @@ func TestGenerateFromSelectedTagsDropsIncompleteAndFallsBackToPlaceholder(t *tes
 	file := storage.SubscribeFile{Name: "agg", SelectedTags: []string{"test"}}
 
 	createProxyCompleteTestNode(t, repo, "Broken", `{"server":"5.6.7.8"}`)
-	out, err := h.generateFromSelectedTags(context.Background(), "admin", file)
+	out, err := h.generateFromDynamicNodes(context.Background(), "admin", file)
 	if err != nil {
-		t.Fatalf("generateFromSelectedTags: %v", err)
+		t.Fatalf("generateFromDynamicNodes: %v", err)
 	}
 	doc := parseSBTestDoc(t, string(out))
 	if sbFind(doc, noAvailableNodeName) == nil || sbFind(doc, "Broken") != nil {
@@ -166,9 +166,9 @@ func TestGenerateFromSelectedTagsDropsIncompleteAndFallsBackToPlaceholder(t *tes
 	}
 
 	createProxyCompleteTestNode(t, repo, "HK", `{"tag":"HK","type":"shadowsocks","server":"1.2.3.4","server_port":443,"method":"aes-128-gcm","password":"a"}`)
-	out, err = h.generateFromSelectedTags(context.Background(), "admin", file)
+	out, err = h.generateFromDynamicNodes(context.Background(), "admin", file)
 	if err != nil {
-		t.Fatalf("generateFromSelectedTags: %v", err)
+		t.Fatalf("generateFromDynamicNodes: %v", err)
 	}
 	doc = parseSBTestDoc(t, string(out))
 	if sbFind(doc, "HK") == nil || sbFind(doc, "Broken") != nil || sbFind(doc, noAvailableNodeName) != nil {

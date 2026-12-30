@@ -966,14 +966,6 @@ func (h *SubscriptionHandler) generateFromAllNodes(ctx context.Context, username
 	return buildSingboxConfigFromNodes(nodes, relayGroups)
 }
 
-// generateFromSelectedTags 按订阅配置的 selected_tags 从节点表实时组装规范的 sing-box 配置。
-func (h *SubscriptionHandler) generateFromSelectedTags(ctx context.Context, username string, subscribeFile storage.SubscribeFile) ([]byte, error) {
-	if len(subscribeFile.SelectedTags) == 0 {
-		return nil, errors.New("订阅未配置标签过滤")
-	}
-	return h.generateFromDynamicNodes(ctx, username, subscribeFile)
-}
-
 // generateFromDynamicNodes 按订阅配置的节点/标签过滤从节点表实时组装规范的 sing-box 配置。
 func (h *SubscriptionHandler) generateFromDynamicNodes(ctx context.Context, username string, subscribeFile storage.SubscribeFile) ([]byte, error) {
 	nodes, relayGroups, err := h.collectSingboxNodesAndRelayGroups(ctx, username, subscribeFile)

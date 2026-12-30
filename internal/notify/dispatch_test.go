@@ -63,7 +63,7 @@ func TestLegacyTelegramUnchanged(t *testing.T) {
 	if ok, reason := New(Config{Enabled: true, BotToken: "t", NotifyLogin: true}).CheckEnabled(EventLogin); ok || reason != ReasonChatIDEmpty {
 		t.Fatalf("got %v %s", ok, reason)
 	}
-	if n := New(Config{BotToken: "t", ChatID: "9", NotifyLogin: true}); n.IsEnabled(EventLogin) {
+	if ok, _ := New(Config{BotToken: "t", ChatID: "9", NotifyLogin: true}).CheckEnabled(EventLogin); ok {
 		t.Fatal("总开关关着不该发")
 	}
 }

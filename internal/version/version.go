@@ -59,12 +59,3 @@ func EffectiveUpdateChannel() string {
 	}
 	return NormalizeUpdateChannel(UpdateChannel)
 }
-
-// ShortCommit returns up to the first 7 characters of Commit.
-func ShortCommit() string {
-	c := strings.TrimSpace(Commit)
-	if len(c) > 7 {
-		return c[:7]
-	}
-	return c
-}

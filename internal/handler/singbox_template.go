@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -53,21 +54,6 @@ func isSingboxTemplateFile(filename string) bool {
 // isSingboxTemplateClientType 判断这次请求能不能套 sing-box 模板。
 func isSingboxTemplateClientType(clientType string) bool {
 	return strings.EqualFold(strings.TrimSpace(clientType), "sing-box")
-}
-
-// looksLikeSingboxTemplate 按内容识别(预览接口只拿得到内容,拿不到文件名)。
-// JSON 写的 Clash 配置也以 { 开头,所以还要看有没有 outbounds、没有 proxy-groups。
-func looksLikeSingboxTemplate(content string) bool {
-	if !strings.HasPrefix(strings.TrimSpace(string(stripJSONComments([]byte(content)))), "{") {
-		return false
-	}
-	root, err := parseSingboxTemplate(content)
-	if err != nil {
-		return false
-	}
-	_, hasOutbounds := root.vals["outbounds"]
-	_, hasGroups := root.vals["proxy-groups"]
-	return hasOutbounds && !hasGroups
 }
 
 // stripJSONComments 去掉 // 与 /* */ 注释,以及对象 / 数组末尾多出来的逗号。
@@ -795,20 +781,6 @@ func validateSingboxTemplateDetailed(content string) *SingboxTemplateValidationR
 	return res
 }
 
-// validateSingboxTemplate 保存模板前的检查，返回第一条错误信息。
-func validateSingboxTemplate(content string) error {
-	res := validateSingboxTemplateDetailed(content)
-	if res.Valid {
-		return nil
-	}
-	for _, d := range res.Diagnostics {
-		if d.Level == "error" {
-			return errors.New(d.Message)
-		}
-	}
-	return errors.New("sing-box 模板校验失败")
-}
-
 var singboxPlaceholderRe = regexp.MustCompile(`^\{[^{}]*\}$`)
 
 func isSingboxPlaceholder(s string) bool {
@@ -1023,9 +995,7 @@ func injectProxiesIntoSingboxTemplate(templateContent string, proxies []map[stri
 		}
 		if singbox.LooksLikeSingboxConfig(p) {
 			cloned := make(map[string]any, len(p))
-			for k, v := range p {
-				cloned[k] = v
-			}
+			maps.Copy(cloned, p)
 			tag, _ := cloned["tag"].(string)
 			if tag == "" {
 				tag, _ = cloned["name"].(string)

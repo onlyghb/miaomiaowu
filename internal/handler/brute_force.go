@@ -50,21 +50,6 @@ func (p *BruteForceProtector) getRepo() *storage.TrafficRepository {
 	return p.repo
 }
 
-// NewBruteForceProtector 用 hardcoded 默认值构造。
-// 加严:24h 窗口内 5 次失败 → 封 24h(同步自 mmw v0.7.3 #89,防订阅 token 枚举)。
-// 启动时若 system_settings 里有自定义阈值,main.go 会改用 NewBruteForceProtectorWithConfig。
-func NewBruteForceProtector() *BruteForceProtector {
-	p := &BruteForceProtector{
-		enabled:       true,
-		maxFailures:   5,
-		window:        24 * time.Hour,
-		blockDuration: 24 * time.Hour,
-		skipLocalIP:   true,
-	}
-	globalBruteForceProtector = p
-	return p
-}
-
 // NewBruteForceProtectorWithConfig 用 system_settings 里读出的自定义阈值构造。
 // windowMinutes / blockMinutes 用分钟为单位,因为前端配置面板按分钟输入更直观。
 func NewBruteForceProtectorWithConfig(enabled bool, maxFailures, windowMinutes, blockMinutes int) *BruteForceProtector {

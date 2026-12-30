@@ -13,7 +13,7 @@ import (
 func TestOperationAuditRecordsAdminMutation(t *testing.T) {
 	repo := relayTestRepo(t)
 	tokens := auth.NewTokenStore(time.Hour)
-	token, _, err := tokens.Issue("admin")
+	token, _, err := tokens.IssueWithTTL("admin", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}

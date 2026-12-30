@@ -158,12 +158,6 @@ const (
 	ReasonNoChannel SkipReason = "no_channel"
 )
 
-// IsEnabled checks whether the given event type should trigger a notification.
-func (n *Notifier) IsEnabled(eventType EventType) bool {
-	ok, _ := n.CheckEnabled(eventType)
-	return ok
-}
-
 // CheckEnabled 返回 (是否启用, 不启用原因)。
 //   - 全局开 + 该事件开关打开 + 至少一个启用的渠道订阅了它:(true, ReasonEnabled)
 //   - 全局关 / 该事件开关 off / 没有渠道接收:(false, 对应 reason)

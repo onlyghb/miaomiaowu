@@ -47,9 +47,6 @@ var ErrNotConfigured = errors.New("backup destination not configured")
 // 但也不能没有上限 —— 卡死的上传会让调度器永远进不到下一轮。
 var httpClient = &http.Client{Timeout: 2 * time.Hour}
 
-// SetHTTPClient 供测试替换。
-func SetHTTPClient(c *http.Client) { httpClient = c }
-
 // backupNamePrefix 是本系统产生的备份文件名前缀。保留策略只动带这个前缀的文件 ——
 // 目标目录/桶可能不是专用的,误删用户自己的东西比少删几份备份严重得多。
 const backupNamePrefix = "miaomiaowu-backup-"

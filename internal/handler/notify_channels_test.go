@@ -175,7 +175,9 @@ func TestNotifyChannelsBuiltinTelegram(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("保存通知设置: %d %s", rec.Code, rec.Body.String())
 	}
-	if n := GetNotifier(); !n.IsEnabled(notify.EventLogin) || n.IsEnabled(notify.EventIPBan) {
+	loginOK, _ := GetNotifier().CheckEnabled(notify.EventLogin)
+	ipBanOK, _ := GetNotifier().CheckEnabled(notify.EventIPBan)
+	if !loginOK || ipBanOK {
 		t.Fatal("保存通知设置后内置渠道的事件订阅应保留")
 	}
 	disabled := false

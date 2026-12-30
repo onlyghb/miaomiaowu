@@ -17,12 +17,10 @@ import (
 // Removed;恢复后自动放回。**不动 enabled 字段**:用户手动禁用和探测自动摘掉是两回事,
 // 混在一起会出现"用户手动禁用的节点因为探测恢复被自动打开"。
 //
-// 订阅侧两条路分别处理:
-//   - 模板订阅 / 聚合订阅每次拉取都从节点表动态生成 —— 直接在节点列表里过滤。
-//   - 静态订阅文件节点写死在文件里 —— 下发时从 YAML 里剔,文件本身不改。
+// 订阅侧在模板订阅 / 聚合订阅每次拉取从节点表动态生成时，通过 filterProbeRemovedNodes
+// 直接在节点列表里过滤不可用节点。
 //
-// 两条路都有同一条保险:不会把一个代理组剔空(mihomo 对空组直接报错起不来),
-// 也不会把全部节点剔光 —— 全挂了等于没信息,照常下发总比给客户端一份空配置强。
+// 保险机制:不会把全部启用节点剔光 —— 全挂了等于没信息,照常下发总比给客户端一份空配置强。
 
 const (
 	// settingNodeProbeRemoveEnabled 「不可用节点自动从订阅移除」开关。默认关。
@@ -91,139 +89,6 @@ func filterProbeRemovedNodes(nodes []storage.Node) []storage.Node {
 		return nodes
 	}
 	return out
-}
-
-// removeProbeDownProxiesFromYAML 从静态订阅的 YAML 根节点里剔掉被摘掉的节点,返回剔掉的个数。
-//
-// 顺序:先算出「文件里有、且被摘掉」的候选;再把会把某个代理组剔空、被别的节点
-// dialer-proxy 引用、或被规则直接引用的名字从候选里拿掉(反复直到稳定);最后
-// 才真正从 proxies 和各组成员里删。收缩后候选若仍等于全部节点则什么都不做。
-func removeProbeDownProxiesFromYAML(rootMap *yaml.Node) int {
-	removedByID := probeRemovedNodes()
-	if len(removedByID) == 0 || rootMap == nil || rootMap.Kind != yaml.MappingNode {
-		return 0
-	}
-	removedNames := make(map[string]bool, len(removedByID))
-	for _, name := range removedByID {
-		if name != "" {
-			removedNames[name] = true
-		}
-	}
-	return removeProxiesByNameFromYAML(rootMap, removedNames)
-}
-
-// removeProxiesByNameFromYAML 实际的剔除逻辑;和探测存储解耦,便于测试。
-func removeProxiesByNameFromYAML(rootMap *yaml.Node, removedNames map[string]bool) int {
-	var proxiesNode, groupsNode, rulesNode *yaml.Node
-	for i := 0; i+1 < len(rootMap.Content); i += 2 {
-		switch rootMap.Content[i].Value {
-		case "proxies":
-			proxiesNode = rootMap.Content[i+1]
-		case "proxy-groups":
-			groupsNode = rootMap.Content[i+1]
-		case "rules":
-			rulesNode = rootMap.Content[i+1]
-		}
-	}
-	if proxiesNode == nil || proxiesNode.Kind != yaml.SequenceNode {
-		return 0
-	}
-
-	// 候选:文件里有、且被摘掉的
-	candidates := make(map[string]bool)
-	total := 0
-	for _, p := range proxiesNode.Content {
-		if p.Kind != yaml.MappingNode {
-			continue
-		}
-		total++
-		if name := yamlMapGet(p, "name"); removedNames[name] {
-			candidates[name] = true
-		}
-	}
-	if len(candidates) == 0 {
-		return 0
-	}
-
-	// 反复收缩候选,直到没有新的"必须保留"
-	for changed := true; changed; {
-		changed = false
-		keep := func(name string) {
-			if candidates[name] {
-				delete(candidates, name)
-				changed = true
-			}
-		}
-		// 代理组不能被剔空
-		if groupsNode != nil && groupsNode.Kind == yaml.SequenceNode {
-			for _, g := range groupsNode.Content {
-				members := yamlMapSeq(g, "proxies")
-				if members == nil || len(members.Content) == 0 {
-					continue
-				}
-				allGone := true
-				for _, m := range members.Content {
-					if !candidates[m.Value] {
-						allGone = false
-						break
-					}
-				}
-				if allGone {
-					for _, m := range members.Content {
-						keep(m.Value)
-					}
-				}
-			}
-		}
-		// 留下的节点若 dialer-proxy 指向候选,候选得留
-		for _, p := range proxiesNode.Content {
-			if p.Kind != yaml.MappingNode || candidates[yamlMapGet(p, "name")] {
-				continue
-			}
-			if dp := yamlMapGet(p, "dialer-proxy"); dp != "" {
-				keep(dp)
-			}
-		}
-		// 规则直接把节点名当策略用的,候选得留
-		if rulesNode != nil && rulesNode.Kind == yaml.SequenceNode {
-			for _, r := range rulesNode.Content {
-				for part := range strings.SplitSeq(r.Value, ",") {
-					keep(strings.TrimSpace(part))
-				}
-			}
-		}
-	}
-	// 收缩完还要剔光全部节点(比如文件里根本没有分组):不动
-	if len(candidates) == 0 || len(candidates) >= total {
-		return 0
-	}
-
-	// 真正删除
-	kept := proxiesNode.Content[:0]
-	for _, p := range proxiesNode.Content {
-		if p.Kind == yaml.MappingNode && candidates[yamlMapGet(p, "name")] {
-			continue
-		}
-		kept = append(kept, p)
-	}
-	proxiesNode.Content = kept
-	if groupsNode != nil && groupsNode.Kind == yaml.SequenceNode {
-		for _, g := range groupsNode.Content {
-			members := yamlMapSeq(g, "proxies")
-			if members == nil {
-				continue
-			}
-			mk := members.Content[:0]
-			for _, m := range members.Content {
-				if candidates[m.Value] {
-					continue
-				}
-				mk = append(mk, m)
-			}
-			members.Content = mk
-		}
-	}
-	return len(candidates)
 }
 
 // yamlMapSeq 取映射节点里 key 对应的序列节点;不存在或不是序列返回 nil。

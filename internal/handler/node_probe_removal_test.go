@@ -1,90 +1,11 @@
 package handler
 
 import (
-	"strings"
 	"testing"
 	"time"
 
-	"gopkg.in/yaml.v3"
-
 	"miaomiaowu/internal/storage"
 )
-
-func parseRootMap(t *testing.T, src string) *yaml.Node {
-	t.Helper()
-	var doc yaml.Node
-	if err := yaml.Unmarshal([]byte(src), &doc); err != nil {
-		t.Fatal(err)
-	}
-	return doc.Content[0]
-}
-
-func dumpYAML(t *testing.T, n *yaml.Node) string {
-	t.Helper()
-	out, err := yaml.Marshal(n)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(out)
-}
-
-func TestRemoveProxiesByNameFromYAML(t *testing.T) {
-	src := `
-proxies:
-  - {name: A, type: ss, server: a, port: 1}
-  - {name: B, type: ss, server: b, port: 1, dialer-proxy: C}
-  - {name: C, type: ss, server: c, port: 1}
-  - {name: D, type: ss, server: d, port: 1}
-proxy-groups:
-  - name: PROXY
-    type: select
-    proxies: [A, B, C, D, DIRECT]
-  - name: ONLY-B
-    type: select
-    proxies: [B]
-rules:
-  - DOMAIN-SUFFIX,x.com,A
-  - MATCH,PROXY
-`
-	root := parseRootMap(t, src)
-	// A 被规则直接引用、B 是 ONLY-B 的唯一成员、C 被留下的 B 用 dialer-proxy 引用:三个都不能剔;
-	// 只有 D 真正被剔掉。
-	n := removeProxiesByNameFromYAML(root, map[string]bool{"A": true, "B": true, "C": true, "D": true})
-	if n != 1 {
-		t.Fatalf("应只剔掉 D,实际剔掉 %d 个", n)
-	}
-	out := dumpYAML(t, root)
-	for _, keep := range []string{"name: A", "name: B", "name: C"} {
-		if !strings.Contains(out, keep) {
-			t.Errorf("%s 不该被剔掉:\n%s", keep, out)
-		}
-	}
-	if strings.Contains(out, "name: D") || !strings.Contains(out, "proxies: [A, B, C, DIRECT]") {
-		t.Errorf("D 应从 proxies 和分组里消失,DIRECT 等非节点成员不受影响:\n%s", out)
-	}
-}
-
-func TestRemoveProxiesByNameFromYAML_NeverEmptiesEverything(t *testing.T) {
-	src := `
-proxies:
-  - {name: A, type: ss, server: a, port: 1}
-  - {name: B, type: ss, server: b, port: 1}
-proxy-groups:
-  - {name: PROXY, type: select, proxies: [A, B]}
-`
-	root := parseRootMap(t, src)
-	if n := removeProxiesByNameFromYAML(root, map[string]bool{"A": true, "B": true}); n != 0 {
-		t.Fatalf("全部节点都不可用时应原样下发,实际剔掉 %d 个", n)
-	}
-	// 只剔一个:分组还剩 B,允许
-	if n := removeProxiesByNameFromYAML(root, map[string]bool{"A": true}); n != 1 {
-		t.Fatalf("应剔掉 A,实际 %d", n)
-	}
-	out := dumpYAML(t, root)
-	if strings.Contains(out, "name: A") || !strings.Contains(out, "name: B") {
-		t.Fatalf("剔除结果不对:\n%s", out)
-	}
-}
 
 func TestFilterProbeRemovedNodes(t *testing.T) {
 	store := NewNodeProbeStore(0)

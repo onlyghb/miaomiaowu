@@ -9,12 +9,12 @@ import (
 func TestTokenStore_RevokeByUsername(t *testing.T) {
 	s := NewTokenStore(time.Hour)
 
-	tok1, _, err := s.Issue("bob")
+	tok1, _, err := s.IssueWithTTL("bob", time.Hour)
 	if err != nil {
 		t.Fatalf("issue: %v", err)
 	}
-	tok2, _, _ := s.Issue("bob")
-	tokAlice, _, _ := s.Issue("alice")
+	tok2, _, _ := s.IssueWithTTL("bob", time.Hour)
+	tokAlice, _, _ := s.IssueWithTTL("alice", time.Hour)
 
 	s.RevokeByUsername("bob")
 

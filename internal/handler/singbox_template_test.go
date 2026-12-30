@@ -388,14 +388,23 @@ func TestValidateSingboxTemplate(t *testing.T) {
 		{"内置 1.14 模板", builtinSingboxTemplate, ""},
 	}
 	for _, c := range cases {
-		err := validateSingboxTemplate(c.content)
+		res := validateSingboxTemplateDetailed(c.content)
 		switch {
-		case c.wantErr == "" && err != nil:
-			t.Errorf("%s: 不该报错,实际 %v", c.name, err)
-		case c.wantErr != "" && err == nil:
+		case c.wantErr == "" && !res.Valid:
+			t.Errorf("%s: 不该报错,实际 %+v", c.name, res.Diagnostics)
+		case c.wantErr != "" && res.Valid:
 			t.Errorf("%s: 应该报错", c.name)
-		case c.wantErr != "" && !strings.Contains(err.Error(), c.wantErr):
-			t.Errorf("%s: 报错里应提到 %q,实际 %v", c.name, c.wantErr, err)
+		case c.wantErr != "":
+			matched := false
+			for _, d := range res.Diagnostics {
+				if d.Level == "error" && strings.Contains(d.Message, c.wantErr) {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				t.Errorf("%s: 报错里应提到 %q,实际 %+v", c.name, c.wantErr, res.Diagnostics)
+			}
 		}
 	}
 }
@@ -460,8 +469,8 @@ func TestRuleTemplatesEnsure_SeedsWithoutOverwriting(t *testing.T) {
 		if strings.Contains(text, `"download_detour"`) {
 			t.Errorf("starter preset %s must not contain deprecated download_detour", e.Name())
 		}
-		if verr := validateSingboxTemplate(text); verr != nil {
-			t.Errorf("starter preset %s failed 1.14 validation: %v", e.Name(), verr)
+		if vres := validateSingboxTemplateDetailed(text); !vres.Valid {
+			t.Errorf("starter preset %s failed 1.14 validation: %+v", e.Name(), vres.Diagnostics)
 		}
 	}
 	if jsonCount == 0 {
@@ -521,20 +530,5 @@ func TestRuleTemplatesHandler_ValidateEndpoint(t *testing.T) {
 	}
 	if badRes.Valid || badRes.DeprecatedCount == 0 {
 		t.Fatalf("expected invalid result with deprecated_count > 0, got %+v", badRes)
-	}
-}
-
-func TestLooksLikeSingboxTemplate(t *testing.T) {
-	if !looksLikeSingboxTemplate(sbTestTemplate) {
-		t.Errorf("sing-box 模板没认出来")
-	}
-	for name, content := range map[string]string{
-		"Clash YAML":    "proxy-groups:\n  - name: a\n",
-		"JSON 写的 Clash": `{"proxies": [], "proxy-groups": [], "outbounds": []}`,
-		"Surge":         "[General]\n[Proxy]\n",
-	} {
-		if looksLikeSingboxTemplate(content) {
-			t.Errorf("%s 被误认成 sing-box 模板", name)
-		}
 	}
 }
