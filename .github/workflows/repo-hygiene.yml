@@ -23,3 +23,18 @@ jobs:
 
       - name: Check tracked files for binaries and oversized files
         run: bash scripts/check-no-binaries.sh
+
+      - name: Enforce single npm frontend lockfile
+        run: |
+          set -euo pipefail
+          if ! git ls-files --error-unmatch miaomiaowu/package-lock.json >/dev/null 2>&1; then
+            echo "ERROR: Required frontend lockfile miaomiaowu/package-lock.json is not tracked in git." >&2
+            exit 1
+          fi
+          disallowed="$(git ls-files | grep -E '(^|/)(pnpm-lock\.yaml|yarn\.lock|bun\.lock|bun\.lockb)$' || true)"
+          if [ -n "$disallowed" ]; then
+            echo "ERROR: Alternate package manager lockfile(s) must not be tracked (use npm with miaomiaowu/package-lock.json):" >&2
+            echo "$disallowed" >&2
+            exit 1
+          fi
+          echo "OK: miaomiaowu/package-lock.json is tracked and no alternate lockfiles are present."

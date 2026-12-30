@@ -5,7 +5,7 @@ Local development, git hooks, and CI verification guide for `miaomiaowu`.
 ## Required Toolchain
 
 - **Go**: `1.26` (`go.mod` pins `go 1.26.0` / `toolchain go1.26.10`)
-- **Node.js**: `20` (with npm)
+- **Node.js**: `20` (with npm; `miaomiaowu/package-lock.json` is the sole supported frontend lockfile — do not commit `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, or `bun.lockb`)
 
 ## Git Hooks Setup
 
@@ -17,10 +17,10 @@ bash scripts/install-hooks.sh
 
 This sets `git config core.hooksPath .githooks` and ensures `.githooks/*` are executable:
 
-- `.githooks/pre-commit`: Checks staged files only before committing:
+- `.githooks/pre-commit`: Checks exact staged index contents before committing (exporting the Git index into a temporary directory via `git checkout-index --all` and cleaning it up on exit so unstaged working-tree edits never leak into checks):
   - Runs `scripts/check-no-binaries.sh --staged` to block compiled binaries or oversized files.
-  - Runs `gofmt -l` on staged `.go` files and `go vet` on affected Go packages (creating a temporary `internal/web/dist/.pre-commit-placeholder` if `internal/web/dist` is empty/missing so `//go:embed dist/*` in `internal/web/handler.go` succeeds, then cleaning it up on exit).
-  - Runs `npx eslint` on staged `.ts`/`.tsx` files and `npx prettier --check` on staged files inside `miaomiaowu/`.
+  - Runs `gofmt -l` on staged non-deleted `.go` files and `go vet` on affected existing Go packages inside the staged snapshot (creating a temporary `internal/web/dist/.pre-commit-placeholder` inside the snapshot directory without touching the working tree so `//go:embed dist/*` in `internal/web/handler.go` succeeds).
+  - Reuses `miaomiaowu/node_modules` via symlink inside the staged snapshot and runs `npx eslint --no-warn-ignored` on staged non-deleted `.ts`/`.tsx` files, `npx prettier --check --ignore-unknown` on staged non-deleted files inside `miaomiaowu/`, TypeScript project checks (`npx tsc --noEmit -p tsconfig.app.json` and `npx tsc --noEmit -p tsconfig.node.json`), and `npx knip` whenever frontend files are staged (including staged deletions).
 - `.githooks/post-commit`: Does **not** trigger releases automatically; prints a reminder to run `bash scripts/release.sh` manually if a commit message contains `[release]`.
 
 ## Important Build Order Requirement
@@ -28,6 +28,8 @@ This sets `git config core.hooksPath .githooks` and ensures `.githooks/*` are ex
 `internal/web/handler.go` embeds `internal/web/dist` at compile time via `//go:embed dist/*`. Because `internal/web/dist` is excluded by `.gitignore`, **you must run the frontend build (`npm run build` in `miaomiaowu/`) before running `go vet`, `go test`, or `go build`** on a fresh checkout.
 
 ## Frontend Verification (`miaomiaowu/`)
+
+`npm` with `miaomiaowu/package-lock.json` is the sole supported frontend package manager and lockfile. Do not use or commit `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, or `bun.lockb`.
 
 The shared reusable workflow `.github/workflows/_verify.yml` (called by `.github/workflows/ci.yml`, `.github/workflows/build.yml`, and `.github/workflows/docker-ghcr.yml`) enforces all frontend and Go quality checks as blocking gates. Run these commands from the `miaomiaowu/` directory to match `.github/workflows/_verify.yml`:
 
@@ -42,6 +44,12 @@ npm run build
 
 - Auto-format frontend files with `npm run format`.
 - `npm run build` runs TypeScript compilation (`tsc -b`), bundles the Vite app into `../internal/web/dist`, and injects site config.
+- To verify repository hygiene and single-lockfile compliance locally (matching `.github/workflows/repo-hygiene.yml`), run from the repository root:
+
+```bash
+bash scripts/check-no-binaries.sh
+git ls-files --error-unmatch miaomiaowu/package-lock.json >/dev/null && ! git ls-files | grep -Eq '(^|/)(pnpm-lock\.yaml|yarn\.lock|bun\.lock|bun\.lockb)$'
+```
 
 ## Go Verification (repository root)
 
@@ -98,5 +106,5 @@ bash scripts/release.sh
 When modifying shell scripts (`scripts/release.sh`, `.githooks/*`, `install.sh`, `quick-install.sh`), also run shell syntax checks:
 
 ```bash
-bash -n scripts/release.sh .githooks/post-commit install.sh quick-install.sh
+bash -n scripts/release.sh .githooks/pre-commit .githooks/post-commit install.sh quick-install.sh
 ```
