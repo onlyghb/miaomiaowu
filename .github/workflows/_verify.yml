@@ -2,6 +2,12 @@ name: Verify
 
 on:
   workflow_call:
+    inputs:
+      upload_frontend_dist:
+        description: Upload compiled internal/web/dist as a workflow artifact
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -67,3 +73,12 @@ jobs:
 
       - name: Go build
         run: go build ./cmd/server
+
+      - name: Upload frontend dist artifact
+        if: inputs.upload_frontend_dist
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: frontend-dist
+          path: internal/web/dist
+          if-no-files-found: error
+          retention-days: 1
