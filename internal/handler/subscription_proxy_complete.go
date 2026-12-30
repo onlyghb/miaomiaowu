@@ -13,7 +13,7 @@ import (
 // 订阅里只要有一个这样的条目,mihomo 就整份配置拒绝加载(「proxy N: missing type」),
 // 用户一个节点都用不了 —— 所以发出前一律拦下,宁可少这一个节点。
 //
-// 实际来源:库里 clash_config 本身就是残缺的(例如导入时解析失败只剩 `{}`、或手动编辑配置时删掉了
+// 实际来源:库里节点配置本身就是残缺的(例如导入时解析失败只剩 `{}`、或手动编辑配置时删掉了
 // 必填字段),订阅生成再往里写节点名,就得到只有 name 的「半个节点」。
 //
 // 端口跳跃的节点可以没有 port:hysteria2 用 ports、mieru 用 port-range。
@@ -130,7 +130,7 @@ func dropIncompleteProxiesFromYAML(rootMap *yaml.Node) int {
 	}
 	if filled || len(kept) == 0 {
 		var placeholder yaml.Node
-		if err := placeholder.Encode(noAvailableNodeProxy()); err == nil {
+		if err := placeholder.Encode(noAvailableNodeClashProxy()); err == nil {
 			kept = append(kept, &placeholder)
 		}
 	}

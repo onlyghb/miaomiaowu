@@ -153,7 +153,8 @@ type Node struct {
 	NodeName          string
 	Protocol          string
 	ParsedConfig      string
-	ClashConfig       string
+	SingboxConfig     string
+	ResourceKind      string // "outbound" or "endpoint"
 	Enabled           bool
 	Tag               string   // 向后兼容，等于 Tags[0]
 	Tags              []string // 多标签支持
@@ -555,7 +556,8 @@ CREATE TABLE IF NOT EXISTS nodes (
     node_name TEXT NOT NULL,
     protocol TEXT NOT NULL,
     parsed_config TEXT NOT NULL,
-    clash_config TEXT NOT NULL,
+    singbox_config TEXT NOT NULL DEFAULT '{}',
+    resource_kind TEXT NOT NULL DEFAULT 'outbound',
     enabled INTEGER NOT NULL DEFAULT 1,
     tag TEXT NOT NULL DEFAULT '手动输入',
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -568,6 +570,13 @@ CREATE INDEX IF NOT EXISTS idx_nodes_enabled ON nodes(enabled);
 
 	if _, err := r.db.Exec(nodesSchema); err != nil {
 		return fmt.Errorf("migrate nodes: %w", err)
+	}
+
+	if err := r.ensureTableColumn("nodes", "singbox_config", "TEXT NOT NULL DEFAULT '{}'"); err != nil {
+		return err
+	}
+	if err := r.ensureTableColumn("nodes", "resource_kind", "TEXT NOT NULL DEFAULT 'outbound'"); err != nil {
+		return err
 	}
 
 	// Add tag column to existing nodes table if it doesn't exist
@@ -592,8 +601,10 @@ CREATE INDEX IF NOT EXISTS idx_nodes_enabled ON nodes(enabled);
 		return err
 	}
 
-	// Migrate legacy chain proxy nodes: extract dialer-proxy from clash_config into chain_proxy_node_id
-	r.migrateChainProxyNodes()
+	// One-time idempotent migration from legacy clash_config to canonical singbox_config + resource_kind
+	if err := r.migrateNodesClashToSingbox(); err != nil {
+		return fmt.Errorf("migrate legacy clash_config to singbox_config: %w", err)
+	}
 
 	if err := r.ensureTableColumn("nodes", "relay_group_name", "TEXT"); err != nil {
 		return err

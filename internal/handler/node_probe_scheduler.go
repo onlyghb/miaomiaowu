@@ -14,32 +14,22 @@ import (
 	"miaomiaowu/internal/storage"
 )
 
-// 外部节点连通性探测:周期性用 mihomo 真连一次每个「已勾选探测」的外部节点,
+// 外部节点连通性探测:周期性用内嵌 sing-box 1.14 内核真连一次每个「已勾选探测」的外部节点,
 // 记录延迟与成败。
 //
 // 与 TCPing 的区别:那个只拨 server:port,只能看出端口通不通,握手失败、证书不对、
 // 密码错、被 QoS 限速一概看不出来。这里是**完整握手 + 真实请求**,拨的是节点本身
-// 能不能用。代价是每个节点要起一个 mihomo 进程,所以只跑用户勾选的那些,并且限流。
+// 能不能用。每个探测实例使用独立的本地随机回环端口,可安全并发执行。
 
 const (
 	// nodeProbeInterval 探测周期。
 	nodeProbeInterval = 5 * time.Minute
-	// nodeProbeConcurrency 只能是 1。
-	//
-	// speedtest.RunNodeTest 用固定的 mixedPort(17900)起 mihomo,因此内部有一把全局
-	// 串行锁 —— 真实并发能力就是 1。把这里开成 3 不但没用,还会**制造超时**:
-	// 三个协程同时进 probeOne 各自开始计 20 秒,然后在锁上排队;头一个若是拨不通的
-	// 节点要占满 20 秒,后两个还没轮到就已经超时,被记成"不通"。
-	// 真机上就是这么被坑的:两个节点(一好一坏)一起探测 → 通 0 / 不通 2;
-	// 单独探好的那个 → 1.5 秒通过。
-	//
-	// 代价:整轮是串行的。挂掉的节点在首次 204 请求 3 秒超时后就判不通(见下面两个常量),
-	// 一轮 5 分钟能消化约 80 个挂掉的节点。节点更多时下一次 tick 会被丢掉,相当于自动降频,不会堆积。
-	nodeProbeConcurrency = 1
+	// nodeProbeConcurrency 并发探测数。内嵌 sing-box 为每次探测分配独立本地回环端口,无端口冲突。
+	nodeProbeConcurrency = 4
 	// nodeProbeLatencyTimeout 单次真连请求(Cloudflare 204)的超时。真能用的节点 3 秒内一定有响应;
 	// 挂掉的节点首个采样超时即判不通,不再重试剩余采样。
 	nodeProbeLatencyTimeout = 3 * time.Second
-	// nodeProbePerNodeTimeout 单个节点的总上限,只是兜底:覆盖 mihomo 进程启动 + 最多 3 次采样。
+	// nodeProbePerNodeTimeout 单个节点的总上限,只是兜底:覆盖 sing-box 启动 + 最多 3 次采样。
 	// 正常情况下挂掉的节点 3 秒多就返回,到不了这里。
 	nodeProbePerNodeTimeout = 12 * time.Second
 	// nodeProbeFailK 连续几次失败才判定不可用并告警。单次失败多半是这一刻的抖动。
@@ -215,23 +205,19 @@ func (s *NodeProbeScheduler) probeOne(ctx context.Context, t storage.ProbeTarget
 	if testerID > 0 && s.tester != nil {
 		// latencyOnly=true:定时任务只测连通性和延迟,不跑吞吐 ——
 		// 每个节点每 5 分钟下几十 MB,用户的流量和节点的带宽都遭不住。
-		res, err := s.tester.Dispatch(probeCtx, testerID, t.ClashConfig, 0, "", 1, true)
+		res, err := s.tester.Dispatch(probeCtx, testerID, t.SingboxConfig, 0, "", 1, true)
 		if err == nil {
 			return res.LatencyMs, res.LatencyMs > 0, "tester#" + strconv.FormatInt(testerID, 10)
 		}
 		log.Printf("[NodeProbe] 测速端 %d 探测节点 %q 失败,回退主控本机: %v", testerID, t.NodeName, err)
 	}
 
-	bin, err := speedtest.EnsureMihomo(probeCtx)
-	if err != nil {
-		log.Printf("[NodeProbe] 主控本机没有可用的 mihomo,跳过节点 %q: %v", t.NodeName, err)
-		return 0, false, "master(mihomo 缺失)"
-	}
-	res, err := speedtest.RunNodeTest(probeCtx, bin, t.ClashConfig, speedtest.Options{
+	res, err := speedtest.RunNodeTest(probeCtx, t.SingboxConfig, speedtest.Options{
 		LatencyOnly:    true,
 		LatencyTimeout: nodeProbeLatencyTimeout,
 		SkipEgressIP:   true,
 		FailFast:       true,
+		ResourceKind:   t.ResourceKind,
 	})
 	if err != nil {
 		return 0, false, "master"

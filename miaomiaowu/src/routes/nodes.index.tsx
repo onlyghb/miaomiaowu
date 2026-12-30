@@ -141,7 +141,7 @@ import {
 import { SpeedTestDialog } from '@/components/speedtest-dialog'
 import { Twemoji } from '@/components/twemoji'
 
-const CLASH_DRAFT_KEY_PREFIX = 'mmw_clash_config_draft_'
+const SINGBOX_DRAFT_KEY_PREFIX = 'mmw_singbox_config_draft_'
 
 export const Route = createFileRoute('/nodes/')({
   validateSearch: (search: Record<string, unknown>) => ({
@@ -157,7 +157,7 @@ export const Route = createFileRoute('/nodes/')({
 })
 
 function getNodeUri(node: ParsedNode): string {
-  const config = JSON.parse(node.clash_config)
+  const config = JSON.parse(node.singbox_config)
   const uri = URI_Producer().produce(config)
   if (!uri) {
     throw new Error(`不支持将 ${config.type} 节点转换为 URI`)
@@ -184,7 +184,7 @@ function reorderProxyConfig(config: ClashProxy): ClashProxy {
   if (!config || typeof config !== 'object') return config
 
   const ordered: any = {}
-  const priorityKeys = ['name', 'type', 'server', 'port']
+  const priorityKeys = ['tag', 'name', 'type', 'server', 'server_port', 'port']
 
   // 先添加优先字段
   for (const key of priorityKeys) {
@@ -1119,6 +1119,26 @@ function NodesPage() {
     }
   }
 
+  const updateSingboxConfigTag = (
+    config: string | null | undefined,
+    tag: string
+  ) => {
+    if (!config) return config
+    try {
+      const parsed = JSON.parse(config)
+      if (parsed && typeof parsed === 'object') {
+        if ('tag' in parsed || !('name' in parsed)) {
+          parsed.tag = tag
+        } else {
+          parsed.name = tag
+        }
+      }
+      return JSON.stringify(parsed)
+    } catch {
+      return config
+    }
+  }
+
   const updateNodeNameMutation = useMutation({
     mutationFn: async ({ id, name }: { id: number; name: string }) => {
       const target = savedNodes.find((n) => n.id === id)
@@ -1126,13 +1146,17 @@ function NodesPage() {
         throw new Error('未找到节点?')
       }
       const updatedParsedConfig = updateConfigName(target.parsed_config, name)
-      const updatedClashConfig = updateConfigName(target.clash_config, name)
+      const updatedSingboxConfig = updateSingboxConfigTag(
+        target.singbox_config,
+        name
+      )
       const response = await api.put(`/api/admin/nodes/${id}`, {
         raw_url: target.raw_url,
         node_name: name,
         protocol: target.protocol,
         parsed_config: updatedParsedConfig,
-        clash_config: updatedClashConfig,
+        singbox_config: updatedSingboxConfig,
+        resource_kind: target.resource_kind,
         enabled: target.enabled,
         tag: target.tag,
         tags: target.tags || [target.tag],
@@ -1204,36 +1228,36 @@ function NodesPage() {
     },
   })
 
-  // 更新节点 Clash 配置
+  // 更新节点 sing-box 配置
   const updateClashConfigMutation = useMutation({
     mutationFn: async (payload: { nodeId: number; clashConfig: string }) => {
       const response = await api.put(
         `/api/admin/nodes/${payload.nodeId}/config`,
         {
-          clash_config: payload.clashConfig,
+          singbox_config: payload.clashConfig,
         }
       )
       return response.data
     },
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['nodes'] })
-      toast.success('Clash 配置已更新')
-      localStorage.removeItem(CLASH_DRAFT_KEY_PREFIX + variables.nodeId)
+      toast.success('节点配置已更新')
+      localStorage.removeItem(SINGBOX_DRAFT_KEY_PREFIX + variables.nodeId)
       setClashDialogOpen(false)
       // 状态清理会在 onOpenChange 中自动处理
     },
     onError: (error: any) => {
-      toast.error(error.response?.data?.error || 'Clash 配置更新失败')
+      toast.error(error.response?.data?.error || '节点配置更新失败')
     },
   })
 
-  // 处理 Clash 配置编辑（支持已保存节点和临时节点）
+  // 处理节点配置编辑（支持已保存节点和临时节点）
   const handleEditClashConfig = useCallback((node: ParsedNode | TempNode) => {
-    // 对于已保存节点，使用 clash_config 字段
+    // 对于已保存节点，使用 singbox_config 字段
     // 对于临时节点，使用 clash 对象
     const clashConfig =
-      'clash_config' in node
-        ? node.clash_config
+      'singbox_config' in node
+        ? node.singbox_config
         : node.clash
           ? JSON.stringify(node.clash)
           : null
@@ -1265,7 +1289,7 @@ function NodesPage() {
 
     // Check for local draft
     if (nodeId !== -1) {
-      const draftJson = localStorage.getItem(CLASH_DRAFT_KEY_PREFIX + nodeId)
+      const draftJson = localStorage.getItem(SINGBOX_DRAFT_KEY_PREFIX + nodeId)
       if (draftJson) {
         try {
           const draft = JSON.parse(draftJson)
@@ -1273,10 +1297,10 @@ function NodesPage() {
             pendingClashDraftRef.current = draft
             setIsClashDraftRecoveryOpen(true)
           } else {
-            localStorage.removeItem(CLASH_DRAFT_KEY_PREFIX + nodeId)
+            localStorage.removeItem(SINGBOX_DRAFT_KEY_PREFIX + nodeId)
           }
         } catch {
-          localStorage.removeItem(CLASH_DRAFT_KEY_PREFIX + nodeId)
+          localStorage.removeItem(SINGBOX_DRAFT_KEY_PREFIX + nodeId)
         }
       }
     }
@@ -1380,7 +1404,7 @@ function NodesPage() {
       return
     if (editingClashConfig.config === clashConfigOriginalRef.current) return
     localStorage.setItem(
-      CLASH_DRAFT_KEY_PREFIX + editingClashConfig.nodeId,
+      SINGBOX_DRAFT_KEY_PREFIX + editingClashConfig.nodeId,
       JSON.stringify({
         nodeId: editingClashConfig.nodeId,
         config: editingClashConfig.config,
@@ -1411,7 +1435,7 @@ function NodesPage() {
   const handleDiscardClashDraft = () => {
     if (editingClashConfig) {
       localStorage.removeItem(
-        CLASH_DRAFT_KEY_PREFIX + editingClashConfig.nodeId
+        SINGBOX_DRAFT_KEY_PREFIX + editingClashConfig.nodeId
       )
     }
     setIsClashDraftRecoveryOpen(false)
@@ -1454,7 +1478,7 @@ function NodesPage() {
 
   // 复制 URI 到剪贴板
   const handleCopyUri = useCallback(async (node: ParsedNode) => {
-    if (!node.clash_config) return
+    if (!node.singbox_config) return
 
     try {
       const uri = getNodeUri(node)
@@ -1735,7 +1759,7 @@ function NodesPage() {
         parsed_config: n.parsed
           ? JSON.stringify(cloneProxyWithName(n.parsed, n.name))
           : '',
-        clash_config: n.clash
+        singbox_config: n.clash
           ? JSON.stringify(cloneProxyWithName(n.clash, n.name))
           : '',
         enabled: n.enabled,
@@ -1824,7 +1848,8 @@ function NodesPage() {
         node_name: node.node_name,
         protocol: node.protocol,
         parsed_config: node.parsed_config,
-        clash_config: node.clash_config,
+        singbox_config: node.singbox_config,
+        resource_kind: node.resource_kind,
         enabled: node.enabled,
         tag: tags[0] || '',
         tags,
@@ -1876,7 +1901,8 @@ function NodesPage() {
           node_name: node.node_name,
           protocol: node.protocol,
           parsed_config: node.parsed_config,
-          clash_config: node.clash_config,
+          singbox_config: node.singbox_config,
+          resource_kind: node.resource_kind,
           enabled: node.enabled,
           tag: newTags[0],
           tags: newTags,
@@ -1952,17 +1978,18 @@ function NodesPage() {
       toast.error(error.response?.data?.error || '批量关闭证书验证失败'),
   })
 
-  // 选中节点里 clash 配置为 vless 且带 reality-opts 的(REALITY 参数批量配置的候选)
+  // 选中节点里配置为 vless 且带 REALITY 的(REALITY 参数批量配置的候选)
   const realityCandidates = useMemo(
     () =>
       (savedNodes as ParsedNode[]).filter((n) => {
         if (!selectedNodeIds.has(n.id)) return false
         try {
-          const cfg = JSON.parse(n.clash_config)
+          const cfg = JSON.parse(n.singbox_config)
           return (
             cfg?.type?.toLowerCase() === 'vless' &&
-            !!cfg['reality-opts'] &&
-            typeof cfg['reality-opts'] === 'object'
+            (Boolean(cfg?.tls?.reality?.enabled) ||
+              (!!cfg['reality-opts'] &&
+                typeof cfg['reality-opts'] === 'object'))
           )
         } catch {
           return false
@@ -2074,8 +2101,8 @@ function NodesPage() {
             node.parsed_config,
             newName
           )
-          const updatedClashConfig = updateConfigName(
-            node.clash_config,
+          const updatedSingboxConfig = updateSingboxConfigTag(
+            node.singbox_config,
             newName
           )
 
@@ -2084,7 +2111,8 @@ function NodesPage() {
             node_name: newName,
             protocol: node.protocol,
             parsed_config: updatedParsedConfig,
-            clash_config: updatedClashConfig,
+            singbox_config: updatedSingboxConfig,
+            resource_kind: node.resource_kind,
             enabled: node.enabled,
             tag: node.tag,
             tags: node.tags || [node.tag],
@@ -2180,14 +2208,18 @@ function NodesPage() {
           node.parsed_config,
           newName
         )
-        const updatedClashConfig = updateConfigName(node.clash_config, newName)
+        const updatedSingboxConfig = updateSingboxConfigTag(
+          node.singbox_config,
+          newName
+        )
 
         await api.put(`/api/admin/nodes/${nodeId}`, {
           raw_url: node.raw_url,
           node_name: newName,
           protocol: node.protocol,
           parsed_config: updatedParsedConfig,
-          clash_config: updatedClashConfig,
+          singbox_config: updatedSingboxConfig,
+          resource_kind: node.resource_kind,
           enabled: node.enabled,
           tag: node.tag,
           tags: node.tags || [node.tag],
@@ -2219,14 +2251,18 @@ function NodesPage() {
           node.parsed_config,
           newName
         )
-        const updatedClashConfig = updateConfigName(node.clash_config, newName)
+        const updatedSingboxConfig = updateSingboxConfigTag(
+          node.singbox_config,
+          newName
+        )
 
         await api.put(`/api/admin/nodes/${nodeId}`, {
           raw_url: node.raw_url,
           node_name: newName,
           protocol: node.protocol,
           parsed_config: updatedParsedConfig,
-          clash_config: updatedClashConfig,
+          singbox_config: updatedSingboxConfig,
+          resource_kind: node.resource_kind,
           enabled: node.enabled,
           tag: node.tag,
           tags: node.tags || [node.tag],
@@ -2312,7 +2348,7 @@ function NodesPage() {
         const proxies = nodesData
           .map((node) => {
             try {
-              return JSON.parse(node.clash_config)
+              return JSON.parse(node.singbox_config)
             } catch {
               return null
             }
@@ -2372,10 +2408,10 @@ function NodesPage() {
       sourceNode: ParsedNode
       targetNode: ParsedNode
     }) => {
-      // 解析源节点的 clash 配置
-      let sourceClashConfig: ClashProxy
+      // 解析源节点的 sing-box 配置
+      let sourceSingboxConfig: Record<string, any>
       try {
-        sourceClashConfig = JSON.parse(sourceNode.clash_config)
+        sourceSingboxConfig = JSON.parse(sourceNode.singbox_config)
       } catch (e) {
         throw new Error('源节点配置解析失败')
       }
@@ -2383,10 +2419,12 @@ function NodesPage() {
       // 创建新的节点名称：源节点名称 | 目标节点名称
       const newNodeName = `${sourceNode.node_name} | ${targetNode.node_name}`
 
-      // 不再在 clash_config 中设置 dialer-proxy，通过 chain_proxy_node_id 在订阅生成时动态注入
-      const newClashConfig = {
-        ...sourceClashConfig,
-        name: newNodeName,
+      // 不再在 singbox_config 中设置 detour，通过 chain_proxy_node_id 在订阅生成时动态注入
+      const newSingboxConfig = {
+        ...sourceSingboxConfig,
+        ...('tag' in sourceSingboxConfig || !('name' in sourceSingboxConfig)
+          ? { tag: newNodeName }
+          : { name: newNodeName }),
       }
 
       // 创建新节点
@@ -2394,8 +2432,9 @@ function NodesPage() {
         raw_url: sourceNode.raw_url,
         node_name: newNodeName,
         protocol: `${sourceNode.protocol}⇋${targetNode.protocol}`,
-        parsed_config: JSON.stringify(newClashConfig),
-        clash_config: JSON.stringify(newClashConfig),
+        parsed_config: JSON.stringify(newSingboxConfig),
+        singbox_config: JSON.stringify(newSingboxConfig),
+        resource_kind: sourceNode.resource_kind,
         enabled: true,
         tag: '链式代理',
         tags: ['链式代理'],
@@ -2916,7 +2955,7 @@ function NodesPage() {
       let clash: ClashProxy | null = null
       try {
         if (n.parsed_config) parsed = JSON.parse(n.parsed_config)
-        if (n.clash_config) clash = JSON.parse(n.clash_config)
+        if (n.singbox_config) clash = JSON.parse(n.singbox_config)
       } catch (e) {
         // 解析失败，保持 null
       }
@@ -6074,10 +6113,9 @@ vless://uuid@example.com:443?type=ws&security=tls&path=/websocket#VLESS节点
             {realityCandidates.map((node) => {
               let mlkem = false
               try {
+                const parsed = JSON.parse(node.singbox_config)
                 mlkem =
-                  JSON.parse(node.clash_config)?.['reality-opts']?.[
-                    'support-x25519mlkem768'
-                  ] === true
+                  parsed?.['reality-opts']?.['support-x25519mlkem768'] === true
               } catch {
                 // 候选已按可解析过滤,这里只做兜底
               }

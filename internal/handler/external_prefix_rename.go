@@ -2,11 +2,11 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strings"
 
 	"miaomiaowu/internal/logger"
+	"miaomiaowu/internal/singbox"
 	"miaomiaowu/internal/storage"
 )
 
@@ -50,8 +50,8 @@ func renameExternalSubscriptionNodePrefixes(ctx context.Context, repo *storage.T
 		if oldName != group.newName {
 			node := group.keeper
 			node.NodeName = group.newName
-			node.ClashConfig = rewriteProxyConfigName(node.ClashConfig, group.newName)
-			node.ParsedConfig = rewriteProxyConfigName(node.ParsedConfig, group.newName)
+			node.SingboxConfig = singbox.RewriteTag(node.SingboxConfig, group.newName)
+			node.ParsedConfig = singbox.RewriteTag(node.ParsedConfig, group.newName)
 			if _, err := repo.UpdateNode(ctx, node); err != nil {
 				logger.Info("[外部订阅前缀] 立即重命名节点失败", "node_name", oldName, "new_name", group.newName, "id", node.ID, "error", err)
 				failed = true
@@ -211,17 +211,5 @@ func lookupManagedOriginal(localName string, originals map[string]struct{}, appl
 }
 
 func rewriteProxyConfigName(raw, name string) string {
-	if strings.TrimSpace(raw) == "" {
-		return raw
-	}
-	var cfg map[string]any
-	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
-		return raw
-	}
-	cfg["name"] = name
-	updated, err := json.Marshal(cfg)
-	if err != nil {
-		return raw
-	}
-	return string(updated)
+	return singbox.RewriteTag(raw, name)
 }

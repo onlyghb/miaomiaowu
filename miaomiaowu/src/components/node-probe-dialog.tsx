@@ -22,8 +22,8 @@ import { Switch } from '@/components/ui/switch'
  * 节点探测面板。
  *
  * 和「TCPing 测试」不是一回事:TCPing 只拨 server:port,握手失败、证书不对、密码错、
- * 被 QoS 掐了一概看不出来。这里是用 mihomo 走完整协议真连一次,拨的是节点本身能不能用。
- * 代价是每个节点要起一个进程,所以只跑用户勾选的那些。
+ * 被 QoS 掐了一概看不出来。这里是用内嵌 sing-box 核心走完整协议真连一次,拨的是节点本身能不能用。
+ * 代价是每个节点要建立完整连接,所以只跑用户勾选的那些。
  *
  * 列出全部节点由用户勾选:本项目的节点都是导入来的,没有「自建服务器」那一类。
  */
@@ -213,7 +213,7 @@ export function NodeProbePanel({ active = true }: { active?: boolean }) {
   return (
     <div className='space-y-4'>
       <p className='text-muted-foreground text-sm'>
-        {`用 mihomo 走完整协议定时真连一次,测出连通性与真实延迟。每 ${intervalMin} 分钟一轮,只跑勾选的节点。`}
+        {`用内嵌 sing-box 核心走完整协议定时真连一次,测出连通性与真实延迟。每 ${intervalMin} 分钟一轮,只跑勾选的节点。`}
       </p>
       <div className='space-y-4'>
         <div className='bg-muted/40 space-y-3 rounded-lg border p-3'>

@@ -77,7 +77,7 @@ func TestParseFetchedSubscriptionContent(t *testing.T) {
 }
 
 func TestFetchSubscriptionDetectsBase64URIWithDefaultClashUA(t *testing.T) {
-	const uriList = "ss://YWVzLTI1Ni1nY206cGFzcw==@1.2.3.4:8388#test"
+	const uriList = "trojan://pass@1.2.3.4:443?sni=example.com#test"
 	encodedURIList := base64.StdEncoding.EncodeToString([]byte(uriList))
 	receivedUA := make(chan string, 1)
 
@@ -112,7 +112,8 @@ func TestFetchSubscriptionDetectsBase64URIWithDefaultClashUA(t *testing.T) {
 	if response.Count != 1 || len(response.Proxies) != 1 {
 		t.Fatalf("response proxies=%d count=%d, want one proxy", len(response.Proxies), response.Count)
 	}
-	if got := response.Proxies[0]["skip-cert-verify"]; got != true {
-		t.Fatalf("skip-cert-verify = %v, want true", got)
+	tlsMap, _ := response.Proxies[0]["tls"].(map[string]any)
+	if got := tlsMap["insecure"]; got != true {
+		t.Fatalf("tls.insecure = %v, want true (proxy=%#v)", got, response.Proxies[0])
 	}
 }

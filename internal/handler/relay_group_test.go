@@ -23,7 +23,7 @@ func buildRelayData(nodes []storage.Node, tagFilter map[string]bool) (rootProxie
 
 	buildProxyConfig := func(node storage.Node) (map[string]any, bool) {
 		var pc map[string]any
-		if err := json.Unmarshal([]byte(node.ClashConfig), &pc); err != nil {
+		if err := json.Unmarshal([]byte(node.SingboxConfig), &pc); err != nil {
 			return nil, false
 		}
 		pc["name"] = node.NodeName
@@ -107,25 +107,25 @@ func TestRelayGroup_UnderlyingNodeBackfilled(t *testing.T) {
 		{
 			ID:                1,
 			NodeName:          "Source",
-			ClashConfig:       `{"name":"Source","type":"vmess","server":"s.example.com","port":443}`,
+			SingboxConfig:     `{"name":"Source","type":"vmess","server":"s.example.com","port":443}`,
 			Enabled:           true,
 			Tags:              []string{"个人"},
 			RelayGroupName:    "中转HK",
 			RelayGroupNodeIDs: []int64{2, 3},
 		},
 		{
-			ID:          2,
-			NodeName:    "Member-A",
-			ClashConfig: `{"name":"Member-A","type":"trojan","server":"a.example.com","port":443}`,
-			Enabled:     true,
-			Tags:        []string{"中转"},
+			ID:            2,
+			NodeName:      "Member-A",
+			SingboxConfig: `{"name":"Member-A","type":"trojan","server":"a.example.com","port":443}`,
+			Enabled:       true,
+			Tags:          []string{"中转"},
 		},
 		{
-			ID:          3,
-			NodeName:    "Member-B",
-			ClashConfig: `{"name":"Member-B","type":"trojan","server":"b.example.com","port":443}`,
-			Enabled:     true,
-			Tags:        []string{"中转"},
+			ID:            3,
+			NodeName:      "Member-B",
+			SingboxConfig: `{"name":"Member-B","type":"trojan","server":"b.example.com","port":443}`,
+			Enabled:       true,
+			Tags:          []string{"中转"},
 		},
 	}
 
@@ -161,25 +161,25 @@ func TestRelayGroup_DisabledMemberDropped(t *testing.T) {
 		{
 			ID:                1,
 			NodeName:          "Source",
-			ClashConfig:       `{"name":"Source","type":"vmess","server":"s.example.com","port":443}`,
+			SingboxConfig:     `{"name":"Source","type":"vmess","server":"s.example.com","port":443}`,
 			Enabled:           true,
 			Tags:              []string{"个人"},
 			RelayGroupName:    "中转HK",
 			RelayGroupNodeIDs: []int64{2, 3, 999},
 		},
 		{
-			ID:          2,
-			NodeName:    "Member-A",
-			ClashConfig: `{"name":"Member-A","type":"trojan","server":"a.example.com","port":443}`,
-			Enabled:     true,
-			Tags:        []string{"中转"},
+			ID:            2,
+			NodeName:      "Member-A",
+			SingboxConfig: `{"name":"Member-A","type":"trojan","server":"a.example.com","port":443}`,
+			Enabled:       true,
+			Tags:          []string{"中转"},
 		},
 		{
-			ID:          3,
-			NodeName:    "Member-Disabled",
-			ClashConfig: `{"name":"Member-Disabled","type":"trojan","server":"b.example.com","port":443}`,
-			Enabled:     false,
-			Tags:        []string{"中转"},
+			ID:            3,
+			NodeName:      "Member-Disabled",
+			SingboxConfig: `{"name":"Member-Disabled","type":"trojan","server":"b.example.com","port":443}`,
+			Enabled:       false,
+			Tags:          []string{"中转"},
 		},
 	}
 
@@ -204,18 +204,18 @@ func TestRelayGroup_MemberAlreadyInProxies_NoDuplicate(t *testing.T) {
 		{
 			ID:                1,
 			NodeName:          "Source",
-			ClashConfig:       `{"name":"Source","type":"vmess","server":"s.example.com","port":443}`,
+			SingboxConfig:     `{"name":"Source","type":"vmess","server":"s.example.com","port":443}`,
 			Enabled:           true,
 			Tags:              []string{"个人"},
 			RelayGroupName:    "中转HK",
 			RelayGroupNodeIDs: []int64{2},
 		},
 		{
-			ID:          2,
-			NodeName:    "Member-A",
-			ClashConfig: `{"name":"Member-A","type":"trojan","server":"a.example.com","port":443}`,
-			Enabled:     true,
-			Tags:        []string{"个人"}, // also selected → already in main proxies
+			ID:            2,
+			NodeName:      "Member-A",
+			SingboxConfig: `{"name":"Member-A","type":"trojan","server":"a.example.com","port":443}`,
+			Enabled:       true,
+			Tags:          []string{"个人"}, // also selected → already in main proxies
 		},
 	}
 

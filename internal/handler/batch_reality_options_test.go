@@ -26,7 +26,7 @@ func TestBatchRealityOptionsTogglesMLKEM(t *testing.T) {
 	create := func(name, protocol, cfg string) int64 {
 		t.Helper()
 		n, err := repo.CreateNode(ctx, storage.Node{
-			Username: "admin", NodeName: name, Protocol: protocol, ParsedConfig: cfg, ClashConfig: cfg, Enabled: true,
+			Username: "admin", NodeName: name, Protocol: protocol, ParsedConfig: cfg, SingboxConfig: cfg, Enabled: true,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -60,7 +60,7 @@ func TestBatchRealityOptionsTogglesMLKEM(t *testing.T) {
 			t.Fatal(err)
 		}
 		var c, p map[string]any
-		_ = json.Unmarshal([]byte(n.ClashConfig), &c)
+		_ = json.Unmarshal([]byte(n.SingboxConfig), &c)
 		_ = json.Unmarshal([]byte(n.ParsedConfig), &p)
 		co, _ := c["reality-opts"].(map[string]any)
 		po, _ := p["reality-opts"].(map[string]any)

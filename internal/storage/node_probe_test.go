@@ -9,7 +9,7 @@ func mkProbeNode(t *testing.T, repo *TrafficRepository, name, originalServer str
 	t.Helper()
 	n := Node{
 		Username: "admin", NodeName: name, Protocol: "vless",
-		ParsedConfig: "{}", ClashConfig: `{"name":"` + name + `","type":"vless"}`,
+		ParsedConfig: "{}", SingboxConfig: `{"tag":"` + name + `","type":"vless"}`,
 		Enabled: enabled, Tag: "personal", OriginalServer: originalServer,
 	}
 	created, err := repo.CreateNode(context.Background(), n)
@@ -54,8 +54,8 @@ func TestListProbeEnabledNodesFiltering(t *testing.T) {
 	seen := map[int64]bool{}
 	for _, g := range got {
 		seen[g.ID] = true
-		if g.ClashConfig == "" {
-			t.Errorf("%q 的 ClashConfig 为空 —— 探测需要它来起 mihomo", g.NodeName)
+		if g.SingboxConfig == "" {
+			t.Errorf("%q 的 SingboxConfig 为空 —— 探测需要它来起 sing-box", g.NodeName)
 		}
 	}
 	if !seen[plain] || !seen[edited] {

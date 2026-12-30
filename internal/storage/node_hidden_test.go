@@ -22,7 +22,7 @@ func TestNodeHiddenSetAndList(t *testing.T) {
 	for _, name := range []string{"a", "b", "c"} {
 		n, err := repo.CreateNode(ctx, Node{
 			Username: "admin", NodeName: name, Protocol: "vless",
-			ClashConfig: `{"server":"1.2.3.4","port":443}`, ParsedConfig: "{}", Enabled: true,
+			SingboxConfig: `{"type":"vless","tag":"` + name + `","server":"1.2.3.4","server_port":443}`, ParsedConfig: "{}", Enabled: true,
 		})
 		if err != nil {
 			t.Fatal(err)

@@ -14,7 +14,13 @@ import (
 // 各自生成订阅。按 type:server:port 匹配时,同步 a 会匹配到 b 的同端口节点并覆盖掉,
 // 导致 b 的订阅节点信息(uuid)丢失。新增的 type_server_port_cred 把凭据纳入匹配,应能拦住。
 func TestExternalSync_SharedPort_CredMatchProtectsOtherUser(t *testing.T) {
-	nodeJSON := func(name, uuid string) string {
+	sbNodeJSON := func(tag, uuid string) string {
+		b, _ := json.Marshal(map[string]any{
+			"tag": tag, "type": "vless", "server": "1.2.3.4", "server_port": 443, "uuid": uuid,
+		})
+		return string(b)
+	}
+	clashNodeJSON := func(name, uuid string) string {
 		b, _ := json.Marshal(map[string]any{
 			"name": name, "type": "vless", "server": "1.2.3.4", "port": 443, "uuid": uuid,
 		})
@@ -24,7 +30,7 @@ func TestExternalSync_SharedPort_CredMatchProtectsOtherUser(t *testing.T) {
 	// a 的外部订阅内容:同 server:port,uuid=AAAA,节点名更新为 A-new。
 	aSub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/yaml")
-		_, _ = w.Write([]byte("proxies:\n  - " + nodeJSON("A-new", "AAAA") + "\n"))
+		_, _ = w.Write([]byte("proxies:\n  - " + clashNodeJSON("A-new", "AAAA") + "\n"))
 	}))
 	defer aSub.Close()
 
@@ -37,7 +43,7 @@ func TestExternalSync_SharedPort_CredMatchProtectsOtherUser(t *testing.T) {
 		// a 从未同步过,所以此刻库里没有 a 的旧节点 —— a 的新节点只能去和 b 的同端口节点比。
 		if _, err := repo.CreateNode(ctx, storage.Node{
 			Username: user, RawURL: "http://b.example/sub", NodeName: "B-node", Protocol: "vless",
-			ClashConfig: nodeJSON("B-node", "BBBB"), Enabled: true,
+			SingboxConfig: sbNodeJSON("B-node", "BBBB"), Enabled: true,
 		}); err != nil {
 			t.Fatalf("seed B: %v", err)
 		}
@@ -64,7 +70,7 @@ func TestExternalSync_SharedPort_CredMatchProtectsOtherUser(t *testing.T) {
 
 	uuidOf := func(n storage.Node) string {
 		var m map[string]any
-		_ = json.Unmarshal([]byte(n.ClashConfig), &m)
+		_ = json.Unmarshal([]byte(n.SingboxConfig), &m)
 		s, _ := m["uuid"].(string)
 		return s
 	}

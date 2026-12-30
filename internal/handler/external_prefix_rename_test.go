@@ -295,6 +295,9 @@ func parsedNameOf(t *testing.T, node storage.Node) string {
 	if err := json.Unmarshal([]byte(node.ParsedConfig), &cfg); err != nil {
 		t.Fatalf("parsed config: %v", err)
 	}
-	name, _ := cfg["name"].(string)
+	name, _ := cfg["tag"].(string)
+	if name == "" {
+		name, _ = cfg["name"].(string)
+	}
 	return name
 }

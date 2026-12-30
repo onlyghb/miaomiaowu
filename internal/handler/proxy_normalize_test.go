@@ -200,13 +200,13 @@ func TestNormalizeProxyFields_NilMapSafe(t *testing.T) {
 	normalizeProxyFields(nil)
 }
 
-// TestNormalizeClashConfigJSON 覆盖手动保存入口：前端提交的 JSON 里
+// TestNormalizeNodeConfigJSON 覆盖手动保存入口：前端提交的 JSON 里
 // "ws-opts": null 应在入库前被剔除，避免坏值落到数据库。
-func TestNormalizeClashConfigJSON(t *testing.T) {
+func TestNormalizeNodeConfigJSON(t *testing.T) {
 	raw := `{"name":"手动节点","type":"vmess","server":"m.example.com","port":443,` +
 		`"uuid":"u-9","network":"ws","ws-opts":null,"short-id":null}`
 
-	got := normalizeClashConfigJSON(raw)
+	got := normalizeNodeConfigJSON(raw)
 
 	var cfg map[string]any
 	if err := json.Unmarshal([]byte(got), &cfg); err != nil {
@@ -223,11 +223,11 @@ func TestNormalizeClashConfigJSON(t *testing.T) {
 	}
 }
 
-// TestNormalizeClashConfigJSON_InvalidInputUnchanged 非法 JSON 或空串应原样返回，
+// TestNormalizeNodeConfigJSON_InvalidInputUnchanged 非法 JSON 或空串应原样返回，
 // 保证既有的错误处理分支（返回 400）行为不变。
-func TestNormalizeClashConfigJSON_InvalidInputUnchanged(t *testing.T) {
+func TestNormalizeNodeConfigJSON_InvalidInputUnchanged(t *testing.T) {
 	for _, raw := range []string{"", "not-json", `{"broken":`} {
-		if got := normalizeClashConfigJSON(raw); got != raw {
+		if got := normalizeNodeConfigJSON(raw); got != raw {
 			t.Fatalf("非法输入 %q 应原样返回，实际为 %q", raw, got)
 		}
 	}

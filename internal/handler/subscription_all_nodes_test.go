@@ -30,8 +30,8 @@ func TestPermanentSubscriptionTracksAllNodes(t *testing.T) {
 	addNode := func(owner, name, tag string, enabled bool) storage.Node {
 		t.Helper()
 		return mustNode(t, repo, storage.Node{
-			Username: owner, NodeName: name, Protocol: "ss", ParsedConfig: "{}", Enabled: enabled, Tags: []string{tag},
-			ClashConfig: `{"type":"ss","server":"1.2.3.4","port":443,"cipher":"aes-128-gcm","password":"p"}`,
+			Username: owner, NodeName: name, Protocol: "shadowsocks", ParsedConfig: "{}", Enabled: enabled, Tags: []string{tag},
+			SingboxConfig: `{"type":"shadowsocks","tag":"` + name + `","server":"1.2.3.4","server_port":443,"method":"aes-128-gcm","password":"p"}`,
 		})
 	}
 	first := addNode("admin", "HK", "personal", true)
@@ -168,12 +168,12 @@ func TestPermanentSubscriptionStartsEmptyAndUsesBoundSingboxTemplate(t *testing.
 		t.Fatalf("empty initial configuration: err=%v content=%s", err, content)
 	}
 	member := mustNode(t, repo, storage.Node{
-		Username: "admin", NodeName: "relay", Protocol: "ss", ParsedConfig: "{}", Enabled: true,
-		ClashConfig: `{"type":"ss","server":"1.2.3.4","port":443,"cipher":"aes-128-gcm","password":"p"}`,
+		Username: "admin", NodeName: "relay", Protocol: "shadowsocks", ParsedConfig: "{}", Enabled: true,
+		SingboxConfig: `{"type":"shadowsocks","tag":"relay","server":"1.2.3.4","server_port":443,"method":"aes-128-gcm","password":"p"}`,
 	})
 	mustNode(t, repo, storage.Node{
-		Username: "admin", NodeName: "landing", Protocol: "ss", ParsedConfig: "{}", Enabled: true,
-		ClashConfig:    `{"type":"ss","server":"5.6.7.8","port":443,"cipher":"aes-128-gcm","password":"p"}`,
+		Username: "admin", NodeName: "landing", Protocol: "shadowsocks", ParsedConfig: "{}", Enabled: true,
+		SingboxConfig:  `{"type":"shadowsocks","tag":"landing","server":"5.6.7.8","server_port":443,"method":"aes-128-gcm","password":"p"}`,
 		RelayGroupName: "relay-group", RelayGroupNodeIDs: []int64{member.ID},
 	})
 	if err := os.MkdirAll("rule_templates", 0755); err != nil {

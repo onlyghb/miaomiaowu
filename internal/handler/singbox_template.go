@@ -12,8 +12,7 @@ import (
 	"strings"
 
 	"miaomiaowu/internal/logger"
-
-	"github.com/MMWOrg/mmwX-plugins/proxyparser/substore"
+	"miaomiaowu/internal/singbox"
 )
 
 // sing-box 模板。
@@ -582,11 +581,81 @@ func relayGroupMembers(group map[string]any) []string {
 	return nil
 }
 
-// injectProxiesIntoSingboxTemplate 把节点放进 sing-box 模板,产出完整配置。
-//
-// relayGroups 是动态生成的中转组(Clash 的 url-test 组),模板里没有;节点的 detour 指向它们,
-// 所以要一起变成 urltest 出站,否则引用悬空、sing-box 整份拒载。
+// singboxNodeInput represents a canonical sing-box v1.14 outbound or endpoint ready for direct template injection.
+type singboxNodeInput struct {
+	Tag          string
+	ResourceKind string
+	Data         map[string]any
+	Selectable   bool
+}
+
+// injectProxiesIntoSingboxTemplate converts legacy proxy maps (or already-canonical sing-box maps)
+// and injects them into a sing-box template without render-time substore.NewSingboxProducer().Produce calls.
 func injectProxiesIntoSingboxTemplate(templateContent string, proxies []map[string]any, relayGroups []map[string]any) (string, error) {
+	nodes := make([]singboxNodeInput, 0, len(proxies))
+	for _, p := range proxies {
+		if p == nil {
+			continue
+		}
+		if singbox.LooksLikeSingboxConfig(p) {
+			cloned := make(map[string]any, len(p))
+			for k, v := range p {
+				cloned[k] = v
+			}
+			tag, _ := cloned["tag"].(string)
+			if tag == "" {
+				tag, _ = cloned["name"].(string)
+				if tag != "" {
+					cloned["tag"] = tag
+				}
+			}
+			if tag == "" {
+				continue
+			}
+			typ, _ := cloned["type"].(string)
+			nodes = append(nodes, singboxNodeInput{
+				Tag:          tag,
+				ResourceKind: singbox.NormalizeResourceKind("", typ),
+				Data:         cloned,
+				Selectable:   true,
+			})
+			continue
+		}
+
+		tag, _ := p["name"].(string)
+		if tag == "" {
+			tag, _ = p["tag"].(string)
+		}
+		data, kind, err := singbox.ConvertClashProxyToSingbox(p)
+		if err != nil {
+			logger.Warn("[sing-box模板] 节点转换失败，本次跳过", "tag", tag, "error", err)
+			continue
+		}
+		if dp, _ := p["dialer-proxy"].(string); dp != "" {
+			if _, hasDetour := data["detour"]; !hasDetour {
+				data["detour"] = dp
+			}
+		}
+		if dataTag, _ := data["tag"].(string); dataTag != "" {
+			tag = dataTag
+		} else if tag != "" {
+			data["tag"] = tag
+		}
+		nodes = append(nodes, singboxNodeInput{
+			Tag:          tag,
+			ResourceKind: kind,
+			Data:         data,
+			Selectable:   true,
+		})
+	}
+	return injectSingboxNodesIntoTemplate(templateContent, nodes, relayGroups)
+}
+
+// injectSingboxNodesIntoTemplate 把规范化的 sing-box 节点（outbounds 与 endpoints）直接注入模板，产出完整配置。
+//
+// relayGroups 是动态生成的中转组，模板里没有；节点的 detour 指向它们，
+// 所以要一起变成 urltest 出站，否则引用悬空、sing-box 整份拒载。
+func injectSingboxNodesIntoTemplate(templateContent string, nodes []singboxNodeInput, relayGroups []map[string]any) (string, error) {
 	root, err := parseSingboxTemplate(templateContent)
 	if err != nil {
 		return "", fmt.Errorf("sing-box 模板无法解析: %w", err)
@@ -613,36 +682,28 @@ func injectProxiesIntoSingboxTemplate(templateContent string, proxies []map[stri
 		}
 	}
 
-	// 节点。shadow-tls 一个节点会产出两个出站(本体 + <名>_shadowtls),后者只是前者的 detour,
-	// 不该出现在分组里 —— 所以「可选节点」只认名字与输入节点对得上的。
-	nodeNames := make(map[string]bool, len(proxies))
-	sbProxies := make([]substore.Proxy, 0, len(proxies))
-	for _, p := range proxies {
-		sbProxies = append(sbProxies, substore.Proxy(p))
-		if name, _ := p["name"].(string); name != "" {
-			nodeNames[name] = true
-		}
-	}
-	produced, err := substore.NewSingboxProducer().Produce(sbProxies, "internal", &substore.ProduceOptions{})
-	if err != nil {
-		return "", err
-	}
-	rawItems, ok := produced.([]map[string]any)
-	if !ok {
-		return "", fmt.Errorf("unexpected sing-box producer result type: %T", produced)
-	}
 	type nodeItem struct {
-		tag     string
-		data    map[string]any
-		dropped bool
+		tag          string
+		resourceKind string
+		data         map[string]any
+		selectable   bool
+		dropped      bool
 	}
-	items := make([]*nodeItem, 0, len(rawItems))
-	for _, raw := range rawItems {
-		tag, _ := raw["tag"].(string)
+	items := make([]*nodeItem, 0, len(nodes))
+	for _, node := range nodes {
+		if node.Data == nil {
+			continue
+		}
+		tag := strings.TrimSpace(node.Tag)
+		if tag == "" {
+			tag, _ = node.Data["tag"].(string)
+			tag = strings.TrimSpace(tag)
+		}
 		if tag == "" {
 			continue
 		}
-		if reason := singboxUnloadableReason(raw); reason != "" {
+		node.Data["tag"] = tag
+		if reason := singboxUnloadableReason(node.Data); reason != "" {
 			logger.Warn("[sing-box模板] 节点会让 sing-box 拒绝加载整份配置,本次不下发", "tag", tag, "reason", reason)
 			continue
 		}
@@ -652,11 +713,18 @@ func injectProxiesIntoSingboxTemplate(templateContent string, proxies []map[stri
 			continue
 		}
 		alive[tag] = true
-		items = append(items, &nodeItem{tag: tag, data: raw})
+		typ, _ := node.Data["type"].(string)
+		kind := singbox.NormalizeResourceKind(node.ResourceKind, typ)
+		items = append(items, &nodeItem{
+			tag:          tag,
+			resourceKind: kind,
+			data:         node.Data,
+			selectable:   node.Selectable,
+		})
 	}
-	if len(items) < len(proxies) {
+	if len(items) < len(nodes) {
 		logger.Info("[sing-box模板] 部分节点 sing-box 不支持、加载不了或重名,已跳过",
-			"total", len(proxies), "outbounds", len(items))
+			"total", len(nodes), "outbounds", len(items))
 	}
 
 	// 中转组。
@@ -725,7 +793,7 @@ func injectProxiesIntoSingboxTemplate(templateContent string, proxies []map[stri
 
 	var selectable []string
 	for _, it := range items {
-		if !it.dropped && nodeNames[it.tag] {
+		if !it.dropped && it.selectable {
 			selectable = append(selectable, it.tag)
 		}
 	}
@@ -823,8 +891,9 @@ func injectProxiesIntoSingboxTemplate(templateContent string, proxies []map[stri
 		if err != nil {
 			return "", err
 		}
-		// WireGuard / Tailscale 在 sing-box 里是 endpoint,不是出站。
-		if typ, _ := it.data["type"].(string); typ == "wireguard" || typ == "tailscale" {
+		// WireGuard / Tailscale 等在 sing-box 里是 endpoint,不是出站。
+		typ, _ := it.data["type"].(string)
+		if it.resourceKind == singbox.ResourceKindEndpoint || singbox.IsEndpointType(typ) {
 			endpoints = append(endpoints, obj)
 		} else {
 			outbounds = append(outbounds, obj)

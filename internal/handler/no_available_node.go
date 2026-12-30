@@ -9,12 +9,23 @@ const noAvailableNodeName = "⚠️ 无可用节点,请联系管理员"
 // 返回一份带这条提示的配置,模板分组照常生成。
 func noAvailableNodeProxy() map[string]any {
 	return map[string]any{
+		"type":        "shadowsocks",
+		"tag":         noAvailableNodeName,
+		"server":      "127.0.0.1",
+		"server_port": 1,
+		"method":      "aes-128-gcm",
+		"password":    "no-available-node",
+	}
+}
+
+// noAvailableNodeClashProxy 静态 YAML 订阅文件回退用的占位节点。
+func noAvailableNodeClashProxy() map[string]any {
+	return map[string]any{
 		"name":     noAvailableNodeName,
 		"type":     "ss",
 		"server":   "127.0.0.1",
 		"port":     1,
 		"cipher":   "aes-128-gcm",
 		"password": "no-available-node",
-		"udp":      false,
 	}
 }

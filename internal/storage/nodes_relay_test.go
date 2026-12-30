@@ -35,17 +35,17 @@ func TestDeleteNode_PrunesRelayGroupMember(t *testing.T) {
 
 	memberA := mustCreateNode(t, repo, Node{
 		Username: user, NodeName: "Member-A", Protocol: "trojan",
-		ClashConfig: `{"name":"Member-A","type":"trojan","server":"a.example.com","port":443}`,
-		Enabled:     true,
+		SingboxConfig: `{"tag":"Member-A","type":"trojan","server":"a.example.com","server_port":443}`,
+		Enabled:       true,
 	})
 	memberB := mustCreateNode(t, repo, Node{
 		Username: user, NodeName: "Member-B", Protocol: "trojan",
-		ClashConfig: `{"name":"Member-B","type":"trojan","server":"b.example.com","port":443}`,
-		Enabled:     true,
+		SingboxConfig: `{"tag":"Member-B","type":"trojan","server":"b.example.com","server_port":443}`,
+		Enabled:       true,
 	})
 	source := mustCreateNode(t, repo, Node{
 		Username: user, NodeName: "Source", Protocol: "vmess",
-		ClashConfig:       `{"name":"Source","type":"vmess","server":"s.example.com","port":443}`,
+		SingboxConfig:     `{"tag":"Source","type":"vmess","server":"s.example.com","server_port":443}`,
 		Enabled:           true,
 		RelayGroupName:    "中转HK",
 		RelayGroupNodeIDs: []int64{memberA.ID, memberB.ID},

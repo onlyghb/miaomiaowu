@@ -14,8 +14,8 @@ import (
 
 func proxyJSON(name, server string, port int) string {
 	b, _ := json.Marshal(map[string]any{
-		"name": name, "type": "ss", "server": server, "port": port,
-		"cipher": "aes-256-gcm", "password": "pw",
+		"tag": name, "type": "shadowsocks", "server": server, "server_port": port,
+		"method": "aes-256-gcm", "password": "pw",
 	})
 	return string(b)
 }
@@ -39,8 +39,8 @@ func seedProxyNode(t *testing.T, repo *storage.TrafficRepository, user, rawURL, 
 	t.Helper()
 	cfg := proxyJSON(name, server, port)
 	return mustNode(t, repo, storage.Node{
-		Username: user, RawURL: rawURL, NodeName: name, Protocol: "ss",
-		ClashConfig: cfg, ParsedConfig: cfg, Enabled: true, Tag: "机场",
+		Username: user, RawURL: rawURL, NodeName: name, Protocol: "shadowsocks",
+		SingboxConfig: cfg, ParsedConfig: cfg, Enabled: true, Tag: "机场",
 	})
 }
 
@@ -65,10 +65,10 @@ func sortedNames(nodes []storage.Node) []string {
 func clashNameOf(t *testing.T, node storage.Node) string {
 	t.Helper()
 	var cfg map[string]any
-	if err := json.Unmarshal([]byte(node.ClashConfig), &cfg); err != nil {
-		t.Fatalf("clash config: %v", err)
+	if err := json.Unmarshal([]byte(node.SingboxConfig), &cfg); err != nil {
+		t.Fatalf("singbox config: %v", err)
 	}
-	name, _ := cfg["name"].(string)
+	name, _ := cfg["tag"].(string)
 	return name
 }
 
