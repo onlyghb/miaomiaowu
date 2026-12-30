@@ -1,10 +1,10 @@
-# Docker Compose + Cloudflare Tunnel 部署定制版本
+# Docker Compose + Cloudflare Tunnel 零端口暴露部署
 
-此配置从当前仓库源码构建妙妙屋，包含节点二维码功能。访问路径为：
+此配置通过 Cloudflare Tunnel 暴露 `onlyghb/miaomiaowu`（默认拉取 `ghcr.io/onlyghb/miaomiaowu:latest`，支持通过 `MMW_IMAGE` 覆盖镜像），无需在 VPS 上映射任何入站端口。访问路径为：
 
 ```text
-浏览器 / 订阅客户端 → https://mmw.example.com → Cloudflare Tunnel
-                   → cloudflared → http://miaomiaowu:8080
+浏览器 / sing-box 客户端 → https://mmw.example.com → Cloudflare Tunnel
+                        → cloudflared → http://miaomiaowu:8080
 ```
 
 `docker-compose.cloudflare.yml` 没有 `ports` 映射，也不使用宿主机网络。`expose: 8080` 只标记容器服务端口，不发布到 VPS。这里转发的是面板及 HTTP 订阅链接；代理节点的流量仍按节点本身的配置连接。
@@ -19,11 +19,11 @@
 
 `miaomiaowu` 是 Compose 的服务名。这里的 `localhost` 会指向 cloudflared 容器，不能用 `http://localhost:8080`。
 
-服务器需要允许 Tunnel 访问 Cloudflare 的出站 `7844` 端口（QUIC 使用 UDP，HTTP/2 使用 TCP），以及正常的 DNS、镜像拉取和构建依赖下载。面板不需要开放 VPS 的入站 `8080`、`80` 或 `443` 端口。[Cloudflare 官方部署说明](https://developers.cloudflare.com/tunnel/get-started/)
+服务器需要允许 Tunnel 访问 Cloudflare 的出站 `7844` 端口（QUIC 使用 UDP，HTTP/2 使用 TCP），以及正常的 DNS 与镜像拉取。面板不需要开放 VPS 的入站 `8080`、`80` 或 `443` 端口。[Cloudflare 官方部署说明](https://developers.cloudflare.com/tunnel/get-started/)
 
 ## 2. 填写环境文件并启动
 
-在 VPS 上克隆你自己的 Fork，进入仓库根目录：
+在 VPS 上克隆仓库或准备包含 `docker-compose.cloudflare.yml` 与 `.env.cloudflare.example` 的目录：
 
 ```bash
 cp .env.cloudflare.example .env.cloudflare
@@ -40,7 +40,7 @@ CLOUDFLARE_TUNNEL_TOKEN=这里替换为你的TunnelToken
 
 ```bash
 docker compose --env-file .env.cloudflare -f docker-compose.cloudflare.yml config --quiet
-docker compose --env-file .env.cloudflare -f docker-compose.cloudflare.yml up -d --build
+docker compose --env-file .env.cloudflare -f docker-compose.cloudflare.yml up -d
 docker compose --env-file .env.cloudflare -f docker-compose.cloudflare.yml ps
 docker compose --env-file .env.cloudflare -f docker-compose.cloudflare.yml logs --tail=100 cloudflared
 ```
@@ -49,7 +49,7 @@ docker compose --env-file .env.cloudflare -f docker-compose.cloudflare.yml logs 
 
 **每次都显式指定 `-f docker-compose.cloudflare.yml`。** 默认的 `docker-compose.yml` 会映射宿主机端口；不要将它作为基础文件与此配置叠加。
 
-二维码入口位于“节点管理 → 节点列表”的“复制 URI”旁边，仅对已保存、有 Clash 配置的节点显示。点击后用代理客户端扫码即可导入，二维码与复制 URI 使用同一转换函数。
+节点分享二维码入口位于节点工作台（`/nodes`）操作栏中，可直接基于已保存的 sing-box 节点配置生成分享 URI 与二维码，供代理客户端扫码导入。
 
 ## 3. 数据与更新
 
@@ -57,24 +57,15 @@ docker compose --env-file .env.cloudflare -f docker-compose.cloudflare.yml logs 
 
 | 宿主机路径 | 容器路径 | 内容 |
 | --- | --- | --- |
-| `./data` | `/app/data` | SQLite 数据库、日志及应用数据 |
-| `./data/subscribes` | `/app/subscribes` | 订阅文件 |
-| `./data/rule_templates` | `/app/rule_templates` | 规则模板 |
+| `./data` | `/app/data` | SQLite 数据库、系统日志、备份密钥及应用数据 |
 
-容器重建会保留这些目录。若从原 Compose 配置迁移，先停止旧服务并备份，再将原来 `subscribes/` 和 `rule_templates/` 内的运行文件分别迁移到上述目录；复用原来的 `data/` 数据库目录。两份配置默认使用不同的 Compose 项目名，启动新配置不会自动停止旧配置。
+容器重建会保留该目录。若从默认 Compose 配置迁移，先停止旧服务并备份，再直接复用原来的 `./data` 目录即可。两份配置默认使用不同的 Compose 项目名，启动新配置不会自动停止旧配置。
 
-在自己的 Fork 合并并验证新代码后，VPS 更新方式为：
+更新应用与 Tunnel 镜像：
 
 ```bash
-git pull --ff-only origin main
-docker compose --env-file .env.cloudflare -f docker-compose.cloudflare.yml up -d --build
-```
-
-更新 Tunnel 镜像：
-
-```bash
-docker compose --env-file .env.cloudflare -f docker-compose.cloudflare.yml pull cloudflared
-docker compose --env-file .env.cloudflare -f docker-compose.cloudflare.yml up -d --no-build
+docker compose --env-file .env.cloudflare -f docker-compose.cloudflare.yml pull
+docker compose --env-file .env.cloudflare -f docker-compose.cloudflare.yml up -d
 ```
 
 备份时可先停应用，以便复制完整的 SQLite 数据文件：
@@ -87,30 +78,32 @@ docker compose --env-file .env.cloudflare -f docker-compose.cloudflare.yml start
 
 备份文件包含运行数据，应放到仓库外或你自己的备份存储中。
 
-**定制版本请通过源码或自己的镜像更新。** 当前项目的应用内“系统更新”会下载作者发布的二进制，并将其放到 `/app/data/server`。容器入口脚本优先运行这个文件，它会盖过你镜像中的定制版本。若已发生，在停止应用后将宿主机 `data/server` 改名备份，再启动容器；数据库和订阅文件无需删除。
+**容器部署建议通过镜像更新。** 应用内“系统更新”下载的二进制会存放在 `/app/data/server`，容器入口脚本会优先运行该文件。若希望完全由容器镜像版本控制，可在停止应用后移除或备份宿主机 `data/server`，再重启容器；数据库无需删除。
 
-## 4. 使用自己的 GHCR 镜像（可选）
+## 4. 覆盖默认镜像（`MMW_IMAGE`，可选）
 
-仓库已有 `.github/workflows/docker-ghcr.yml`。启用自己的 Fork 的 Actions 后，推送 `main` 会发布 `ghcr.io/你的用户名/miaomiaowu:main` 和 `:latest`；默认构建 `linux/amd64`，ARM VPS 可在 Actions 手动运行时选择双架构。
+仓库 `.github/workflows/docker-ghcr.yml` 会为 `onlyghb/miaomiaowu` 自动发布多架构镜像（`linux/amd64`、`linux/arm64`），支持 `:latest`、`:main` 与 `sha-<commit>` 标签。
 
-在 `.env.cloudflare` 中指定自己的镜像（用户名、仓库名使用小写；部署时也可固定到 `sha-...` 标签）：
+如需固定版本标签或使用你自己的 GHCR 镜像，可在 `.env.cloudflare` 中设置 `MMW_IMAGE`（用户名和仓库名需小写）：
 
 ```dotenv
-MMW_IMAGE=ghcr.io/your-github-name/miaomiaowu:main
+MMW_IMAGE=ghcr.io/onlyghb/miaomiaowu:main
+# 或固定到具体提交：
+# MMW_IMAGE=ghcr.io/onlyghb/miaomiaowu:sha-xxxxxxx
 ```
 
-然后先显式拉取，再启动，跳过源码构建：
+然后拉取并重启：
 
 ```bash
-docker pull ghcr.io/your-github-name/miaomiaowu:main
-docker compose --env-file .env.cloudflare -f docker-compose.cloudflare.yml up -d --no-build
+docker compose --env-file .env.cloudflare -f docker-compose.cloudflare.yml pull miaomiaowu
+docker compose --env-file .env.cloudflare -f docker-compose.cloudflare.yml up -d
 ```
 
-应用的 `pull_policy: never` 让 Compose 使用本地已构建或已拉取的镜像。不要把 `MMW_IMAGE` 指向作者的镜像，那里面不含本次定制。首次发布的 GHCR package 可在 GitHub Packages 中设为 Public；若保持私有，需要在 VPS 先登录 GHCR。
+首次推送的自建 GHCR package 默认私有，可在 GitHub Packages 中设为 Public；若保持私有，需要在 VPS 上先登录 GHCR。
 
 ## 5. 排查访问问题
 
 - Tunnel 未连接：检查 token 与 cloudflared 日志、出站网络，以及 Cloudflare 中连接器状态。
 - Cloudflare 返回 502：检查应用健康状态，Service URL 应为 `http://miaomiaowu:8080`，不是 HTTPS 或 localhost。
 - 开启 Cloudflare Access 后订阅客户端无法刷新：交互式网页登录会拦住普通订阅客户端。为订阅入口设计客户端可用的访问策略，或继续使用应用自身的认证与订阅 token。
-- 升级后二维码按钮消失：检查是否使用作者镜像，或 `data/server` 中是否留有应用内更新下载的作者版本。
+- 镜像更新后版本未变化：检查 `data/server` 中是否留有应用内更新下载的旧二进制文件。
