@@ -39,8 +39,7 @@ export function PWASettingCard() {
       <CardHeader className='pb-4'>
         <CardTitle>安装到桌面(PWA)</CardTitle>
         <CardDescription>
-          允许把面板装到电脑桌面或手机主屏幕,像 App
-          一样在独立窗口打开;静态资源会缓存在浏览器里,再次打开更快。接口与订阅链接从不缓存。升级后,已打开的页面会提示刷新。
+          支持将面板安装到桌面或主屏幕并缓存静态资源（接口与订阅不缓存）。
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -49,8 +48,8 @@ export function PWASettingCard() {
             <div className='text-sm font-medium'>启用 PWA</div>
             <p className='text-muted-foreground text-xs'>
               {enabled
-                ? '浏览器会注册 Service Worker 并缓存静态资源。'
-                : '关闭后,已注册的 Service Worker 会在用户下次打开面板时自动注销并清除缓存。'}
+                ? '已注册 Service Worker 缓存静态资源。'
+                : '关闭后，用户下次打开页面时将自动注销并清除缓存。'}
             </p>
           </div>
           <Switch

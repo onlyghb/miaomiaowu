@@ -42,6 +42,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { NodeProbePanel } from '@/components/node-probe-dialog'
+import { QueryErrorAlert } from '@/components/query-error-alert'
 import { AutoBackupCard } from '@/components/system-settings/auto-backup-card'
 import { CACertNoPinCard } from '@/components/system-settings/ca-cert-no-pin-card'
 import { NavMenuCard } from '@/components/system-settings/nav-menu-card'
@@ -134,7 +135,12 @@ function SystemSettingsPage() {
   const [notifyDraft, setNotifyDraft] = useState<Partial<NotifyConfig>>({})
 
   // Notify config query
-  const { data: notifyConfigData } = useQuery({
+  const {
+    data: notifyConfigData,
+    isError: isNotifyError,
+    isFetching: isNotifyFetching,
+    refetch: refetchNotify,
+  } = useQuery({
     queryKey: ['notify-config'],
     queryFn: async () => {
       const response = await api.get('/api/admin/notify-config')
@@ -185,7 +191,13 @@ function SystemSettingsPage() {
     updateNotifyMutation.mutate(newConfig)
   }
 
-  const { data: userConfig, isLoading: loadingConfig } = useQuery({
+  const {
+    data: userConfig,
+    isLoading: loadingConfig,
+    isError: isConfigError,
+    isFetching: isConfigFetching,
+    refetch: refetchConfig,
+  } = useQuery({
     queryKey: ['user-config'],
     queryFn: async () => {
       const response = await api.get('/api/user/config')
@@ -306,8 +318,23 @@ function SystemSettingsPage() {
       <main className='mx-auto w-full max-w-4xl px-4 py-8 pt-24 sm:px-6'>
         <section className='space-y-2'>
           <h1 className='text-3xl font-semibold tracking-tight'>系统设置</h1>
-          <p className='text-muted-foreground'>管理订阅同步和功能开关</p>
+          <p className='text-muted-foreground'>
+            管理订阅同步、功能、安全、高级、节点探测与界面外观。
+          </p>
         </section>
+
+        {(isConfigError || isNotifyError) && (
+          <QueryErrorAlert
+            className='mt-6'
+            title='加载系统设置失败'
+            description='部分系统配置未能加载，请检查网络连接后重试。'
+            isRetrying={isConfigFetching || isNotifyFetching}
+            onRetry={() => {
+              if (isConfigError) void refetchConfig()
+              if (isNotifyError) void refetchNotify()
+            }}
+          />
+        )}
 
         <Tabs
           value={settingsTab}
@@ -1064,9 +1091,8 @@ function SystemSettingsPage() {
                           仅 v2ray 系客户端注入
                         </Label>
                         <p className='text-muted-foreground text-xs'>
-                          开启后信息节点只出现在 v2ray / 通用 URI
-                          订阅里；sing-box、Clash、Shadowrocket
-                          等支持响应头流量信息的客户端不再注入，避免重复显示。
+                          仅向 v2ray / 通用 URI
+                          订阅注入信息节点，避免支持流量响应头的客户端重复显示。
                         </p>
                       </div>
                       <Switch
@@ -1159,10 +1185,9 @@ function SystemSettingsPage() {
                   <div className='flex-1'>
                     <h4 className='text-sm font-medium'>不封禁本地 IP</h4>
                     <p className='text-muted-foreground mt-1 text-xs'>
-                      反代/Docker 场景下，若上游未传
-                      X-Forwarded-For，主控可能将所有用户视作同一本机 IP —
-                      一次封禁会让所有人连不上。开启后，loopback / 内网 /
-                      私有网段 IP 跳过封禁与频率限制（登录账户维度仍生效）。
+                      跳过回环与私网 IP
+                      的封禁和限流（账户级限制仍生效），避免反代未透传
+                      X-Forwarded-For 时误封全部用户。
                     </p>
                   </div>
                   <Switch
@@ -1181,10 +1206,7 @@ function SystemSettingsPage() {
                   <div className='flex-1'>
                     <h4 className='text-sm font-medium'>禁止浏览器访问订阅</h4>
                     <p className='text-muted-foreground mt-1 text-xs'>
-                      开启后仅允许 sing-box、Clash /
-                      Mihomo、Shadowrocket、v2rayN、Surge、Loon、Quantumult X
-                      等可识别的代理客户端获取订阅；浏览器、爬虫等未知 UA
-                      一律拦截。
+                      仅允许已识别的代理客户端拉取订阅，拦截浏览器与未知 UA。
                     </p>
                   </div>
                   <Switch
@@ -1500,11 +1522,9 @@ function AccessControlCard() {
           <div className='flex-1 space-y-1'>
             <Label htmlFor='ac-local-only'>仅本机访问</Label>
             <p className='text-muted-foreground text-xs'>
-              开启后服务只监听 127.0.0.1,仅能通过本机或隧道(SSH 转发 /
-              反向代理)访问。
-              <span className='text-foreground'> 保存后需重启服务才生效。</span>
-              {isDocker &&
-                ' 当前为 Docker 环境,此开关会被忽略——容器内 127.0.0.1 收不到宿主转发进来的端口。'}
+              仅监听 127.0.0.1，需通过本机或反代/隧道访问。
+              <span className='text-foreground'> 保存后需重启服务生效。</span>
+              {isDocker && ' 当前为 Docker 环境，此开关会被忽略。'}
             </p>
           </div>
           <Switch
@@ -1629,9 +1649,7 @@ function FetchAllowListSettings() {
       <div>
         <h4 className='text-sm font-medium'>内网拉取白名单</h4>
         <p className='text-muted-foreground mt-1 text-xs'>
-          拉取外部订阅、远程模板时默认拒绝内网和保留地址。如需使用部署在内网的
-          sub-store 等服务，在此每行填写一项：域名（同时匹配其子域名）、IP 或
-          CIDR 网段。
+          默认禁止拉取内网地址；每行填一项可放行的域名（含子域名）、IP 或 CIDR。
         </p>
       </div>
       <Textarea

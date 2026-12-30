@@ -72,11 +72,11 @@ export function NodeWorkbenchToolbar({
   canClearAll,
 }: NodeWorkbenchToolbarProps) {
   return (
-    <div className='space-y-4'>
+    <div>
       {/* Page Header: Title + Node Count + 3 Clean Primary Actions */}
       <div className='flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between'>
         <div className='flex items-center gap-3'>
-          <h1 className='text-2xl font-semibold tracking-tight'>节点管理</h1>
+          <h1 className='text-3xl font-semibold tracking-tight'>节点管理</h1>
           <Badge
             variant='secondary'
             className='font-mono text-xs font-medium tabular-nums'
@@ -177,7 +177,7 @@ export function NodeWorkbenchToolbar({
       </div>
 
       {/* Compact Search & Multi-Facet Filter Bar */}
-      <div className='bg-card border-border flex flex-col gap-3 rounded-xl border px-3.5 py-3 shadow-xs'>
+      <div className='bg-card border-border mt-8 flex flex-col gap-3 rounded-xl border px-3.5 py-3 shadow-xs'>
         <div className='flex flex-wrap items-center gap-3'>
           <div className='relative min-w-[220px] flex-1 sm:max-w-sm'>
             <Search className='text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2' />

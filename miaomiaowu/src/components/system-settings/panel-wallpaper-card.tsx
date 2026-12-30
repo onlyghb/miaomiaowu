@@ -133,8 +133,7 @@ export function PanelWallpaperCard() {
           <Wallpaper className='size-5' /> 面板壁纸
         </CardTitle>
         <CardDescription>
-          液态玻璃主题的背景层。留空则使用内置极光(纯 CSS,不需要图片)。
-          其他主题是实色背景,设了图也透不出来。
+          仅对液态玻璃主题生效；留空时使用内置极光背景。
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -175,8 +174,8 @@ export function PanelWallpaperCard() {
               </Button>
             </div>
             <p className='text-muted-foreground text-xs'>
-              上传后立即生效,无需再点保存。支持 JPG / PNG / WebP / GIF, 上限
-              8MB。也可以直接填外链。
+              上传后立即生效；支持 JPG / PNG / WebP /
+              GIF（≤8MB），也可填写外链。
             </p>
           </div>
 
@@ -184,7 +183,7 @@ export function PanelWallpaperCard() {
             <Label htmlFor='pw-dim'>
               遮罩强度
               <span className='text-muted-foreground ml-1 text-xs font-normal'>
-                · 让文字压得住花哨的照片
+                · 提升文字可读性
               </span>
             </Label>
             <div className='flex items-center gap-3'>
@@ -269,8 +268,7 @@ export function PanelWallpaperCard() {
             <div className='space-y-0.5'>
               <Label htmlFor='pw-reduce'>降低透明度</Label>
               <p className='text-muted-foreground max-w-prose text-xs'>
-                玻璃退化成实色面板。眩光敏感时可开;集显设备上也建议开 ——
-                一屏几十张卡各带一层模糊会掉帧。
+                将玻璃效果转为实色面板，可减少眩光并提升低配设备流畅度。
               </p>
             </div>
             <Switch

@@ -149,10 +149,9 @@ export function AutoBackupCard() {
           <CloudUpload className='size-5' /> 自动备份
         </CardTitle>
         <CardDescription>
-          定时打一份完整备份(数据库、订阅文件)并上传到远端,按份数保留。
-          凭据加密存储,保存后不再回显。
+          定时备份数据库与订阅文件到远端并按份数保留，凭据加密存储。
           {data?.last_run && (
-            <span className='ml-1'>上次成功:{data.last_run}</span>
+            <span className='ml-1'>上次成功：{data.last_run}</span>
           )}
         </CardDescription>
       </CardHeader>
@@ -225,7 +224,7 @@ export function AutoBackupCard() {
               }}
             />
             <p className='text-muted-foreground text-xs'>
-              如 3 = 每天凌晨3点备份;留空则按上面的间隔
+              如 3 表示每天 3:00，留空按间隔
             </p>
           </div>
           <div className='space-y-1.5'>
@@ -365,8 +364,7 @@ export function AutoBackupCard() {
               />
             </div>
             <p className='text-muted-foreground text-xs sm:col-span-2'>
-              用个人账号的 refresh token,不要用服务账号 ——
-              服务账号的存储配额几乎为 0,大备份必然上传失败。
+              请使用个人账号 Refresh Token（服务账号无存储配额）。
             </p>
           </div>
         )}
@@ -400,8 +398,7 @@ export function AutoBackupCard() {
           </Button>
         </div>
         <p className='text-muted-foreground text-xs'>
-          「测试连接」会上传一个小文件、列一次目录再删掉 ——
-          只测能否连上是不够的,最常见的配错是能连但没有写权限。
+          「测试连接」会上传并删除测试文件以验证写入权限。
         </p>
       </CardContent>
     </Card>

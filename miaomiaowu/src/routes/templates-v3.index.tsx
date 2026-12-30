@@ -36,6 +36,8 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { Skeleton } from '@/components/ui/skeleton'
+import { QueryErrorAlert } from '@/components/query-error-alert'
 import { SingboxTemplateStudioDialog } from '@/components/templates/singbox-template-studio-dialog'
 import {
   DEFAULT_SINGBOX_V114_TEMPLATE,
@@ -76,7 +78,13 @@ function SingboxTemplatesPage() {
   })
   const isAdmin = Boolean(profile?.is_admin)
 
-  const { data: templateListData, isLoading } = useQuery<{
+  const {
+    data: templateListData,
+    isLoading,
+    isError: isTemplatesError,
+    isFetching: isTemplatesFetching,
+    refetch: refetchTemplates,
+  } = useQuery<{
     templates: string[]
   }>({
     queryKey: ['rule-templates'],
@@ -234,13 +242,12 @@ function SingboxTemplatesPage() {
     <div className='bg-background min-h-svh'>
       <main className='mx-auto w-full max-w-5xl px-4 py-8 pt-24 sm:px-6'>
         <div className='flex flex-wrap items-start justify-between gap-4'>
-          <section className='space-y-1.5'>
+          <section className='space-y-2'>
             <h1 className='text-3xl font-semibold tracking-tight'>
               sing-box 模板管理
             </h1>
             <p className='text-muted-foreground text-sm'>
-              管理 sing-box 1.14 JSON 模板。支持可视化工作室分组、路由、DNS 与
-              HTTP 客户端编排及实时 Schema 校验。
+              管理与编排 sing-box 1.14 JSON 订阅模板。
             </p>
           </section>
           {isAdmin && (
@@ -284,7 +291,27 @@ function SingboxTemplatesPage() {
           </CardHeader>
           <CardContent>
             {isLoading ? (
-              <p className='text-muted-foreground text-sm'>加载中...</p>
+              <div className='divide-y rounded-md border'>
+                {Array.from({ length: 3 }).map((_, index) => (
+                  <div
+                    key={index}
+                    className='flex items-center justify-between gap-3 px-4 py-3'
+                  >
+                    <Skeleton className='h-5 w-48' />
+                    <div className='flex items-center gap-1.5'>
+                      <Skeleton className='h-8 w-20' />
+                      <Skeleton className='h-8 w-24' />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : isTemplatesError ? (
+              <QueryErrorAlert
+                title='加载模板列表失败'
+                description='无法获取 sing-box 模板列表，请检查网络连接后重试。'
+                isRetrying={isTemplatesFetching}
+                onRetry={() => void refetchTemplates()}
+              />
             ) : templates.length === 0 ? (
               <p className='text-muted-foreground py-8 text-center text-sm'>
                 暂无自定义 sing-box 模板。点击右上角「新建模板」或「上传
