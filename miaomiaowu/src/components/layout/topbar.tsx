@@ -8,11 +8,8 @@ import {
   adminNavLinks,
   applyNavMenuConfig,
   baseNavLinks,
-  navGroupLabels,
-  navGroupOrder,
+  groupNavLinks,
   navMenuQueryFn,
-  type NavGroup,
-  type NavLink,
 } from '@/lib/nav-links'
 import { profileQueryFn } from '@/lib/profile'
 import { cn } from '@/lib/utils'
@@ -90,24 +87,15 @@ export function Topbar() {
     [allNavLinks]
   )
 
-  const groupedSecondaryLinks = useMemo(() => {
-    const groups: {
-      group: NavGroup
-      label: string
-      links: NavLink[]
-    }[] = []
-    for (const group of navGroupOrder) {
-      const links = secondaryLinks.filter((link) => link.group === group)
-      if (links.length > 0) {
-        groups.push({
-          group,
-          label: navGroupLabels[group],
-          links,
-        })
-      }
-    }
-    return groups
-  }, [secondaryLinks])
+  const groupedMobileLinks = useMemo(
+    () => groupNavLinks(allNavLinks),
+    [allNavLinks]
+  )
+
+  const groupedSecondaryLinks = useMemo(
+    () => groupNavLinks(secondaryLinks),
+    [secondaryLinks]
+  )
 
   const hasActiveSecondary = useMemo(
     () => secondaryLinks.some((link) => isRouteActive(pathname, link.to)),
@@ -151,27 +139,44 @@ export function Topbar() {
               </SheetHeader>
               <nav
                 aria-label='移动端导航'
-                className='flex flex-1 flex-col gap-1.5 overflow-y-auto p-3'
+                className='flex flex-1 flex-col gap-3 overflow-y-auto p-3'
               >
-                {allNavLinks.map(({ title, to, icon: Icon }) => (
-                  <Link
-                    key={to}
-                    to={to}
-                    activeOptions={{ exact: to === '/' }}
-                    onClick={() => setMobileMenuOpen(false)}
-                    className='pixel-button bg-background/75 text-foreground hover:bg-accent/35 hover:text-accent-foreground dark:bg-input/30 dark:hover:bg-accent/45 dark:hover:text-accent-foreground flex h-10 w-full items-center gap-3 border-[color:rgba(137,110,96,0.45)] px-3 py-2 text-sm font-semibold tracking-wider transition-all dark:border-[color:rgba(255,255,255,0.18)]'
-                    activeProps={{
-                      className: ACTIVE_NAV_CLASS,
-                    }}
-                  >
-                    <NavIcon
-                      icon={Icon}
-                      to={to}
-                      className='size-[18px] shrink-0'
-                    />
-                    <span className='truncate'>{title}</span>
-                  </Link>
-                ))}
+                {groupedMobileLinks.map(
+                  ({ group, label, links }, groupIndex) => (
+                    <Fragment key={group}>
+                      {groupIndex > 0 && (
+                        <div
+                          className='border-border/70 border-t'
+                          role='separator'
+                        />
+                      )}
+                      <div className='flex flex-col gap-1.5'>
+                        <div className='text-muted-foreground px-1 text-xs font-semibold tracking-wider'>
+                          {label}
+                        </div>
+                        {links.map(({ title, to, icon: Icon }) => (
+                          <Link
+                            key={to}
+                            to={to}
+                            activeOptions={{ exact: to === '/' }}
+                            onClick={() => setMobileMenuOpen(false)}
+                            className='pixel-button bg-background/75 text-foreground hover:bg-accent/35 hover:text-accent-foreground dark:bg-input/30 dark:hover:bg-accent/45 dark:hover:text-accent-foreground flex h-10 w-full items-center gap-3 border-[color:rgba(137,110,96,0.45)] px-3 py-2 text-sm font-semibold tracking-wider transition-all dark:border-[color:rgba(255,255,255,0.18)]'
+                            activeProps={{
+                              className: ACTIVE_NAV_CLASS,
+                            }}
+                          >
+                            <NavIcon
+                              icon={Icon}
+                              to={to}
+                              className='size-[18px] shrink-0'
+                            />
+                            <span className='truncate'>{title}</span>
+                          </Link>
+                        ))}
+                      </div>
+                    </Fragment>
+                  )
+                )}
               </nav>
             </SheetContent>
           </Sheet>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react'
+import { Fragment, useEffect, useMemo } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import {
@@ -17,9 +17,10 @@ import { api } from '@/lib/api'
 import { getApiErrorMessage } from '@/lib/handle-server-error'
 import {
   adminNavLinks,
-  applyNavMenuConfig,
   baseNavLinks,
+  groupNavLinks,
   navMenuQueryFn,
+  resolveNavMenuLinks,
 } from '@/lib/nav-links'
 import { profileQueryFn } from '@/lib/profile'
 import { THEME_STYLE_OPTIONS, useThemeStyleStore } from '@/lib/theme-style'
@@ -115,12 +116,14 @@ export function CommandPalette() {
 
   const navLinks = useMemo(
     () =>
-      applyNavMenuConfig(
+      resolveNavMenuLinks(
         isAdmin ? [...baseNavLinks, ...adminNavLinks] : baseNavLinks,
         navMenu
       ),
     [isAdmin, navMenu]
   )
+
+  const groupedNavLinks = useMemo(() => groupNavLinks(navLinks), [navLinks])
 
   const quickNodes = useMemo(
     () => (nodesData?.nodes ?? []).slice(0, 80),
@@ -143,20 +146,37 @@ export function CommandPalette() {
       <CommandList>
         <CommandEmpty>未找到匹配的页面、节点或命令</CommandEmpty>
 
-        <CommandGroup heading='页面导航'>
-          {navLinks.map(({ title, to, icon: Icon }) => (
-            <CommandItem
-              key={to}
-              value={`导航 ${title} ${to}`}
-              onSelect={() => runCommand(() => void navigate({ to }))}
-            >
-              <Icon className='size-4' />
-              <span>{title}</span>
-              <CommandShortcut>{to}</CommandShortcut>
-            </CommandItem>
-          ))}
+        {groupedNavLinks.map(({ group, label, links }, groupIndex) => (
+          <Fragment key={group}>
+            {groupIndex > 0 && <CommandSeparator />}
+            <CommandGroup heading={label}>
+              {links.map(({ title, to, icon: Icon, hidden }) => (
+                <CommandItem
+                  key={to}
+                  value={`页面导航 导航 ${label} ${title} ${to}${hidden ? ' 已隐藏' : ''}`}
+                  onSelect={() => runCommand(() => void navigate({ to }))}
+                >
+                  <Icon className='size-4' />
+                  <span>{title}</span>
+                  {hidden && (
+                    <Badge
+                      variant='secondary'
+                      className='text-muted-foreground rounded-full px-1.5 py-0 text-[10px] font-medium'
+                    >
+                      已隐藏
+                    </Badge>
+                  )}
+                  <CommandShortcut>{to}</CommandShortcut>
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          </Fragment>
+        ))}
+
+        {groupedNavLinks.length > 0 && <CommandSeparator />}
+        <CommandGroup>
           <CommandItem
-            value='导航 个人设置 /settings'
+            value='页面导航 导航 个人设置 /settings'
             onSelect={() =>
               runCommand(() => void navigate({ to: '/settings' }))
             }
