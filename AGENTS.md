@@ -93,6 +93,7 @@ GitHub Releases are published exclusively by `.github/workflows/build.yml`:
 - **Stable channel (`v*` tags)**: Pushing a `v*` tag publishes a non-prerelease GitHub Release marked as `latest` (`/releases/latest`) with `checksums.txt` and build provenance attestations.
 - **Rolling channel (`main` branch)**: Pushes to `main` update the `latest-main` tag and publish a GitHub **prerelease** (`prerelease: true`, `make_latest: false`) so `/releases/latest` always remains on the latest verified `v*` release.
 - **In-app updater channel selection**: Controlled by `MMW_UPDATE_CHANNEL` (`stable` by default, querying `/releases/latest`; set `MMW_UPDATE_CHANNEL=rolling` to opt into `/releases/tags/latest-main`). Both channels enforce mandatory `checksums.txt` SHA-256 verification.
+- **Container images (`.github/workflows/docker-ghcr.yml`)**: Publishes multi-arch GHCR images with signed build provenance attestations (`actions/attest-build-provenance`, verifiable via `gh attestation verify`); `:latest` is updated only on stable semver `v*` tags, while manual `workflow_dispatch` runs on `main` publish only `:main` and `:sha-<short>`.
 
 To cut a new versioned release manually (after ensuring all verification checks pass on `main`):
 
