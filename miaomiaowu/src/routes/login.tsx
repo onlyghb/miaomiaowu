@@ -97,7 +97,6 @@ function handleLoginSuccess(
   navigate: ReturnType<typeof useNavigate>
 ) {
   auth.setAccessToken(payload.token)
-  queryClient.invalidateQueries({ queryKey: ['traffic-summary'] })
   queryClient.setQueryData(['profile'], {
     username: payload.username,
     email: payload.email,

@@ -6,13 +6,11 @@ export const SUBSCRIPTION_QUERY_KEYS = {
   userConfig: ['user-config'] as const,
   nodes: ['nodes'] as const,
   subscribeFiles: ['subscribe-files'] as const,
-  subscribeTraffic: ['subscribe-traffic'] as const,
   subscribeFileContent: (filename?: string) =>
     ['subscribe-file-content', filename] as const,
   ruleFile: (filename?: string) => ['rule-file', filename] as const,
   externalSubscriptions: ['external-subscriptions'] as const,
   proxyProviderConfigs: ['proxy-provider-configs'] as const,
-  probeConfig: ['probe-config'] as const,
   userToken: ['user-token'] as const,
   v3Templates: ['template-v3-list'] as const,
   v2Templates: ['templates'] as const,
@@ -28,8 +26,6 @@ interface UserConfigResponse {
   force_sync_external?: boolean
   match_rule?: string
   cache_expire_minutes?: number
-  sync_traffic?: boolean
-  enable_probe_binding?: boolean
   node_order?: number[]
 }
 
@@ -44,7 +40,6 @@ export interface AdminNodeItem {
   tag: string
   tags?: string[]
   original_server: string
-  probe_server: string
   created_at: string
   updated_at: string
 }
@@ -104,12 +99,6 @@ export interface OverrideScriptItem {
   name: string
   hook: string
   enabled: boolean
-}
-
-export interface ProbeServerItem {
-  id: number
-  name: string
-  server_id: string
 }
 
 export interface V3TemplateListItem {
@@ -191,21 +180,6 @@ export function useProxyProviderConfigsQuery(enabled: boolean) {
     queryFn: async () => {
       const response = await api.get('/api/user/proxy-provider-configs')
       return response.data as ProxyProviderConfigItem[]
-    },
-    enabled,
-  })
-}
-
-export function useProbeConfigQuery(enabled: boolean) {
-  return useQuery({
-    queryKey: SUBSCRIPTION_QUERY_KEYS.probeConfig,
-    queryFn: async () => {
-      const response = await api.get('/api/admin/probe-config')
-      return response.data as {
-        config: {
-          servers: ProbeServerItem[]
-        }
-      }
     },
     enabled,
   })

@@ -177,9 +177,6 @@ func (h *nodesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.handleFetchSubscription(w, r)
 	case path == "parse-uris" && r.Method == http.MethodPost:
 		h.handleParseURIs(w, r)
-	case strings.HasSuffix(path, "/probe-binding") && r.Method == http.MethodPut:
-		idSegment := strings.TrimSuffix(path, "/probe-binding")
-		h.handleUpdateProbeBinding(w, r, idSegment)
 	case strings.HasSuffix(path, "/server") && r.Method == http.MethodPut:
 		idSegment := strings.TrimSuffix(path, "/server")
 		h.handleUpdateServer(w, r, idSegment)
@@ -189,7 +186,7 @@ func (h *nodesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.HasSuffix(path, "/config") && r.Method == http.MethodPut:
 		idSegment := strings.TrimSuffix(path, "/config")
 		h.handleUpdateConfig(w, r, idSegment)
-	case path != "" && path != "batch" && path != "fetch-subscription" && !strings.HasSuffix(path, "/probe-binding") && !strings.HasSuffix(path, "/server") && !strings.HasSuffix(path, "/restore-server") && !strings.HasSuffix(path, "/config") && (r.Method == http.MethodPut || r.Method == http.MethodPatch):
+	case path != "" && path != "batch" && path != "fetch-subscription" && !strings.HasSuffix(path, "/server") && !strings.HasSuffix(path, "/restore-server") && !strings.HasSuffix(path, "/config") && (r.Method == http.MethodPut || r.Method == http.MethodPatch):
 		h.handleUpdate(w, r, path)
 	case path != "" && path != "batch" && path != "fetch-subscription" && r.Method == http.MethodDelete:
 		h.handleDelete(w, r, path)
@@ -1248,7 +1245,6 @@ type nodeDTO struct {
 	Tag               string    `json:"tag"`
 	Tags              []string  `json:"tags"`
 	OriginalServer    string    `json:"original_server"`
-	ProbeServer       string    `json:"probe_server"`
 	ChainProxyNodeID  *int64    `json:"chain_proxy_node_id"`
 	RelayGroupName    string    `json:"relay_group_name"`
 	RelayGroupNodeIDs []int64   `json:"relay_group_node_ids"`
@@ -1277,7 +1273,6 @@ func convertNode(node storage.Node) nodeDTO {
 		Tag:               node.Tag,
 		Tags:              tags,
 		OriginalServer:    node.OriginalServer,
-		ProbeServer:       node.ProbeServer,
 		ChainProxyNodeID:  node.ChainProxyNodeID,
 		RelayGroupName:    node.RelayGroupName,
 		RelayGroupNodeIDs: relayGroupNodeIDs,
@@ -1545,48 +1540,6 @@ func (h *nodesHandler) handleParseURIs(w http.ResponseWriter, r *http.Request) {
 	respondJSON(w, http.StatusOK, map[string]any{
 		"proxies": proxies,
 		"count":   len(proxies),
-	})
-}
-
-// handleUpdateProbeBinding updates the probe server binding for a node.
-func (h *nodesHandler) handleUpdateProbeBinding(w http.ResponseWriter, r *http.Request, idSegment string) {
-	username := auth.UsernameFromContext(r.Context())
-	if username == "" {
-		writeError(w, http.StatusUnauthorized, errors.New("用户未认证"))
-		return
-	}
-
-	nodeID, err := strconv.ParseInt(idSegment, 10, 64)
-	if err != nil || nodeID <= 0 {
-		writeBadRequest(w, "无效的节点ID")
-		return
-	}
-
-	var req struct {
-		ProbeServer string `json:"probe_server"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeBadRequest(w, "请求格式不正确")
-		return
-	}
-
-	if err := h.repo.UpdateNodeProbeServer(r.Context(), nodeID, username, req.ProbeServer); err != nil {
-		if errors.Is(err, storage.ErrNodeNotFound) {
-			writeError(w, http.StatusNotFound, errors.New("节点不存在"))
-			return
-		}
-		writeError(w, http.StatusInternalServerError, err)
-		return
-	}
-
-	node, err := h.repo.GetNode(r.Context(), nodeID, username)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
-	}
-
-	respondJSON(w, http.StatusOK, map[string]any{
-		"node": convertNode(node),
 	})
 }
 

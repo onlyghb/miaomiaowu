@@ -685,10 +685,6 @@ function NodesPage() {
     nodeId: string
     ips: string[]
   } | null>(null) // IP选择菜单状态
-  const [probeBindingDialogOpen, setProbeBindingDialogOpen] = useState(false)
-  const [probeSearchQuery, setProbeSearchQuery] = useState('')
-  const [selectedNodeForProbe, setSelectedNodeForProbe] =
-    useState<ParsedNode | null>(null)
   const [exchangeDialogOpen, setExchangeDialogOpen] = useState(false)
   const [sourceNodeForExchange, setSourceNodeForExchange] =
     useState<ParsedNode | null>(null)
@@ -911,8 +907,6 @@ function NodesPage() {
         force_sync_external: boolean
         match_rule: string
         cache_expire_minutes: number
-        sync_traffic: boolean
-        enable_probe_binding: boolean
         node_order: number[]
       }
     },
@@ -1057,24 +1051,6 @@ function NodesPage() {
       }
     }
   }, [])
-
-  // 获取探针服务器列表
-  const { data: probeConfigResponse, refetch: refetchProbeConfig } = useQuery({
-    queryKey: ['probe-config'],
-    queryFn: async () => {
-      const response = await api.get('/api/admin/probe-config')
-      return response.data as {
-        config: {
-          probe_type: string
-          address: string
-          servers: Array<{ id: number; name: string; server_id: string }>
-        }
-      }
-    },
-    enabled: false, // 手动触发，不自动执行
-  })
-
-  const probeConfig = probeConfigResponse?.config
 
   // 获取已保存的节点
   const { data: nodesData } = useQuery({
@@ -1248,28 +1224,6 @@ function NodesPage() {
     },
     onError: (error: any) => {
       toast.error(error.response?.data?.error || 'Clash 配置更新失败')
-    },
-  })
-
-  // 更新节点探针绑定
-  const updateProbeBindingMutation = useMutation({
-    mutationFn: async (payload: { nodeId: number; probeServer: string }) => {
-      const response = await api.put(
-        `/api/admin/nodes/${payload.nodeId}/probe-binding`,
-        {
-          probe_server: payload.probeServer,
-        }
-      )
-      return response.data
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['nodes'] })
-      toast.success('探针绑定已更新')
-      setProbeBindingDialogOpen(false)
-      setSelectedNodeForProbe(null)
-    },
-    onError: (error: any) => {
-      toast.error(error.response?.data?.error || '探针绑定更新失败')
     },
   })
 
@@ -2446,7 +2400,6 @@ function NodesPage() {
         tag: '链式代理',
         tags: ['链式代理'],
         original_server: sourceNode.original_server,
-        probe_server: sourceNode.probe_server || '',
         chain_proxy_node_id: targetNode.id,
       })
       return response.data
@@ -2609,9 +2562,8 @@ function NodesPage() {
           update_interval_minutes: variables.updateIntervalMinutes,
           name_prefix: namePrefix,
         })
-        // 刷新外部订阅列表和流量数据
+        // 刷新外部订阅列表
         queryClient.invalidateQueries({ queryKey: ['external-subscriptions'] })
-        queryClient.invalidateQueries({ queryKey: ['traffic-summary'] })
       } catch (error) {
         // 如果保存失败（比如已经存在），忽略错误
         console.log('保存外部订阅链接失败（可能已存在）:', error)
@@ -3507,12 +3459,6 @@ function NodesPage() {
     setExchangeDialogOpen(true)
   }
 
-  const handleOpenProbeBindingForNode = (dbNode: ParsedNode) => {
-    setSelectedNodeForProbe(dbNode)
-    setProbeBindingDialogOpen(true)
-    refetchProbeConfig()
-  }
-
   const handleOpenTempSubForNode = (dbId: number) => {
     setTempSubSingleNodeId(dbId)
     setTempSubUrl('')
@@ -3941,7 +3887,6 @@ vless://uuid@example.com:443?type=ws&security=tls&path=/websocket#VLESS节点
                         className='inline h-4 w-4 [filter:invert(63%)_sepia(45%)_saturate(1068%)_hue-rotate(327deg)_brightness(95%)_contrast(88%)]'
                       />{' '}
                       创建链式代理，
-                      <Activity className='inline h-4 w-4' /> 绑定探针，
                       <Zap className='inline h-4 w-4' /> TCPing延迟测试，
                       <Flag className='inline h-4 w-4' /> 添加地区emoji，
                       <img
@@ -4514,12 +4459,6 @@ vless://uuid@example.com:443?type=ws&security=tls&path=/websocket#VLESS节点
                                     onNameEditSubmit={handleNameEditSubmit}
                                     onNameEditCancel={handleNameEditCancel}
                                     onOpenExchange={handleOpenExchangeForNode}
-                                    enableProbeBinding={
-                                      userConfig?.enable_probe_binding
-                                    }
-                                    onOpenProbeBinding={
-                                      handleOpenProbeBindingForNode
-                                    }
                                     tcpingResult={tcpingResult}
                                     isTcpingLoading={isTcpingLoading}
                                     onTcping={handleTcping}
@@ -4646,12 +4585,6 @@ vless://uuid@example.com:443?type=ws&security=tls&path=/websocket#VLESS节点
                                       onNameEditSubmit={handleNameEditSubmit}
                                       onNameEditCancel={handleNameEditCancel}
                                       onOpenExchange={handleOpenExchangeForNode}
-                                      enableProbeBinding={
-                                        userConfig?.enable_probe_binding
-                                      }
-                                      onOpenProbeBinding={
-                                        handleOpenProbeBindingForNode
-                                      }
                                       tcpingResult={tcpingResult}
                                       isTcpingLoading={isTcpingLoading}
                                       onTcping={handleTcping}
@@ -4821,12 +4754,6 @@ vless://uuid@example.com:443?type=ws&security=tls&path=/websocket#VLESS节点
                                         onRestoreSavedServer={
                                           handleRestoreSavedNodeServer
                                         }
-                                        enableProbeBinding={
-                                          userConfig?.enable_probe_binding
-                                        }
-                                        onOpenProbeBinding={
-                                          handleOpenProbeBindingForNode
-                                        }
                                         tcpingResult={tcpingResult}
                                         isTcpingLoading={isTcpingLoading}
                                         onTcping={handleTcping}
@@ -4991,12 +4918,6 @@ vless://uuid@example.com:443?type=ws&security=tls&path=/websocket#VLESS节点
                                         onRestoreSavedServer={
                                           handleRestoreSavedNodeServer
                                         }
-                                        enableProbeBinding={
-                                          userConfig?.enable_probe_binding
-                                        }
-                                        onOpenProbeBinding={
-                                          handleOpenProbeBindingForNode
-                                        }
                                         tcpingResult={tcpingResult}
                                         isTcpingLoading={isTcpingLoading}
                                         onTcping={handleTcping}
@@ -5154,12 +5075,6 @@ vless://uuid@example.com:443?type=ws&security=tls&path=/websocket#VLESS节点
                                         }
                                         onRestoreSavedServer={
                                           handleRestoreSavedNodeServer
-                                        }
-                                        enableProbeBinding={
-                                          userConfig?.enable_probe_binding
-                                        }
-                                        onOpenProbeBinding={
-                                          handleOpenProbeBindingForNode
                                         }
                                         tcpingResult={tcpingResult}
                                         isTcpingLoading={isTcpingLoading}
@@ -5353,12 +5268,6 @@ vless://uuid@example.com:443?type=ws&security=tls&path=/websocket#VLESS节点
                                         onRestoreSavedServer={
                                           handleRestoreSavedNodeServer
                                         }
-                                        enableProbeBinding={
-                                          userConfig?.enable_probe_binding
-                                        }
-                                        onOpenProbeBinding={
-                                          handleOpenProbeBindingForNode
-                                        }
                                         tcpingResult={tcpingResult}
                                         isTcpingLoading={isTcpingLoading}
                                         onTcping={handleTcping}
@@ -5542,101 +5451,6 @@ vless://uuid@example.com:443?type=ws&security=tls&path=/websocket#VLESS节点
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-
-      {/* 探针绑定对话框 */}
-      <Dialog
-        open={probeBindingDialogOpen}
-        onOpenChange={(open) => {
-          setProbeBindingDialogOpen(open)
-          if (!open) setProbeSearchQuery('')
-        }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>绑定探针服务器</DialogTitle>
-            <DialogDescription>
-              为节点 "{selectedNodeForProbe?.node_name}" 选择要绑定的探针服务器
-            </DialogDescription>
-          </DialogHeader>
-          <div className='space-y-4 py-4'>
-            {probeConfig?.servers && probeConfig.servers.length > 0 ? (
-              <div className='space-y-2'>
-                <Input
-                  placeholder='搜索服务器...'
-                  value={probeSearchQuery}
-                  onChange={(e) => setProbeSearchQuery(e.target.value)}
-                  className='text-sm'
-                />
-                <div className='max-h-[300px] space-y-2 overflow-y-auto pr-1'>
-                  {probeConfig.servers
-                    .filter(
-                      (s) =>
-                        !probeSearchQuery ||
-                        s.name
-                          .toLowerCase()
-                          .includes(probeSearchQuery.toLowerCase()) ||
-                        s.server_id
-                          .toLowerCase()
-                          .includes(probeSearchQuery.toLowerCase())
-                    )
-                    .map((server) => (
-                      <Button
-                        key={server.id}
-                        variant={
-                          selectedNodeForProbe?.probe_server === server.name
-                            ? 'default'
-                            : 'outline'
-                        }
-                        className='w-full justify-start'
-                        onClick={() => {
-                          if (selectedNodeForProbe) {
-                            updateProbeBindingMutation.mutate({
-                              nodeId: selectedNodeForProbe.id,
-                              probeServer: server.name,
-                            })
-                          }
-                        }}
-                        disabled={updateProbeBindingMutation.isPending}
-                      >
-                        <div className='flex items-center gap-2'>
-                          <Activity className='size-4' />
-                          <div className='text-left'>
-                            <div className='font-medium'>{server.name}</div>
-                            <div className='text-muted-foreground text-xs'>
-                              ID: {server.server_id}
-                            </div>
-                          </div>
-                        </div>
-                      </Button>
-                    ))}
-                </div>
-                {selectedNodeForProbe?.probe_server && (
-                  <Button
-                    variant='ghost'
-                    className='w-full'
-                    onClick={() => {
-                      if (selectedNodeForProbe) {
-                        updateProbeBindingMutation.mutate({
-                          nodeId: selectedNodeForProbe.id,
-                          probeServer: '',
-                        })
-                      }
-                    }}
-                    disabled={updateProbeBindingMutation.isPending}
-                  >
-                    <X className='mr-2 size-4' />
-                    取消绑定
-                  </Button>
-                )}
-              </div>
-            ) : (
-              <div className='text-muted-foreground py-8 text-center text-sm'>
-                暂无可用的探针服务器
-              </div>
-            )}
-          </div>
-        </DialogContent>
-      </Dialog>
 
       <NodeQrCodeDialog node={qrNode} onClose={() => setQrNode(null)} />
 

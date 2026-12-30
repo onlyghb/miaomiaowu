@@ -15,7 +15,6 @@ export function SignOutDialog({ open, onOpenChange }: SignOutDialogProps) {
 
   const handleSignOut = () => {
     auth.reset()
-    queryClient.removeQueries({ queryKey: ['traffic-summary'] })
     queryClient.removeQueries({ queryKey: ['user-token'] })
     queryClient.removeQueries({ queryKey: ['profile'] })
     navigate({

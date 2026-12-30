@@ -6,7 +6,6 @@ import {
   type SetStateAction,
 } from 'react'
 import { format } from 'date-fns'
-import { Link } from '@tanstack/react-router'
 import {
   AlertCircle,
   Calendar as CalendarIcon,
@@ -18,7 +17,6 @@ import {
 import { cn } from '@/lib/utils'
 import type {
   AdminNodeItem,
-  ProbeServerItem,
   V3TemplateListItem,
 } from '@/hooks/use-subscription-queries'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -82,7 +80,6 @@ interface SubscriptionInspectorSheetProps {
   v3Templates: V3TemplateListItem[]
   allNodeTags: string[]
   allNodes: AdminNodeItem[]
-  probeServers: ProbeServerItem[]
   isMetadataDirty: boolean
   isSavingMetadata: boolean
   onSaveMetadata: () => MetadataFieldErrors | null
@@ -119,7 +116,6 @@ export function SubscriptionInspectorSheet({
   v3Templates,
   allNodeTags,
   allNodes,
-  probeServers,
   isMetadataDirty,
   isSavingMetadata,
   onSaveMetadata,
@@ -714,7 +710,7 @@ export function SubscriptionInspectorSheet({
                 )}
               </TabsContent>
 
-              {/* 流量与统计 */}
+              {/* 流量设置 */}
               <TabsContent value='traffic' className='mt-0 space-y-5'>
                 <div className='space-y-1.5'>
                   <Label htmlFor='inspector-traffic-limit'>
@@ -732,69 +728,11 @@ export function SubscriptionInspectorSheet({
                         traffic_limit: e.target.value,
                       })
                     }
-                    placeholder='留空则使用探针服务器的总流量'
+                    placeholder='留空则不限制'
                   />
                   <p className='text-muted-foreground text-xs'>
-                    手动设置总流量上限，订阅信息中的总流量将使用此值。留空则跟随探针。
+                    手动设置总流量上限，订阅信息中的总流量将使用此值。
                   </p>
-                </div>
-
-                <div className='space-y-2'>
-                  <Label>统计服务器（可选）</Label>
-                  {probeServers.length > 0 ? (
-                    <>
-                      <div className='flex flex-wrap gap-2'>
-                        {probeServers.map((srv) => {
-                          const selectedIds = metadataForm.stats_server_ids
-                            ? metadataForm.stats_server_ids
-                                .split(',')
-                                .map((s) => s.trim())
-                                .filter(Boolean)
-                            : []
-                          const isSelected = selectedIds.includes(srv.server_id)
-                          return (
-                            <Button
-                              key={srv.server_id}
-                              type='button'
-                              variant={isSelected ? 'default' : 'outline'}
-                              size='sm'
-                              onClick={() => {
-                                const newIds = isSelected
-                                  ? selectedIds.filter(
-                                      (id) => id !== srv.server_id
-                                    )
-                                  : [...selectedIds, srv.server_id]
-                                setMetadataForm({
-                                  ...metadataForm,
-                                  stats_server_ids: newIds.join(','),
-                                })
-                              }}
-                            >
-                              {srv.name}
-                            </Button>
-                          )
-                        })}
-                      </div>
-                      <p className='text-muted-foreground text-xs'>
-                        选择后，订阅信息中的已用流量将只统计选中服务器的流量。不选择则使用全部服务器。
-                      </p>
-                    </>
-                  ) : (
-                    <div className='flex flex-wrap items-center justify-between gap-2 rounded-md border border-dashed p-3'>
-                      <p className='text-muted-foreground text-xs'>
-                        未配置探针服务器，请先在节点管理中配置探针。
-                      </p>
-                      <Button type='button' variant='outline' size='sm' asChild>
-                        <Link
-                          to='/nodes'
-                          search={{ action: undefined }}
-                          onClick={() => requestClose()}
-                        >
-                          前往节点管理
-                        </Link>
-                      </Button>
-                    </div>
-                  )}
                 </div>
               </TabsContent>
 

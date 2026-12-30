@@ -1,5 +1,5 @@
 import type React from 'react'
-import { Activity, Check, Link2, Loader2, Pencil, X, Zap } from 'lucide-react'
+import { Check, Link2, Loader2, Pencil, X, Zap } from 'lucide-react'
 import ExchangeIcon from '@/assets/icons/exchange.svg'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -38,8 +38,6 @@ interface MobileNodeCardContentProps {
   onNameEditSubmit: (node: TempNode) => void
   onNameEditCancel: () => void
   onOpenExchange: (dbNode: ParsedNode) => void
-  enableProbeBinding?: boolean
-  onOpenProbeBinding: (dbNode: ParsedNode) => void
   tcpingResult?: TcpingResult
   isTcpingLoading: boolean
   onTcping: (node: TempNode) => void
@@ -73,8 +71,6 @@ export function MobileNodeCardContent({
   onNameEditSubmit,
   onNameEditCancel,
   onOpenExchange,
-  enableProbeBinding,
-  onOpenProbeBinding,
   tcpingResult,
   isTcpingLoading,
   onTcping,
@@ -243,18 +239,6 @@ export function MobileNodeCardContent({
           />
         </Button>
       )}
-      {isExpanded && enableProbeBinding && node.isSaved && node.dbNode && (
-        <Button
-          variant='ghost'
-          size='icon'
-          className='size-7 text-[#d97757] hover:text-[#c66647]'
-          onClick={() => onOpenProbeBinding(node.dbNode!)}
-        >
-          <Activity
-            className={`size-4 ${node.dbNode.probe_server ? 'text-green-600' : ''}`}
-          />
-        </Button>
-      )}
       {renderTcpingButton()}
       {isExpanded && node.isSaved && node.dbNode && (
         <FlagEmojiPicker
@@ -390,15 +374,6 @@ export function MobileNodeCardContent({
               {t}
             </Badge>
           ))}
-          {isExpanded && node.isSaved && node.dbNode?.probe_server && (
-            <Badge
-              variant='secondary'
-              className='flex items-center gap-1 text-xs'
-            >
-              <Activity className='size-3' />
-              {node.dbNode.probe_server}
-            </Badge>
-          )}
         </div>
       </div>
 

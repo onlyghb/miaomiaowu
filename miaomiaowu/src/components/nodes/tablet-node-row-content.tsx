@@ -1,5 +1,5 @@
 import type React from 'react'
-import { Activity, Check, Loader2, Pencil, Undo2, X, Zap } from 'lucide-react'
+import { Check, Loader2, Pencil, Undo2, X, Zap } from 'lucide-react'
 import ExchangeIcon from '@/assets/icons/exchange.svg'
 import IpIcon from '@/assets/icons/ip.svg'
 import { Badge } from '@/components/ui/badge'
@@ -61,8 +61,6 @@ interface TabletNodeRowContentProps {
   onRestoreTempServer: (nodeId: string) => void
   isRestoringServer: boolean
   onRestoreSavedServer: (dbId: number | undefined) => void
-  enableProbeBinding?: boolean
-  onOpenProbeBinding: (dbNode: ParsedNode) => void
   tcpingResult?: TcpingResult
   isTcpingLoading: boolean
   onTcping: (node: TempNode) => void
@@ -104,8 +102,6 @@ export function TabletNodeRowContent({
   onRestoreTempServer,
   isRestoringServer,
   onRestoreSavedServer,
-  enableProbeBinding,
-  onOpenProbeBinding,
   tcpingResult,
   isTcpingLoading,
   onTcping,
@@ -425,29 +421,6 @@ export function TabletNodeRowContent({
           <Undo2 className='size-3' />
         </Button>
       )}
-      {enableProbeBinding && node.isSaved && node.dbNode && (
-        <Button
-          variant='ghost'
-          size='sm'
-          className={
-            isExpanded
-              ? 'border-primary/50 hover:border-primary size-5 shrink-0 border p-0'
-              : 'border-primary/50 size-5 shrink-0 border p-0'
-          }
-          title={
-            isExpanded
-              ? node.dbNode.probe_server
-                ? `当前绑定: ${node.dbNode.probe_server}`
-                : '绑定探针服务器'
-              : undefined
-          }
-          onClick={() => onOpenProbeBinding(node.dbNode!)}
-        >
-          <Activity
-            className={`size-3 ${node.dbNode.probe_server ? 'text-green-600' : 'text-[#d97757]'}`}
-          />
-        </Button>
-      )}
       {renderTcpingButton()}
     </div>
   )
@@ -559,17 +532,7 @@ export function TabletNodeRowContent({
           )}
         </TableCell>
         <TableCell>
-          <div className='flex flex-wrap gap-1'>
-            {tagBadges}
-            {node.isSaved && node.dbNode?.probe_server && (
-              <Badge
-                variant='secondary'
-                className='flex items-center gap-1 text-xs'
-              >
-                <Activity className='size-3' />
-              </Badge>
-            )}
-          </div>
+          <div className='flex flex-wrap gap-1'>{tagBadges}</div>
         </TableCell>
         <TableCell className='text-center'>
           <NodeConfigActions

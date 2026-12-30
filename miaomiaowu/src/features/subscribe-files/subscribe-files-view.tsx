@@ -27,7 +27,6 @@ import {
   useCustomRulesQuery,
   useExternalSubscriptionsQuery,
   useOverrideScriptsQuery,
-  useProbeConfigQuery,
   useProxyProviderConfigsQuery,
   useSubscribeFileContentQuery,
   useUserConfigQuery,
@@ -353,30 +352,6 @@ export function SubscribeFilesView({
 
   const files = filesData?.files ?? []
 
-  // 获取订阅流量数据（含探针总流量）
-  const { data: subscribeTrafficData } = useQuery({
-    queryKey: SUBSCRIPTION_QUERY_KEYS.subscribeTraffic,
-    queryFn: async () => {
-      const response = await api.get('/api/traffic/subscribe')
-      return response.data as {
-        items: Array<{ id: number; limit_gb: number; used_gb: number }>
-        probe_total?: { limit_gb: number; used_gb: number }
-      }
-    },
-    enabled: isAuthenticated,
-    refetchInterval: 5 * 60 * 1000,
-  })
-  const subscribeTrafficMap = useMemo(() => {
-    const map = new Map<number, { limit_gb: number; used_gb: number }>()
-    if (subscribeTrafficData?.items) {
-      for (const item of subscribeTrafficData.items) {
-        map.set(item.id, item)
-      }
-    }
-    return map
-  }, [subscribeTrafficData])
-  const probeTotal = subscribeTrafficData?.probe_total
-
   // 获取 V3 模板列表
   const { data: templatesData } = useV3TemplatesQuery(isAuthenticated)
   const v3Templates = templatesData?.templates ?? []
@@ -403,10 +378,6 @@ export function SubscribeFilesView({
   } = useProxyProviderConfigsQuery(isAuthenticated && enableProxyProvider)
   const proxyProviderConfigs = (proxyProviderConfigsData ??
     []) as ProxyProviderConfig[]
-
-  // 获取探针服务器列表（用于统计服务器选择）
-  const { data: probeConfigData } = useProbeConfigQuery(isAuthenticated)
-  const probeServers = probeConfigData?.config?.servers ?? []
 
   // 绑定 v3 模板
   const hasTemplateBindings = files.some((f) => f.template_filename)
@@ -652,7 +623,6 @@ export function SubscribeFilesView({
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['external-subscriptions'] })
-      queryClient.invalidateQueries({ queryKey: ['traffic-summary'] })
       toast.success('外部订阅已删除')
     },
     onError: (error: any) => {
@@ -685,7 +655,6 @@ export function SubscribeFilesView({
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['external-subscriptions'] })
       queryClient.invalidateQueries({ queryKey: ['nodes'] })
-      queryClient.invalidateQueries({ queryKey: ['traffic-summary'] })
       toast.success('外部订阅已更新')
     },
     onError: (error: any) => {
@@ -702,7 +671,6 @@ export function SubscribeFilesView({
     onSuccess: (data: any) => {
       queryClient.invalidateQueries({ queryKey: ['external-subscriptions'] })
       queryClient.invalidateQueries({ queryKey: ['nodes'] })
-      queryClient.invalidateQueries({ queryKey: ['traffic-summary'] })
       if (!externalSyncSelection.present(data))
         toast.success('外部订阅同步成功')
     },
@@ -724,7 +692,6 @@ export function SubscribeFilesView({
     onSuccess: (data: any) => {
       queryClient.invalidateQueries({ queryKey: ['external-subscriptions'] })
       queryClient.invalidateQueries({ queryKey: ['nodes'] })
-      queryClient.invalidateQueries({ queryKey: ['traffic-summary'] })
       if (!externalSyncSelection.present(data))
         toast.success(data.message || '订阅同步成功')
       setSyncingSingleId(null)
@@ -2687,10 +2654,7 @@ export function SubscribeFilesView({
           isV3Mode={isV3Mode}
           v3Templates={v3Templates}
           allNodeTags={allNodeTags}
-          probeServers={probeServers}
           dateFormatter={dateFormatter}
-          subscribeTrafficMap={subscribeTrafficMap}
-          probeTotal={probeTotal}
           enabledCustomRules={enabledCustomRules}
           enabledOverrideScripts={enabledOverrideScripts}
           overridePopoverFileId={overridePopoverFileId}
@@ -2881,7 +2845,6 @@ export function SubscribeFilesView({
             v3Templates={v3Templates}
             allNodeTags={allNodeTags}
             allNodes={allNodesData?.nodes ?? []}
-            probeServers={probeServers}
             isMetadataDirty={isMetadataDirty}
             isSavingMetadata={updateMetadataMutation.isPending}
             onSaveMetadata={handleUpdateMetadata}

@@ -3,13 +3,11 @@
 // 原先清单写在 topbar 里;做「排序 / 显示隐藏」时配置卡片也要拿同一份清单,
 // 于是挪到这里,顶栏与设置卡片都从这里取。
 import {
-  Activity,
   FileCode,
   FileStack,
   Link as LinkIcon,
   ListChecks,
   Network,
-  Radar,
   ScrollText,
   Settings,
   Users,
@@ -35,12 +33,6 @@ export interface NavLink {
 }
 
 export const baseNavLinks: NavLink[] = [
-  {
-    title: '流量信息',
-    to: '/',
-    icon: Activity,
-    group: 'subscription',
-  },
   {
     title: '订阅中心',
     to: '/subscription',
@@ -73,12 +65,6 @@ export const adminNavLinks: NavLink[] = [
     to: '/rule-providers',
     icon: ListChecks,
     group: 'rules',
-  },
-  {
-    title: '探针管理',
-    to: '/probe',
-    icon: Radar,
-    group: 'system',
   },
   {
     title: '用户管理',
