@@ -3,8 +3,11 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import {
   Download,
+  FileStack,
+  Link2,
   Moon,
   Palette,
+  Plus,
   RefreshCw,
   Server,
   Settings2,
@@ -37,6 +40,15 @@ import {
   CommandShortcut,
 } from '@/components/ui/command'
 import { type ParsedNode } from '@/components/nodes/types'
+import { getSubscriptionStatus } from '@/components/subscription/subscription-discovery'
+
+type CommandPaletteSubscription = {
+  id: number
+  name: string
+  description?: string
+  filename?: string
+  expire_at?: string | null
+}
 
 function extractHostPort(node: ParsedNode): string {
   try {
@@ -114,6 +126,19 @@ export function CommandPalette() {
     staleTime: 30 * 1000,
   })
 
+  const { data: subscriptionsData } = useQuery({
+    queryKey: ['user-subscriptions'],
+    queryFn: async () => {
+      const response = await api.get('/api/subscriptions')
+      return response.data as {
+        subscriptions: CommandPaletteSubscription[]
+        user_short_code?: string
+      }
+    },
+    enabled: Boolean(auth.accessToken && open),
+    staleTime: 60 * 1000,
+  })
+
   const navLinks = useMemo(
     () =>
       resolveNavMenuLinks(
@@ -130,6 +155,11 @@ export function CommandPalette() {
     [nodesData?.nodes]
   )
 
+  const quickSubscriptions = useMemo(
+    () => (subscriptionsData?.subscriptions ?? []).slice(0, 50),
+    [subscriptionsData?.subscriptions]
+  )
+
   const runCommand = (action: () => void) => {
     setOpen(false)
     action()
@@ -140,11 +170,11 @@ export function CommandPalette() {
       open={open}
       onOpenChange={setOpen}
       title='全局命令面板'
-      description='快速跳转页面、搜索 sing-box 节点或执行常用操作'
+      description='快速跳转页面、搜索订阅、sing-box 节点或执行常用操作'
     >
-      <CommandInput placeholder='输入页面名称、节点名称、域名或命令...' />
+      <CommandInput placeholder='输入页面名称、订阅名称、节点名称或命令...' />
       <CommandList>
-        <CommandEmpty>未找到匹配的页面、节点或命令</CommandEmpty>
+        <CommandEmpty>未找到匹配的页面、订阅、节点或命令</CommandEmpty>
 
         {groupedNavLinks.map(({ group, label, links }, groupIndex) => (
           <Fragment key={group}>
@@ -186,6 +216,90 @@ export function CommandPalette() {
             <CommandShortcut>/settings</CommandShortcut>
           </CommandItem>
         </CommandGroup>
+
+        {quickSubscriptions.length > 0 && (
+          <>
+            <CommandSeparator />
+            <CommandGroup
+              heading={`订阅快速定位 (${quickSubscriptions.length})`}
+            >
+              {quickSubscriptions.map((sub) => {
+                const status = getSubscriptionStatus(sub.expire_at)
+                return (
+                  <CommandItem
+                    key={sub.id}
+                    value={`订阅 subscription ${sub.name} ${sub.description ?? ''} ${sub.filename ?? ''}`}
+                    onSelect={() =>
+                      runCommand(
+                        () =>
+                          void navigate({
+                            to: '/subscription',
+                            search: { focus: String(sub.id) },
+                          })
+                      )
+                    }
+                  >
+                    <Link2 className='size-4 shrink-0' />
+                    <span className='truncate font-medium'>{sub.name}</span>
+                    {status === 'expired' ? (
+                      <Badge
+                        variant='destructive'
+                        className='ml-1 shrink-0 px-1.5 py-0 text-[10px]'
+                      >
+                        已过期
+                      </Badge>
+                    ) : status === 'expiring' ? (
+                      <Badge
+                        variant='outline'
+                        className='ml-1 shrink-0 border-amber-500/40 bg-amber-500/10 px-1.5 py-0 text-[10px] text-amber-700 dark:text-amber-400'
+                      >
+                        即将到期
+                      </Badge>
+                    ) : null}
+                    {sub.description ? (
+                      <span className='text-muted-foreground ml-auto max-w-[40%] truncate text-xs'>
+                        {sub.description}
+                      </span>
+                    ) : null}
+                  </CommandItem>
+                )
+              })}
+            </CommandGroup>
+          </>
+        )}
+
+        {isAdmin && (
+          <>
+            <CommandSeparator />
+            <CommandGroup heading='订阅快捷操作'>
+              <CommandItem
+                value='新建订阅 创建订阅 create subscription'
+                onSelect={() =>
+                  runCommand(
+                    () =>
+                      void navigate({
+                        to: '/subscription',
+                        search: { action: 'create' },
+                      })
+                  )
+                }
+              >
+                <Plus className='size-4' />
+                <span>新建订阅</span>
+              </CommandItem>
+              <CommandItem
+                value='sing-box 模板管理 模板 templates /templates-v3'
+                onSelect={() =>
+                  runCommand(() => void navigate({ to: '/templates-v3' }))
+                }
+              >
+                <FileStack className='size-4' />
+                <span>管理 sing-box 模板</span>
+                <CommandShortcut>/templates-v3</CommandShortcut>
+              </CommandItem>
+            </CommandGroup>
+          </>
+        )}
 
         {isAdmin && (
           <>

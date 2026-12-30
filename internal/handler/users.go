@@ -21,6 +21,7 @@ type userEntry struct {
 	Role                string `json:"role"`
 	IsActive            bool   `json:"is_active"`
 	Remark              string `json:"remark"`
+	UserShortCode       string `json:"user_short_code,omitempty"`
 	CustomUserShortCode string `json:"custom_user_short_code,omitempty"`
 	// 订阅获取开关:on / off,见 subscription_fetch.go。
 	SubscriptionFetch string `json:"subscription_fetch"`
@@ -76,9 +77,11 @@ func NewUserListHandler(repo *storage.TrafficRepository) http.Handler {
 		subFetchMap, _ := repo.ListUserSubscriptionFetch(r.Context())
 		subFetchNow := subscriptionFetchNow()
 
+		shortCodeMap, _ := repo.GetAllUserShortCodeInfos(r.Context())
+
 		entries := make([]userEntry, 0, len(users))
 		for _, user := range users {
-			customCode, _ := repo.GetUserCustomShortCode(r.Context(), user.Username)
+			sc := shortCodeMap[user.Username]
 			entry := userEntry{
 				Username:            user.Username,
 				Email:               user.Email,
@@ -87,7 +90,8 @@ func NewUserListHandler(repo *storage.TrafficRepository) http.Handler {
 				Role:                user.Role,
 				IsActive:            user.IsActive,
 				Remark:              user.Remark,
-				CustomUserShortCode: customCode,
+				UserShortCode:       sc.UserShortCode,
+				CustomUserShortCode: sc.CustomUserShortCode,
 				SubscriptionFetch:   storage.SubscriptionFetchOn,
 			}
 			if st, ok := subFetchMap[user.Username]; ok {

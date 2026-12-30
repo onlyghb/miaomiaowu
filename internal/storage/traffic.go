@@ -2580,6 +2580,67 @@ type UserShortCodeInfo struct {
 	CustomUserShortCode string `json:"custom_user_short_code"`
 }
 
+// SetSubscriptionUsers replaces all users assigned to a subscription atomically.
+// Unknown usernames are silently ignored. Returns ErrSubscribeFileNotFound if the subscription does not exist.
+func (r *TrafficRepository) SetSubscriptionUsers(ctx context.Context, subscriptionID int64, usernames []string) error {
+	if r == nil || r.db == nil {
+		return errors.New("traffic repository not initialized")
+	}
+	if subscriptionID <= 0 {
+		return errors.New("subscription ID is required")
+	}
+
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	var exists int
+	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM subscribe_files WHERE id = ?`, subscriptionID).Scan(&exists); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrSubscribeFileNotFound
+		}
+		return fmt.Errorf("check subscription exists: %w", err)
+	}
+
+	if _, err := tx.ExecContext(ctx, `DELETE FROM user_subscriptions WHERE subscription_id = ?`, subscriptionID); err != nil {
+		return fmt.Errorf("delete existing subscription users: %w", err)
+	}
+
+	if len(usernames) > 0 {
+		stmt, err := tx.PrepareContext(ctx, `
+			INSERT OR IGNORE INTO user_subscriptions (username, subscription_id)
+			SELECT username, ? FROM users WHERE username = ?
+		`)
+		if err != nil {
+			return fmt.Errorf("prepare insert subscription user statement: %w", err)
+		}
+		defer stmt.Close()
+
+		seen := make(map[string]struct{}, len(usernames))
+		for _, raw := range usernames {
+			username := strings.TrimSpace(raw)
+			if username == "" {
+				continue
+			}
+			if _, ok := seen[username]; ok {
+				continue
+			}
+			seen[username] = struct{}{}
+			if _, err := stmt.ExecContext(ctx, subscriptionID, username); err != nil {
+				return fmt.Errorf("insert subscription user %q: %w", username, err)
+			}
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit transaction: %w", err)
+	}
+
+	return nil
+}
+
 // GetUsersBySubscriptionID returns all users assigned to a subscription file with their short codes.
 func (r *TrafficRepository) GetUsersBySubscriptionID(ctx context.Context, subscriptionID int64) ([]UserShortCodeInfo, error) {
 	if r == nil || r.db == nil {
@@ -2587,11 +2648,12 @@ func (r *TrafficRepository) GetUsersBySubscriptionID(ctx context.Context, subscr
 	}
 
 	const stmt = `
-		SELECT ut.username, COALESCE(ut.user_short_code, ''), COALESCE(ut.custom_user_short_code, '')
+		SELECT u.username, COALESCE(ut.user_short_code, ''), COALESCE(ut.custom_user_short_code, '')
 		FROM user_subscriptions us
-		INNER JOIN user_tokens ut ON us.username = ut.username
+		INNER JOIN users u ON us.username = u.username
+		LEFT JOIN user_tokens ut ON u.username = ut.username
 		WHERE us.subscription_id = ?
-		ORDER BY ut.username ASC
+		ORDER BY u.username ASC
 	`
 	rows, err := r.db.QueryContext(ctx, stmt, subscriptionID)
 	if err != nil {
@@ -2608,6 +2670,29 @@ func (r *TrafficRepository) GetUsersBySubscriptionID(ctx context.Context, subscr
 		users = append(users, u)
 	}
 	return users, rows.Err()
+}
+
+// GetAllUserShortCodeInfos returns a map of username -> UserShortCodeInfo from user_tokens.
+func (r *TrafficRepository) GetAllUserShortCodeInfos(ctx context.Context) (map[string]UserShortCodeInfo, error) {
+	if r == nil || r.db == nil {
+		return nil, errors.New("traffic repository not initialized")
+	}
+
+	rows, err := r.db.QueryContext(ctx, `SELECT username, COALESCE(user_short_code, ''), COALESCE(custom_user_short_code, '') FROM user_tokens`)
+	if err != nil {
+		return nil, fmt.Errorf("query user short code infos: %w", err)
+	}
+	defer rows.Close()
+
+	result := make(map[string]UserShortCodeInfo)
+	for rows.Next() {
+		var info UserShortCodeInfo
+		if err := rows.Scan(&info.Username, &info.UserShortCode, &info.CustomUserShortCode); err != nil {
+			return nil, fmt.Errorf("scan user short code info: %w", err)
+		}
+		result[info.Username] = info
+	}
+	return result, rows.Err()
 }
 
 // GetUserSubscriptions returns all subscriptions assigned to a user.

@@ -376,6 +376,9 @@ function UsersPage() {
       queryClient.invalidateQueries({
         queryKey: ['user-subscriptions', variables.username],
       })
+      queryClient.invalidateQueries({
+        queryKey: ['admin-subscribe-file-users'],
+      })
       setSubscriptionManageState(null)
     },
     onError: handleServerError,
