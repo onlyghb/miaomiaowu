@@ -11,6 +11,8 @@
  * 层级不靠边框和阴影,靠材质厚度:壳(侧栏/顶栏/弹层)> 卡片 > 内嵌控件。
  */
 
+:root[data-theme='glass'],
+:root[data-theme='glass'].dark,
 :root.theme-glass,
 :root.theme-glass.dark {
   color-scheme: dark;

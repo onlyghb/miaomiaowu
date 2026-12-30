@@ -1,5 +1,6 @@
 /* 二次元主题 - 粉紫配色 + 背景图 + 圆角柔化 + 卡片毛玻璃(覆盖像素风) */
 
+:root[data-theme='anime'],
 :root.theme-anime {
   /* 圆角 */
   --radius: 0.75rem;

@@ -50,11 +50,6 @@ export type EditingNodeState = {
   value: string
 }
 
-export type EditingClashConfigState = {
-  nodeId: number
-  config: string
-}
-
 export const PROTOCOL_COLORS: Record<string, string> = {
   vmess: 'bg-blue-500/10 text-blue-700 dark:text-blue-400',
   vless: 'bg-purple-500/10 text-purple-700 dark:text-purple-400',
@@ -77,8 +72,4 @@ export function isIpAddress(hostname: string): boolean {
   const ipv6Regex = /^([0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}$/
 
   return ipv4Regex.test(cleanHostname) || ipv6Regex.test(cleanHostname)
-}
-
-export function getParsedStringField(value: unknown): string | undefined {
-  return typeof value === 'string' && value.length > 0 ? value : undefined
 }

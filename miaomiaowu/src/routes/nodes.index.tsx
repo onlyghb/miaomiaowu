@@ -1,151 +1,58 @@
-import React, {
-  useState,
-  useMemo,
+import {
   useCallback,
-  useEffect,
   useDeferredValue,
+  useEffect,
+  useMemo,
   useRef,
+  useState,
 } from 'react'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, redirect, useSearch } from '@tanstack/react-router'
-import {
-  DndContext,
-  closestCenter,
-  DragEndEvent,
-  DragStartEvent,
-  DragOverlay,
-  PointerSensor,
-  TouchSensor,
-  useSensor,
-  useSensors,
-} from '@dnd-kit/core'
-import {
-  arrayMove,
-  SortableContext,
-  useSortable,
-  verticalListSortingStrategy,
-  horizontalListSortingStrategy,
-} from '@dnd-kit/sortable'
-import { useVirtualizer } from '@tanstack/react-virtual'
-import { load as parseYAML, dump as dumpYAML } from 'js-yaml'
-import {
-  Pencil,
-  X,
-  Undo2,
-  Activity,
-  Eye,
-  EyeOff,
-  Copy,
-  QrCode,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  ChevronsLeft,
-  ChevronsRight,
-  Link2,
-  Flag,
-  GripVertical,
-  Zap,
-  Loader2,
-  Expand,
-  List,
-  ArrowUpToLine,
-  ArrowDownToLine,
-  ArrowUp,
-  ArrowDown,
-  ArrowUpDown,
-  Gauge,
-} from 'lucide-react'
-import { createPortal } from 'react-dom'
+import { type DragEndEvent, type DragStartEvent } from '@dnd-kit/core'
+import { arrayMove } from '@dnd-kit/sortable'
+import { Gauge } from 'lucide-react'
 import { toast } from 'sonner'
-import ExchangeIcon from '@/assets/icons/exchange.svg'
-import IpIcon from '@/assets/icons/ip.svg'
 import { useAuthStore } from '@/stores/auth-store'
 import { api } from '@/lib/api'
 import {
   countryCodeToFlag,
-  hasRegionEmoji,
   getGeoIPInfo,
-  stripFlagEmoji,
+  hasRegionEmoji,
 } from '@/lib/country-flag'
-import { type ProxyNode, type ClashProxy } from '@/lib/proxy-types'
+import { type ClashProxy, type ProxyNode } from '@/lib/proxy-types'
 import URI_Producer from '@/lib/substore/producers/uri'
-import { cn, getPageNumbers } from '@/lib/utils'
 import { useExternalSyncSelection } from '@/hooks/use-external-sync-selection'
-import { useMediaQuery } from '@/hooks/use-media-query'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from '@/components/ui/alert-dialog'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from '@/components/ui/collapsible'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
-import { Switch } from '@/components/ui/switch'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Textarea } from '@/components/ui/textarea'
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from '@/components/ui/tooltip'
 import { ExternalSyncNodeDialog } from '@/components/external-sync-node-dialog'
 import { HideNodesDialog } from '@/components/hide-nodes-dialog'
 import { NodeProbeDialog } from '@/components/node-probe-dialog'
 import { NodeQrCodeDialog } from '@/components/node-qr-code-dialog'
-import { DesktopNodeRowContent } from '@/components/nodes/desktop-node-row-content'
-import { MobileNodeCardContent } from '@/components/nodes/mobile-node-card-content'
-import { TabletNodeRowContent } from '@/components/nodes/tablet-node-row-content'
+import { NodeBulkActionBar } from '@/components/nodes/node-bulk-action-bar'
+import { NodeInspectorSheet } from '@/components/nodes/node-inspector-sheet'
+import { NodeSecondaryDialogs } from '@/components/nodes/node-secondary-dialogs'
+import { NodeTable } from '@/components/nodes/node-table'
+import { NodeWorkbenchToolbar } from '@/components/nodes/node-workbench-toolbar'
+import { SingboxImportDialog } from '@/components/nodes/singbox-import-dialog'
 import {
-  PROTOCOL_COLORS,
+  extractNodeEndpoint,
+  inferResourceKind,
+  reorderSingboxConfig,
+} from '@/components/nodes/singbox-utils'
+import {
   isIpAddress,
+  type EditingNodeState,
+  type IpMenuState,
   type ParsedNode,
+  type TcpingResult,
   type TempNode,
 } from '@/components/nodes/types'
 import { SpeedTestDialog } from '@/components/speedtest-dialog'
-import { Twemoji } from '@/components/twemoji'
-
-const SINGBOX_DRAFT_KEY_PREFIX = 'mmw_singbox_config_draft_'
 
 export const Route = createFileRoute('/nodes/')({
-  validateSearch: (search: Record<string, unknown>) => ({
-    action: search.action as string | undefined,
+  validateSearch: (
+    search: Record<string, unknown>
+  ): { action?: string; inspect?: string } => ({
+    action: typeof search.action === 'string' ? search.action : undefined,
+    inspect: typeof search.inspect === 'string' ? search.inspect : undefined,
   }),
   beforeLoad: () => {
     const token = useAuthStore.getState().auth.accessToken
@@ -165,885 +72,165 @@ function getNodeUri(node: ParsedNode): string {
   return uri
 }
 
-const PROTOCOLS = [
-  'vmess',
-  'vless',
-  'trojan',
-  'ss',
-  'socks5',
-  'hysteria',
-  'hysteria2',
-  'tuic',
-  'anytls',
-  'wireguard',
-  'snell',
-]
-
-// 重新排序代理配置对象，确保 name, type, server, port 在最前面
-function reorderProxyConfig(config: ClashProxy): ClashProxy {
-  if (!config || typeof config !== 'object') return config
-
-  const ordered: any = {}
-  const priorityKeys = ['tag', 'name', 'type', 'server', 'server_port', 'port']
-
-  // 先添加优先字段
-  for (const key of priorityKeys) {
-    if (key in config) {
-      ordered[key] = config[key]
-    }
-  }
-
-  // 再添加其他字段
-  for (const [key, value] of Object.entries(config)) {
-    if (!priorityKeys.includes(key)) {
-      ordered[key] = value
-    }
-  }
-
-  return ordered as ClashProxy
-}
-
-// 拖拽把手组件
-function DragHandle({
-  id,
-  size = 'default',
-}: {
-  id: string
-  size?: 'default' | 'large'
-}) {
-  const { attributes, listeners } = useSortable({ id })
-
-  return (
-    <div
-      {...attributes}
-      {...listeners}
-      data-drag-handle
-      className={cn(
-        'cursor-grab touch-none rounded-md active:cursor-grabbing',
-        size === 'large' ? 'hover:bg-accent/80 p-2' : 'p-1'
-      )}
-    >
-      <GripVertical
-        className={cn(
-          'text-muted-foreground',
-          size === 'large' ? 'h-5 w-5' : 'h-4 w-4'
-        )}
-      />
-    </div>
-  )
-}
-
-// 可拖拽排序的表格行组件
-interface SortableTableRowProps {
-  id: string
-  isSaved: boolean
-  isBatchDragging?: boolean
-  isSelected?: boolean
-  onClick?: (e: React.MouseEvent) => void
-  children: React.ReactNode
-}
-
-const SortableTableRow = React.memo(function SortableTableRow({
-  id,
-  isSaved,
-  isBatchDragging,
-  isSelected,
-  onClick,
-  children,
-}: SortableTableRowProps) {
-  const { setNodeRef, transform, transition, isDragging } = useSortable({
-    id,
-    disabled: !isSaved, // 只有已保存的节点可以拖拽
-    animateLayoutChanges: () => false,
-  })
-
-  const batchDragging = Boolean(isBatchDragging && !isDragging)
-
-  const style: React.CSSProperties = {
-    transform: transform
-      ? `translate3d(${transform.x}px, ${transform.y}px, 0)`
-      : undefined,
-    transition: isDragging ? undefined : transition,
-    opacity: isDragging ? 0.5 : 1,
-  }
-
-  return (
-    <TableRow
-      ref={setNodeRef}
-      style={style}
-      onClick={onClick}
-      className={cn(
-        'group/row cursor-pointer',
-        isDragging
-          ? 'opacity-0'
-          : batchDragging
-            ? 'bg-primary/10 opacity-30'
-            : '',
-        isSelected &&
-          !isDragging &&
-          !batchDragging &&
-          'bg-primary/15 ring-primary/50 hover:bg-primary/20 ring-2 ring-inset'
-      )}
-    >
-      {children}
-    </TableRow>
-  )
-})
-
-// 可拖拽排序的移动端卡片组件
-interface SortableCardProps {
-  id: string
-  isSaved: boolean
-  isBatchDragging?: boolean
-  isSelected?: boolean
-  onClick?: (e: React.MouseEvent) => void
-  children: React.ReactNode
-}
-
-const SortableCard = React.memo(function SortableCard({
-  id,
-  isSaved,
-  isBatchDragging,
-  isSelected,
-  onClick,
-  children,
-}: SortableCardProps) {
-  const { setNodeRef, transform, transition, isDragging } = useSortable({
-    id,
-    disabled: !isSaved,
-    animateLayoutChanges: () => false,
-  })
-
-  const batchDragging = Boolean(isBatchDragging && !isDragging)
-
-  const style: React.CSSProperties = {
-    transform: transform
-      ? `translate3d(${transform.x}px, ${transform.y}px, 0)`
-      : undefined,
-    transition: isDragging ? undefined : transition,
-    opacity: isDragging ? 0.5 : 1,
-  }
-
-  return (
-    <Card
-      ref={setNodeRef}
-      style={style}
-      onClick={onClick}
-      className={cn(
-        'cursor-pointer overflow-hidden',
-        isDragging
-          ? 'opacity-0'
-          : batchDragging
-            ? 'bg-primary/10 opacity-30'
-            : '',
-        isSelected && !isDragging && !batchDragging && 'bg-accent'
-      )}
-    >
-      {children}
-    </Card>
-  )
-})
-
-// 可拖拽的标签按钮组件
-interface SortableTagButtonProps {
+function updateSingboxConfigTag(
+  config: string | null | undefined,
   tag: string
-  count: number
-  isActive: boolean
-  onClick: () => void
-}
-
-const SortableTagButton = React.memo(function SortableTagButton({
-  tag,
-  count,
-  isActive,
-  onClick,
-}: SortableTagButtonProps) {
-  const {
-    setNodeRef,
-    attributes,
-    listeners,
-    transform,
-    transition,
-    isDragging,
-  } = useSortable({
-    id: tag,
-  })
-
-  const style: React.CSSProperties = {
-    transform: transform
-      ? `translate3d(${transform.x}px, ${transform.y}px, 0)`
-      : undefined,
-    transition,
-    opacity: isDragging ? 0.5 : 1,
-    cursor: 'grab',
-  }
-
-  return (
-    <Button
-      ref={setNodeRef}
-      style={style}
-      {...attributes}
-      {...listeners}
-      size='sm'
-      variant={isActive ? 'default' : 'outline'}
-      onClick={onClick}
-      className='touch-none'
-    >
-      {tag} ({count})
-    </Button>
-  )
-})
-
-// DragOverlay 内容组件
-function DragOverlayContent({
-  nodes,
-  protocolColors,
-}: {
-  nodes: TempNode[]
-  protocolColors: Record<string, string>
-}) {
-  if (nodes.length === 0) return null
-
-  if (nodes.length === 1) {
-    // 单节点：显示简单的节点卡片
-    const node = nodes[0]
-    return (
-      <div className='bg-background max-w-[300px] min-w-[200px] rounded-md border p-3 shadow-lg'>
-        <div className='flex items-center gap-2'>
-          <Badge
-            variant='secondary'
-            className={protocolColors[node.parsed?.type || ''] || ''}
-          >
-            {node.parsed?.type?.toUpperCase() || 'UNKNOWN'}
-          </Badge>
-          <span className='truncate font-medium'>{node.name}</span>
-        </div>
-      </div>
-    )
-  }
-
-  // 多节点：显示堆叠效果 + 数量标记
-  const firstNode = nodes[0]
-  return (
-    <div className='relative'>
-      {/* 底部堆叠效果 */}
-      {nodes.length > 2 && (
-        <div className='bg-muted absolute top-2 left-2 h-[48px] max-w-[300px] min-w-[200px] rounded-md border p-3 opacity-60 shadow' />
-      )}
-      <div className='bg-muted absolute top-1 left-1 h-[48px] max-w-[300px] min-w-[200px] rounded-md border p-3 opacity-80 shadow' />
-
-      {/* 主卡片 */}
-      <div className='bg-background relative max-w-[300px] min-w-[200px] rounded-md border p-3 shadow-lg'>
-        <div className='flex items-center gap-2'>
-          <Badge
-            variant='secondary'
-            className={protocolColors[firstNode.parsed?.type || ''] || ''}
-          >
-            {firstNode.parsed?.type?.toUpperCase() || 'UNKNOWN'}
-          </Badge>
-          <span className='truncate font-medium'>{firstNode.name}</span>
-        </div>
-
-        {/* 数量标记 */}
-        <Badge className='bg-primary text-primary-foreground absolute -top-2 -right-2'>
-          {nodes.length} 个节点
-        </Badge>
-      </div>
-    </div>
-  )
-}
-
-// 节点管理状态缓存key
-const STORAGE_KEY_PROTOCOL = 'mmw_nodes_selectedProtocol'
-const STORAGE_KEY_TAG = 'mmw_nodes_tagFilter'
-const STORAGE_KEY_SELECTED_IDS = 'mmw_nodes_selectedIds'
-const STORAGE_KEY_RENDER_MODE = 'mmw_nodes_renderMode'
-const STORAGE_KEY_PAGE_SIZE = 'mmw_nodes_pageSize'
-const NODE_PAGE_SIZE_OPTIONS = [20, 50, 100, 200] as const
-
-function getStoredNodePageSize(): number {
+): string {
+  if (!config) return ''
   try {
-    const raw = Number(localStorage.getItem(STORAGE_KEY_PAGE_SIZE))
-    if (
-      NODE_PAGE_SIZE_OPTIONS.includes(
-        raw as (typeof NODE_PAGE_SIZE_OPTIONS)[number]
-      )
-    ) {
-      return raw
+    const parsed = JSON.parse(config) as Record<string, unknown>
+    if (parsed && typeof parsed === 'object') {
+      parsed.tag = tag
+    }
+    return JSON.stringify(parsed)
+  } catch {
+    return config
+  }
+}
+
+function buildTempNodeFromSaved(node: ParsedNode): TempNode {
+  let parsedCfg: Record<string, unknown> | null = null
+  try {
+    const raw = node.singbox_config || node.parsed_config
+    if (raw) {
+      parsedCfg = JSON.parse(raw) as Record<string, unknown>
     }
   } catch {
-    // ignore
+    parsedCfg = null
   }
-  return 50
-}
 
-// 节点列表分页条（顶部/底部复用）
-function NodeListPagination({
-  position,
-  total,
-  page,
-  pageSize,
-  totalPages,
-  onPageChange,
-  onPageSizeChange,
-}: {
-  position: 'top' | 'bottom'
-  total: number
-  page: number
-  pageSize: number
-  totalPages: number
-  onPageChange: (page: number) => void
-  onPageSizeChange: (size: number) => void
-}) {
-  if (total <= 0) return null
+  const peer = Array.isArray(parsedCfg?.peers)
+    ? (parsedCfg?.peers[0] as Record<string, unknown> | undefined)
+    : undefined
+  const server =
+    (typeof parsedCfg?.server === 'string' && parsedCfg.server) ||
+    (typeof peer?.address === 'string' && peer.address) ||
+    ''
+  const port =
+    typeof parsedCfg?.server_port === 'number'
+      ? parsedCfg.server_port
+      : typeof peer?.port === 'number'
+        ? peer.port
+        : typeof parsedCfg?.port === 'number'
+          ? parsedCfg.port
+          : 0
 
-  return (
-    <div
-      className={cn(
-        'flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between',
-        position === 'top' ? 'mb-4 border-b pb-4' : 'mt-4 border-t pt-4'
-      )}
-    >
-      <div className='text-muted-foreground flex flex-wrap items-center gap-2 text-sm'>
-        <span>每页</span>
-        <Select
-          value={String(pageSize)}
-          onValueChange={(v) => onPageSizeChange(Number(v))}
-        >
-          <SelectTrigger className='h-8 w-[96px]'>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {NODE_PAGE_SIZE_OPTIONS.map((size) => (
-              <SelectItem key={size} value={String(size)}>
-                {size}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <span>
-          共 {total} 个 · 第 {page}/{totalPages} 页
-        </span>
-      </div>
-      <div className='flex flex-wrap items-center gap-1'>
-        <Button
-          variant='outline'
-          size='icon'
-          className='h-8 w-8'
-          disabled={page <= 1}
-          onClick={() => onPageChange(1)}
-          title='第一页'
-        >
-          <ChevronsLeft className='h-4 w-4' />
-        </Button>
-        <Button
-          variant='outline'
-          size='icon'
-          className='h-8 w-8'
-          disabled={page <= 1}
-          onClick={() => onPageChange(Math.max(1, page - 1))}
-          title='上一页'
-        >
-          <ChevronLeft className='h-4 w-4' />
-        </Button>
-        {getPageNumbers(page, totalPages).map((item, idx) =>
-          item === '...' ? (
-            <span
-              key={`ellipsis-${position}-${idx}`}
-              className='text-muted-foreground px-1'
-            >
-              ...
-            </span>
-          ) : (
-            <Button
-              key={`${position}-${item}`}
-              variant={item === page ? 'default' : 'outline'}
-              size='sm'
-              className='h-8 min-w-8 px-2'
-              onClick={() => onPageChange(item as number)}
-            >
-              {item}
-            </Button>
-          )
-        )}
-        <Button
-          variant='outline'
-          size='icon'
-          className='h-8 w-8'
-          disabled={page >= totalPages}
-          onClick={() => onPageChange(Math.min(totalPages, page + 1))}
-          title='下一页'
-        >
-          <ChevronRight className='h-4 w-4' />
-        </Button>
-        <Button
-          variant='outline'
-          size='icon'
-          className='h-8 w-8'
-          disabled={page >= totalPages}
-          onClick={() => onPageChange(totalPages)}
-          title='最后一页'
-        >
-          <ChevronsRight className='h-4 w-4' />
-        </Button>
-      </div>
-    </div>
-  )
-}
+  const proxyNode: ProxyNode | null = parsedCfg
+    ? {
+        ...parsedCfg,
+        name: node.node_name,
+        type: (typeof parsedCfg.type === 'string'
+          ? parsedCfg.type
+          : node.protocol
+        ).toLowerCase(),
+        server,
+        port,
+      }
+    : {
+        name: node.node_name,
+        type: node.protocol.toLowerCase(),
+        server,
+        port,
+      }
 
-// 从 localStorage 获取保存的筛选状态
-function getStoredFilterState() {
-  try {
-    return {
-      protocol: localStorage.getItem(STORAGE_KEY_PROTOCOL) || 'all',
-      tag: localStorage.getItem(STORAGE_KEY_TAG) || 'all',
-    }
-  } catch {
-    return { protocol: 'all', tag: 'all' }
+  return {
+    id: `saved-${node.id}`,
+    rawUrl: node.raw_url,
+    name: node.node_name,
+    parsed: proxyNode,
+    clash: (parsedCfg ?? proxyNode) as unknown as ClashProxy,
+    enabled: node.enabled,
+    originalServer: node.original_server,
+    tag: node.tag,
+    isSaved: true,
+    dbId: node.id,
+    dbNode: node,
   }
-}
-
-// 从 localStorage 获取保存的选中节点 ID
-function getStoredSelectedIds(): Set<number> {
-  try {
-    const stored = localStorage.getItem(STORAGE_KEY_SELECTED_IDS)
-    if (stored) {
-      const ids = JSON.parse(stored) as number[]
-      return new Set(ids)
-    }
-  } catch {
-    // Ignore localStorage read errors
-  }
-  return new Set()
-}
-
-// 从 localStorage 获取保存的渲染模式，返回 null 表示没有缓存
-type RenderMode = 'virtual' | 'expanded'
-function getStoredRenderMode(): RenderMode | null {
-  try {
-    const stored = localStorage.getItem(STORAGE_KEY_RENDER_MODE)
-    if (stored === 'virtual' || stored === 'expanded') {
-      return stored
-    }
-  } catch {
-    // Ignore localStorage read errors
-  }
-  return null
-}
-
-// 未手动改过前缀时，用订阅名生成默认展示名前缀；用户清空后保持为空。
-function resolveNodeNamePrefix(
-  touched: boolean,
-  current: string,
-  subscriptionName: string
-) {
-  if (touched) return current || ''
-  const name = (subscriptionName || '').trim()
-  return name ? `〖${name}〗` : ''
-}
-
-function applyNodeNamePrefix(prefix: string, name: string) {
-  if (!prefix || !String(prefix).trim()) return name
-  if (typeof name === 'string' && name.startsWith(prefix)) return name
-  return `${prefix}${name}`
 }
 
 function NodesPage() {
-  const externalSyncSelection = useExternalSyncSelection()
-  const { auth } = useAuthStore()
   const queryClient = useQueryClient()
+  const { auth } = useAuthStore()
+  const searchParams = useSearch({ from: '/nodes/' })
+  const externalSyncSelection = useExternalSyncSelection()
 
-  // URL 搜索参数
-  const { action } = useSearch({ from: '/nodes/' })
-
-  // 订阅 URL 输入框引用
-  const subscriptionUrlInputRef = useRef<HTMLInputElement>(null)
-
-  // 视口宽度判断 - 用于条件渲染 SortableContext，避免重复注册导致拖动偏移
-  const isDesktop = useMediaQuery('(min-width: 1024px)')
-  const isTablet = useMediaQuery('(min-width: 768px)')
-
-  const [input, setInput] = useState('')
-  const [subscriptionUrl, setSubscriptionUrl] = useState('')
-  const [userAgent, setUserAgent] = useState<string>('clash.meta')
-  const [customUserAgent, setCustomUserAgent] = useState<string>('')
-  const [tempNodes, setTempNodes] = useState<TempNode[]>([])
-  // 从 localStorage 恢复筛选状态
-  const [selectedProtocol, setSelectedProtocol] = useState<string>(
-    () => getStoredFilterState().protocol
+  // Search & multi-facet filter state
+  const [searchQuery, setSearchQuery] = useState('')
+  const [selectedProtocols, setSelectedProtocols] = useState<Set<string>>(
+    () => new Set()
   )
-  const [currentTag, setCurrentTag] = useState<string>('manual') // 'manual' 或 'subscription'
-  const [tagFilter, setTagFilter] = useState<string>(
-    () => getStoredFilterState().tag
-  )
-  const [editingNode, setEditingNode] = useState<{
-    id: string
-    value: string
-  } | null>(null)
-  const [resolvingIpFor, setResolvingIpFor] = useState<string | null>(null) // 正在解析IP的节点ID
-  const [ipMenuState, setIpMenuState] = useState<{
-    nodeId: string
-    ips: string[]
-  } | null>(null) // IP选择菜单状态
-  const [exchangeDialogOpen, setExchangeDialogOpen] = useState(false)
-  const [sourceNodeForExchange, setSourceNodeForExchange] =
-    useState<ParsedNode | null>(null)
-  const [exchangeFilterText, setExchangeFilterText] = useState<string>('')
-  const [relayGroupMode, setRelayGroupMode] = useState(false)
-  const [relayGroupName, setRelayGroupName] = useState('')
-  const [relayGroupSelectedIds, setRelayGroupSelectedIds] = useState<
-    Set<number>
-  >(new Set())
+  const [selectedTags, setSelectedTags] = useState<Set<string>>(() => new Set())
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(50)
 
-  // 自定义标签状态
-  const [manualTag, setManualTag] = useState<string>('手动输入')
-  const [subscriptionTag, setSubscriptionTag] = useState<string>('')
-  // 拉取订阅时是否跳过 HTTPS 证书校验（持久化）。兼容旧 key mmw-skip-cert-verify。
-  const [fetchSkipCertVerify, setFetchSkipCertVerify] = useState<boolean>(
-    () => {
-      const cached = localStorage.getItem('mmw-fetch-skip-cert')
-      if (cached !== null) return cached === 'true'
-      return localStorage.getItem('mmw-skip-cert-verify') === 'true'
-    }
+  // Selection & inspector state
+  const [selectedNodeIds, setSelectedNodeIds] = useState<Set<number>>(
+    () => new Set()
   )
-  // 是否给导入节点强制写 skip-cert-verify（默认关，不污染节点原配置；不持久化）
-  const [forceNodeSkipCert, setForceNodeSkipCert] = useState<boolean>(false)
+  const [inspectNodeId, setInspectNodeId] = useState<string | null>(null)
+  const [editingNode, setEditingNode] = useState<EditingNodeState | null>(null)
+  const [activeDragId, setActiveDragId] = useState<string | null>(null)
 
-  // 订阅导入：定时自动更新
-  const [subscriptionAutoUpdate, setSubscriptionAutoUpdate] = useState(false)
-  const [subscriptionUpdateInterval, setSubscriptionUpdateInterval] =
-    useState<number>(60)
-  // 节点展示名前缀。未手动编辑时随订阅名变为 〖订阅名〗，清空则不加前缀。
-  const [nodeNamePrefix, setNodeNamePrefix] = useState('')
-  const nodeNamePrefixTouched = useRef(false)
+  // Dialog states
+  const [importDialogOpen, setImportDialogOpen] = useState(false)
+  const [speedDialogOpen, setSpeedDialogOpen] = useState(false)
+  const [speedDialogMin, setSpeedDialogMin] = useState(false)
+  const [nodeProbeOpen, setNodeProbeOpen] = useState(false)
+  const [hideDialogOpen, setHideDialogOpen] = useState(false)
+  const [showHiddenNodes, setShowHiddenNodes] = useState(false)
+  const [clearAllOpen, setClearAllOpen] = useState(false)
 
-  useEffect(() => {
-    if (nodeNamePrefixTouched.current) return
-    const tag = subscriptionTag.trim()
-    setNodeNamePrefix(tag ? `〖${tag}〗` : '')
-  }, [subscriptionTag])
-
-  // 导入节点卡片折叠状态 - 默认折叠
-  const [isInputCardExpanded, setIsInputCardExpanded] = useState(false)
-
-  // 导入节点 Tab 状态
-  const [importTab, setImportTab] = useState<string>('manual')
-
-  // 虚拟滚动模式状态 - 从 localStorage 恢复，无缓存时先默认 virtual（后续根据节点数调整）
-  const [renderMode, setRenderMode] = useState<RenderMode>(
-    () => getStoredRenderMode() ?? 'virtual'
-  )
-  const [renderModeInitialized, setRenderModeInitialized] = useState(
-    () => getStoredRenderMode() !== null
-  )
-  const [nodePage, setNodePage] = useState(1)
-  const [nodePageSize, setNodePageSize] = useState<number>(() =>
-    getStoredNodePageSize()
-  )
-  const [sortMode, setSortMode] = useState(false)
-  const nodeOrderSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
-    null
-  )
-  const virtualListRef = useRef<HTMLDivElement>(null)
-  const tableVirtualListRef = useRef<HTMLDivElement>(null)
-
-  // 批量操作状态 - 从 localStorage 恢复选中状态
-  const [selectedNodeIds, setSelectedNodeIds] = useState<Set<number>>(() =>
-    getStoredSelectedIds()
-  )
-  const [batchTagDialogOpen, setBatchTagDialogOpen] = useState(false)
-  const [batchTagMode, setBatchTagMode] = useState<'add' | 'rename' | 'delete'>(
-    'add'
-  )
-  const [batchTagInput, setBatchTagInput] = useState('')
-  const [batchTagSelectedTag, setBatchTagSelectedTag] = useState<string | null>(
-    null
-  )
-
-  // 单节点标签管理
-  const [tagManageDialogOpen, setTagManageDialogOpen] = useState(false)
-  const [tagManageNodeId, setTagManageNodeId] = useState<number | null>(null)
-  const [tagManageInput, setTagManageInput] = useState('')
-  const [tagManageSelectedTag, setTagManageSelectedTag] = useState<
-    string | null
-  >(null)
-  const [batchRenameDialogOpen, setBatchRenameDialogOpen] = useState(false)
-  const [batchRenameText, setBatchRenameText] = useState<string>('')
-  // VLESS REALITY 客户端参数批量配置:目前只有 X25519MLKEM768 一个开关
-  const [realityOptionsDialogOpen, setRealityOptionsDialogOpen] =
-    useState(false)
-  const [realityMlkemEnabled, setRealityMlkemEnabled] = useState(true)
-  const [findText, setFindText] = useState<string>('')
-  const [replaceText, setReplaceText] = useState<string>('')
-  const [prefixText, setPrefixText] = useState<string>('')
-  const [suffixText, setSuffixText] = useState<string>('')
-
-  // Clash 配置编辑状态
-  const [clashDialogOpen, setClashDialogOpen] = useState(false)
-  const [editingClashConfig, setEditingClashConfig] = useState<{
-    nodeId: number
-    config: string
-  } | null>(null)
-  const [clashConfigError, setClashConfigError] = useState<string>('')
-  const [jsonErrorLines, setJsonErrorLines] = useState<number[]>([])
-  const [configFormat, setConfigFormat] = useState<'json' | 'yaml'>(
-    () =>
-      (localStorage.getItem('nodeConfigFormat') as 'json' | 'yaml') || 'json'
-  )
-  const [isClashDraftRecoveryOpen, setIsClashDraftRecoveryOpen] =
-    useState(false)
-  const pendingClashDraftRef = useRef<any>(null)
-  const clashConfigOriginalRef = useRef<string>('')
-
-  // URI 复制状态
-  const [uriDialogOpen, setUriDialogOpen] = useState(false)
-  const [uriContent, setUriContent] = useState<string>('')
   const [qrNode, setQrNode] = useState<{ name: string; uri: string } | null>(
     null
   )
-
-  // 临时订阅状态
-  const [speedDialogOpen, setSpeedDialogOpen] = useState(false)
-  const [speedDialogMin, setSpeedDialogMin] = useState(false)
-  const [nodeProbeOpen, setNodeProbeOpen] = useState(false) // 节点探测面板是否打开
-  const [tempSubDialogOpen, setTempSubDialogOpen] = useState(false)
-  const [tempSubMaxAccess, setTempSubMaxAccess] = useState<number>(1)
-  const [tempSubExpireSeconds, setTempSubExpireSeconds] = useState<number>(60)
-  const [tempSubUrl, setTempSubUrl] = useState<string>('')
-  const [tempSubGenerating, setTempSubGenerating] = useState(false)
+  const [uriDialogText, setUriDialogText] = useState<string | null>(null)
+  const [tagManageNodeId, setTagManageNodeId] = useState<number | null>(null)
+  const [batchTagOpen, setBatchTagOpen] = useState(false)
+  const [batchRenameOpen, setBatchRenameOpen] = useState(false)
+  const [batchRenameInitialText, setBatchRenameInitialText] = useState('')
+  const [realityOpen, setRealityOpen] = useState(false)
+  const [exchangeSourceNode, setExchangeSourceNode] =
+    useState<ParsedNode | null>(null)
+  const [ipMenuState, setIpMenuState] = useState<IpMenuState | null>(null)
+  const [tempSubOpen, setTempSubOpen] = useState(false)
   const [tempSubSingleNodeId, setTempSubSingleNodeId] = useState<number | null>(
     null
-  ) // 单个节点模式
+  )
+  const [tempSubUrl, setTempSubUrl] = useState('')
+  const [tempSubGenerating, setTempSubGenerating] = useState(false)
 
-  // 添加地区 emoji 状态
+  // Transient latency & async row flags
+  const [tcpingResults, setTcpingResults] = useState<
+    Record<string, TcpingResult>
+  >({})
+  const [batchTcpingLoading, setBatchTcpingLoading] = useState(false)
+  const [resolvingIpFor, setResolvingIpFor] = useState<string | null>(null)
   const [addingRegionEmoji, setAddingRegionEmoji] = useState(false)
-  const [addingEmojiForNode, setAddingEmojiForNode] = useState<number | null>(
+  const [addingRegionEmojiFor, setAddingRegionEmojiFor] = useState<
+    string | null
+  >(null)
+
+  // Order state synced with /api/user/config
+  const [nodeOrder, setNodeOrder] = useState<number[]>([])
+  const nodeOrderSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
     null
   )
 
-  // 删除重复节点状态
-  const [duplicateDialogOpen, setDuplicateDialogOpen] = useState(false)
-  const [duplicateGroups, setDuplicateGroups] = useState<
-    Array<{ config: string; nodes: ParsedNode[] }>
-  >([])
-  const [deletingDuplicates, setDeletingDuplicates] = useState(false)
-
-  // TCPing 测试状态
-  const [tcpingResults, setTcpingResults] = useState<
-    Record<
-      string,
-      { success: boolean; latency: number; error?: string; loading?: boolean }
-    >
-  >({})
-  const [tcpingNodeId, setTcpingNodeId] = useState<string | null>(null) // 正在测试的节点ID
-
-  // 优化的回调函数
-  const handleUserAgentChange = useCallback((value: string) => {
-    setUserAgent(value)
-  }, [])
-
-  const handleCustomUserAgentChange = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      setCustomUserAgent(e.target.value)
-    },
-    []
-  )
-
-  const handleSubscriptionUrlChange = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      setSubscriptionUrl(e.target.value)
-    },
-    []
-  )
-
-  // 节点选择回调 - 使用函数式更新避免依赖 selectedNodeIds
-  const handleNodeSelect = useCallback((nodeId: number) => {
-    setSelectedNodeIds((prev) => {
-      const newSet = new Set(prev)
-      if (newSet.has(nodeId)) {
-        newSet.delete(nodeId)
-      } else {
-        newSet.add(nodeId)
-      }
-      return newSet
-    })
-  }, [])
-
-  // 表格行点击处理 - 过滤掉按钮/复选框等的点击
-  const handleRowClick = useCallback(
-    (e: React.MouseEvent, nodeId: number | undefined) => {
-      const target = e.target as HTMLElement
-      if (
-        target.closest('button, input, [role="checkbox"], [data-drag-handle]')
-      ) {
-        return
-      }
-      if (nodeId) {
-        handleNodeSelect(nodeId)
-      }
-    },
-    [handleNodeSelect]
-  )
-
-  // 节点排序状态
-  const [nodeOrder, setNodeOrder] = useState<number[]>([])
-  // 标签排序状态（用于标签拖拽排序）
-  const [tagOrder, setTagOrder] = useState<string[]>([])
-  const [draggingTag, setDraggingTag] = useState<string | null>(null)
-  // 标签排序中的 Loading 状态
-  const [isReorderingByTag, setIsReorderingByTag] = useState(false)
-  // 批量拖动状态：当拖动选中的节点时，记录正在批量拖动的节点ID集合
-  const [batchDraggingIds, setBatchDraggingIds] = useState<Set<number>>(
-    new Set()
-  )
-  // 当前正在拖动的节点ID（用于 DragOverlay）
-  const [activeId, setActiveId] = useState<string | null>(null)
-  // 获取用户配置
   const { data: userConfig } = useQuery({
     queryKey: ['user-config'],
     queryFn: async () => {
       const response = await api.get('/api/user/config')
-      return response.data as {
-        force_sync_external: boolean
-        match_rule: string
-        cache_expire_minutes: number
-        node_order: number[]
-      }
+      return response.data as { node_order?: number[] }
     },
     enabled: Boolean(auth.accessToken),
   })
 
-  // 同步 nodeOrder 状态
   useEffect(() => {
-    if (userConfig?.node_order) {
+    if (Array.isArray(userConfig?.node_order)) {
       setNodeOrder(userConfig.node_order)
     }
   }, [userConfig?.node_order])
 
-  // 保存筛选状态到 localStorage
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY_PROTOCOL, selectedProtocol)
-    } catch {
-      // Ignore localStorage write errors
-    }
-  }, [selectedProtocol])
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY_TAG, tagFilter)
-    } catch {
-      // Ignore localStorage write errors
-    }
-  }, [tagFilter])
-
-  // 当标签筛选变化时，自动填入对应的标签
-  useEffect(() => {
-    if (tagFilter !== 'all') {
-      setManualTag(tagFilter)
-      setSubscriptionTag(tagFilter)
-    }
-  }, [tagFilter])
-
-  // 保存选中节点状态到 localStorage
-  useEffect(() => {
-    try {
-      localStorage.setItem(
-        STORAGE_KEY_SELECTED_IDS,
-        JSON.stringify(Array.from(selectedNodeIds))
-      )
-    } catch {
-      // Ignore localStorage write errors
-    }
-  }, [selectedNodeIds])
-
-  // 保存渲染模式到 localStorage
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY_RENDER_MODE, renderMode)
-    } catch {
-      // Ignore localStorage write errors
-    }
-  }, [renderMode])
-
-  // 保存每页条数到 localStorage
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY_PAGE_SIZE, String(nodePageSize))
-    } catch {
-      // Ignore localStorage write errors
-    }
-  }, [nodePageSize])
-
-  useEffect(() => {
-    try {
-      localStorage.setItem('mmw-fetch-skip-cert', String(fetchSkipCertVerify))
-    } catch {
-      // Ignore localStorage write errors
-    }
-  }, [fetchSkipCertVerify])
-
-  // 处理 URL 参数：打开导入卡片并聚焦订阅输入框
-  useEffect(() => {
-    if (action === 'import-subscription') {
-      setIsInputCardExpanded(true)
-      setImportTab('subscription')
-      // 延迟聚焦，等待 DOM 更新
-      setTimeout(() => {
-        subscriptionUrlInputRef.current?.focus()
-      }, 100)
-    }
-  }, [action])
-
-  // dnd-kit sensors
-  // 移动端需要更长的 delay 以允许正常滚动，只有长按才触发拖拽
-  const sensors = useSensors(
-    useSensor(PointerSensor, {
-      activationConstraint: { distance: 8 },
-    }),
-    useSensor(TouchSensor, {
-      activationConstraint: { delay: 500, tolerance: 8 },
-    })
-  )
-
-  // 更新节点排序
-  const updateNodeOrderMutation = useMutation({
-    mutationFn: async (newOrder: number[]) => {
-      await api.put('/api/user/config', {
-        ...userConfig,
-        node_order: newOrder,
-      })
-    },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['user-config'] })
-    },
-    onError: (error: any) => {
-      toast.error(
-        '保存排序失败: ' + (error.response?.data?.error || error.message)
-      )
-    },
-  })
-
-  const {
-    mutate: updateNodeOrderMutate,
-    mutateAsync: updateNodeOrderMutateAsync,
-  } = updateNodeOrderMutation
-
-  // Debounced 排序保存：先更新本地状态，延迟 3s 再调 API
-  const debouncedSaveNodeOrder = useCallback(
-    (newOrder: number[]) => {
-      setNodeOrder(newOrder)
-      if (nodeOrderSaveTimerRef.current)
-        clearTimeout(nodeOrderSaveTimerRef.current)
-      nodeOrderSaveTimerRef.current = setTimeout(() => {
-        updateNodeOrderMutate(newOrder)
-        nodeOrderSaveTimerRef.current = null
-      }, 3000)
-    },
-    [updateNodeOrderMutate]
-  )
-
-  // 组件卸载或退出排序模式时，立即保存未提交的排序
   useEffect(() => {
     return () => {
       if (nodeOrderSaveTimerRef.current) {
@@ -1052,7 +239,31 @@ function NodesPage() {
     }
   }, [])
 
-  // 获取已保存的节点
+  const updateNodeOrderMutation = useMutation({
+    mutationFn: async (order: number[]) => {
+      await api.put('/api/user/config', { node_order: order })
+    },
+    onError: () => {
+      toast.error('保存节点排序失败')
+    },
+  })
+
+  const { mutate: updateNodeOrderMutate } = updateNodeOrderMutation
+
+  const debouncedSaveNodeOrder = useCallback(
+    (order: number[]) => {
+      setNodeOrder(order)
+      if (nodeOrderSaveTimerRef.current) {
+        clearTimeout(nodeOrderSaveTimerRef.current)
+      }
+      nodeOrderSaveTimerRef.current = setTimeout(() => {
+        updateNodeOrderMutate(order)
+      }, 400)
+    },
+    [updateNodeOrderMutate]
+  )
+
+  // Fetch saved nodes
   const { data: nodesData } = useQuery({
     queryKey: ['nodes'],
     queryFn: async () => {
@@ -1063,99 +274,234 @@ function NodesPage() {
   })
 
   const savedNodes = useMemo(() => nodesData?.nodes ?? [], [nodesData?.nodes])
+
+  // Fetch hidden nodes
+  const hiddenNodesQ = useQuery({
+    queryKey: ['nodes-hidden'],
+    queryFn: async () =>
+      (await api.get('/api/admin/nodes/hidden')).data as { ids: number[] },
+    enabled: Boolean(auth.accessToken),
+  })
+  const hiddenNodeIds = useMemo(
+    () => new Set<number>(hiddenNodesQ.data?.ids ?? []),
+    [hiddenNodesQ.data]
+  )
+
+  // Handle URL search params from Command Palette (?action=import or ?inspect=<id>)
+  useEffect(() => {
+    if (searchParams.action === 'import') {
+      setImportDialogOpen(true)
+    }
+    if (searchParams.inspect) {
+      const targetId = `saved-${searchParams.inspect}`
+      if (savedNodes.some((n) => `saved-${n.id}` === targetId)) {
+        setInspectNodeId(targetId)
+      }
+    }
+  }, [searchParams.action, searchParams.inspect, savedNodes])
+
+  // Prune stale selected IDs when nodes change
+  useEffect(() => {
+    if (!nodesData) return
+    const validIds = new Set(savedNodes.map((n) => n.id))
+    setSelectedNodeIds((prev) => {
+      const next = new Set(Array.from(prev).filter((id) => validIds.has(id)))
+      return next.size === prev.size ? prev : next
+    })
+  }, [nodesData, savedNodes])
+
   const nodeIdToName = useMemo(() => {
     const map = new Map<number, string>()
     for (const n of savedNodes) map.set(n.id, n.node_name)
     return map
   }, [savedNodes])
 
-  // 节点数据加载后，清理已不存在的选中节点 ID
-  useEffect(() => {
-    if (!nodesData) return
-    const validIds = new Set(savedNodes.map((n) => n.id))
-    setSelectedNodeIds((prev) => {
-      const filtered = new Set(
-        Array.from(prev).filter((id) => validIds.has(id))
-      )
-      // 只有当有变化时才更新，避免不必要的重渲染
-      if (filtered.size !== prev.size) {
-        return filtered
-      }
-      return prev
+  // Ordered display nodes
+  const displayNodes = useMemo(() => {
+    const mapped = savedNodes.map(buildTempNodeFromSaved)
+    if (nodeOrder.length === 0) return mapped
+    const rank = new Map(nodeOrder.map((id, idx) => [id, idx]))
+    return [...mapped].sort((a, b) => {
+      const ra = a.dbId !== undefined ? rank.get(a.dbId) : undefined
+      const rb = b.dbId !== undefined ? rank.get(b.dbId) : undefined
+      if (ra === undefined && rb === undefined) return 0
+      if (ra === undefined) return 1
+      if (rb === undefined) return -1
+      return ra - rb
     })
-  }, [nodesData, savedNodes])
+  }, [savedNodes, nodeOrder])
 
-  // 节点数据加载后，根据节点数量初始化渲染模式（仅在无缓存时）
+  const visibleListNodes = useMemo(
+    () =>
+      showHiddenNodes || hiddenNodeIds.size === 0
+        ? displayNodes
+        : displayNodes.filter(
+            (n) => !(n.isSaved && n.dbId && hiddenNodeIds.has(n.dbId))
+          ),
+    [displayNodes, hiddenNodeIds, showHiddenNodes]
+  )
+
+  const hiddenCount = useMemo(
+    () => savedNodes.filter((n) => hiddenNodeIds.has(n.id)).length,
+    [savedNodes, hiddenNodeIds]
+  )
+
+  // Available protocols & tags for multi-facet chips
+  const availableProtocols = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const n of visibleListNodes) {
+      const proto = (n.parsed?.type || n.dbNode?.protocol || '').toLowerCase()
+      if (!proto) continue
+      counts.set(proto, (counts.get(proto) ?? 0) + 1)
+    }
+    return Array.from(counts.entries())
+      .map(([protocol, count]) => ({ protocol, count }))
+      .sort((a, b) => b.count - a.count)
+  }, [visibleListNodes])
+
+  const availableTags = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const n of visibleListNodes) {
+      const tags = n.dbNode?.tags?.length ? n.dbNode.tags : n.tag ? [n.tag] : []
+      for (const t of tags) {
+        if (!t) continue
+        counts.set(t, (counts.get(t) ?? 0) + 1)
+      }
+    }
+    return Array.from(counts.entries())
+      .map(([tag, count]) => ({ tag, count }))
+      .sort((a, b) => b.count - a.count)
+  }, [visibleListNodes])
+
+  const allUniqueTags = useMemo(
+    () => availableTags.map((t) => t.tag),
+    [availableTags]
+  )
+
+  // Instant search + multi-select protocol + multi-select tag filter
+  const deferredSearch = useDeferredValue(searchQuery.trim().toLowerCase())
+
+  const filteredNodes = useMemo(() => {
+    return visibleListNodes.filter((node) => {
+      if (selectedProtocols.size > 0) {
+        const proto = (
+          node.parsed?.type ||
+          node.dbNode?.protocol ||
+          ''
+        ).toLowerCase()
+        if (!selectedProtocols.has(proto)) return false
+      }
+
+      if (selectedTags.size > 0) {
+        const nodeTags = node.dbNode?.tags?.length
+          ? node.dbNode.tags
+          : node.tag
+            ? [node.tag]
+            : []
+        if (!nodeTags.some((t) => selectedTags.has(t))) return false
+      }
+
+      if (deferredSearch) {
+        const { server, port } = extractNodeEndpoint(node)
+        const tags = node.dbNode?.tags?.length
+          ? node.dbNode.tags.join(' ')
+          : node.tag || ''
+        const haystack =
+          `${node.name} ${node.parsed?.type ?? ''} ${server} ${port || ''} ${tags}`.toLowerCase()
+        if (!haystack.includes(deferredSearch)) return false
+      }
+
+      return true
+    })
+  }, [visibleListNodes, selectedProtocols, selectedTags, deferredSearch])
+
+  const hasActiveFilters =
+    searchQuery.trim().length > 0 ||
+    selectedProtocols.size > 0 ||
+    selectedTags.size > 0
+
   useEffect(() => {
-    if (!nodesData || renderModeInitialized) return
-    // 超过 50 个节点使用虚拟滚动，否则展开模式
-    setRenderMode(savedNodes.length > 50 ? 'virtual' : 'expanded')
-    setRenderModeInitialized(true)
-  }, [nodesData, savedNodes.length, renderModeInitialized])
+    setPage(1)
+  }, [deferredSearch, selectedProtocols, selectedTags])
 
-  const updateConfigName = (
-    config: string | null | undefined,
-    name: string
-  ) => {
-    if (!config) return config
-    try {
-      const parsed = JSON.parse(config)
-      if (parsed && typeof parsed === 'object') {
-        parsed.name = name
-      }
-      return JSON.stringify(parsed)
-    } catch (error) {
-      return config
-    }
-  }
+  const totalPages = Math.max(1, Math.ceil(filteredNodes.length / pageSize))
+  useEffect(() => {
+    if (page > totalPages) setPage(totalPages)
+  }, [page, totalPages])
 
-  const cloneProxyWithName = (proxy: any, name: string) => {
-    if (!proxy || typeof proxy !== 'object') {
-      return proxy
-    }
-    return {
-      ...proxy,
-      name,
-    }
-  }
+  const paginatedNodes = useMemo(() => {
+    const start = (page - 1) * pageSize
+    return filteredNodes.slice(start, start + pageSize)
+  }, [filteredNodes, page, pageSize])
 
-  const updateSingboxConfigTag = (
-    config: string | null | undefined,
-    tag: string
-  ) => {
-    if (!config) return config
-    try {
-      const parsed = JSON.parse(config)
-      if (parsed && typeof parsed === 'object') {
-        if ('tag' in parsed || !('name' in parsed)) {
-          parsed.tag = tag
-        } else {
-          parsed.name = tag
+  const inspectedNode = useMemo(
+    () => displayNodes.find((n) => n.id === inspectNodeId) ?? null,
+    [displayNodes, inspectNodeId]
+  )
+
+  const tagManageNode = useMemo(
+    () => savedNodes.find((n) => n.id === tagManageNodeId) ?? null,
+    [savedNodes, tagManageNodeId]
+  )
+
+  const realityCandidates = useMemo(
+    () =>
+      savedNodes.filter((n) => {
+        if (!selectedNodeIds.has(n.id)) return false
+        try {
+          const cfg = JSON.parse(n.singbox_config) as Record<string, unknown>
+          const tls = cfg.tls as Record<string, unknown> | undefined
+          const reality = tls?.reality as Record<string, unknown> | undefined
+          return (
+            typeof cfg.type === 'string' &&
+            cfg.type.toLowerCase() === 'vless' &&
+            Boolean(reality?.enabled)
+          )
+        } catch {
+          return false
         }
-      }
-      return JSON.stringify(parsed)
-    } catch {
-      return config
-    }
-  }
+      }),
+    [savedNodes, selectedNodeIds]
+  )
+
+  // Mutations
+  const updateConfigMutation = useMutation({
+    mutationFn: async (payload: {
+      nodeId: number
+      singboxConfig: string
+      resourceKind: 'outbound' | 'endpoint'
+    }) => {
+      const response = await api.put(
+        `/api/admin/nodes/${payload.nodeId}/config`,
+        {
+          singbox_config: payload.singboxConfig,
+          resource_kind: payload.resourceKind,
+        }
+      )
+      return response.data
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['nodes'] })
+      toast.success('节点 sing-box 配置已更新')
+      setInspectNodeId(null)
+    },
+    onError: (error: unknown) => {
+      const err = error as { response?: { data?: { error?: string } } }
+      toast.error(err.response?.data?.error || '节点配置更新失败')
+    },
+  })
 
   const updateNodeNameMutation = useMutation({
     mutationFn: async ({ id, name }: { id: number; name: string }) => {
       const target = savedNodes.find((n) => n.id === id)
-      if (!target) {
-        throw new Error('未找到节点?')
-      }
-      const updatedParsedConfig = updateConfigName(target.parsed_config, name)
-      const updatedSingboxConfig = updateSingboxConfigTag(
-        target.singbox_config,
-        name
-      )
+      if (!target) throw new Error('未找到节点')
+      const updatedSingbox = updateSingboxConfigTag(target.singbox_config, name)
       const response = await api.put(`/api/admin/nodes/${id}`, {
         raw_url: target.raw_url,
         node_name: name,
         protocol: target.protocol,
-        parsed_config: updatedParsedConfig,
-        singbox_config: updatedSingboxConfig,
+        parsed_config: updatedSingbox || target.parsed_config,
+        singbox_config: updatedSingbox,
         resource_kind: target.resource_kind,
         enabled: target.enabled,
         tag: target.tag,
@@ -1169,670 +515,186 @@ function NodesPage() {
       setEditingNode(null)
       queryClient.invalidateQueries({ queryKey: ['nodes'] })
     },
-    onError: (error: any) => {
-      toast.error(error.response?.data?.error || '节点名称更新失败')
+    onError: (error: unknown) => {
+      const err = error as { response?: { data?: { error?: string } } }
+      toast.error(err.response?.data?.error || '节点名称更新失败')
     },
   })
 
-  const isUpdatingNodeName = updateNodeNameMutation.isPending
-
-  // DNS解析IP地址
-  const resolveIpMutation = useMutation({
-    mutationFn: async (hostname: string) => {
-      const response = await api.get(
-        `/api/dns/resolve?hostname=${encodeURIComponent(hostname)}`
-      )
-      return response.data as { ips: string[] }
-    },
-    onError: (error: any) => {
-      toast.error(error.response?.data?.error || 'IP解析失败')
-      setResolvingIpFor(null)
-    },
-  })
-
-  // 更新节点服务器地址
-  const updateNodeServerMutation = useMutation({
-    mutationFn: async (payload: { nodeId: number; server: string }) => {
-      const response = await api.put(
-        `/api/admin/nodes/${payload.nodeId}/server`,
-        { server: payload.server }
-      )
-      return response.data
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['nodes'] })
-      toast.success('服务器地址已更新')
-      setResolvingIpFor(null)
-      setIpMenuState(null)
-    },
-    onError: (error: any) => {
-      toast.error(error.response?.data?.error || '服务器地址更新失败')
-      setResolvingIpFor(null)
-    },
-  })
-
-  // 恢复节点原始域名
-  const restoreNodeServerMutation = useMutation({
-    mutationFn: async (nodeId: number) => {
-      const response = await api.put(
-        `/api/admin/nodes/${nodeId}/restore-server`
-      )
-      return response.data
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['nodes'] })
-      toast.success('已恢复原始域名')
-    },
-    onError: (error: any) => {
-      toast.error(error.response?.data?.error || '恢复原始域名失败')
-    },
-  })
-
-  // 更新节点 sing-box 配置
-  const updateClashConfigMutation = useMutation({
-    mutationFn: async (payload: { nodeId: number; clashConfig: string }) => {
-      const response = await api.put(
-        `/api/admin/nodes/${payload.nodeId}/config`,
-        {
-          singbox_config: payload.clashConfig,
-        }
-      )
-      return response.data
-    },
-    onSuccess: (_data, variables) => {
-      queryClient.invalidateQueries({ queryKey: ['nodes'] })
-      toast.success('节点配置已更新')
-      localStorage.removeItem(SINGBOX_DRAFT_KEY_PREFIX + variables.nodeId)
-      setClashDialogOpen(false)
-      // 状态清理会在 onOpenChange 中自动处理
-    },
-    onError: (error: any) => {
-      toast.error(error.response?.data?.error || '节点配置更新失败')
-    },
-  })
-
-  // 处理节点配置编辑（支持已保存节点和临时节点）
-  const handleEditClashConfig = useCallback((node: ParsedNode | TempNode) => {
-    // 对于已保存节点，使用 singbox_config 字段
-    // 对于临时节点，使用 clash 对象
-    const clashConfig =
-      'singbox_config' in node
-        ? node.singbox_config
-        : node.clash
-          ? JSON.stringify(node.clash)
-          : null
-
-    if (!clashConfig) return
-
-    const nodeId = 'id' in node && typeof node.id === 'number' ? node.id : -1
-
-    // 根据当前格式偏好格式化
-    const fmt =
-      (localStorage.getItem('nodeConfigFormat') as 'json' | 'yaml') || 'json'
-    let formatted: string
-    try {
-      // 重排 key: name/type/server/port 置顶 (复用 reorderProxyConfig)
-      const parsed = reorderProxyConfig(JSON.parse(clashConfig))
-      formatted =
-        fmt === 'yaml'
-          ? dumpYAML(parsed, { indent: 2, lineWidth: -1, noRefs: true })
-          : JSON.stringify(parsed, null, 2)
-    } catch {
-      formatted = clashConfig
-    }
-
-    clashConfigOriginalRef.current = formatted
-    setEditingClashConfig({ nodeId, config: formatted })
-    setClashConfigError('')
-    setJsonErrorLines([])
-    setClashDialogOpen(true)
-
-    // Check for local draft
-    if (nodeId !== -1) {
-      const draftJson = localStorage.getItem(SINGBOX_DRAFT_KEY_PREFIX + nodeId)
-      if (draftJson) {
-        try {
-          const draft = JSON.parse(draftJson)
-          if (draft.config !== formatted) {
-            pendingClashDraftRef.current = draft
-            setIsClashDraftRecoveryOpen(true)
-          } else {
-            localStorage.removeItem(SINGBOX_DRAFT_KEY_PREFIX + nodeId)
-          }
-        } catch {
-          localStorage.removeItem(SINGBOX_DRAFT_KEY_PREFIX + nodeId)
-        }
-      }
-    }
-  }, [])
-
-  // 验证并保存 Clash 配置
-  const handleSaveClashConfig = () => {
-    if (!editingClashConfig) return
-
-    try {
-      // 根据当前格式解析
-      const parsedConfig =
-        configFormat === 'yaml'
-          ? (parseYAML(editingClashConfig.config) as Record<string, unknown>)
-          : JSON.parse(editingClashConfig.config)
-
-      // 检查必需字段 (mieru 用 port-range、hysteria/hysteria2 用 ports 时可省略 port)
-      if (
-        !parsedConfig.name ||
-        !parsedConfig.type ||
-        !parsedConfig.server ||
-        (!parsedConfig.port &&
-          !parsedConfig['port-range'] &&
-          !parsedConfig.ports)
-      ) {
-        setClashConfigError(
-          '配置缺少必需字段: name, type, server, port (或 port-range / ports)'
-        )
-        return
-      }
-
-      // 保存配置（压缩 JSON 格式）
-      updateClashConfigMutation.mutate({
-        nodeId: editingClashConfig.nodeId,
-        clashConfig: JSON.stringify(parsedConfig),
-      })
-    } catch (error) {
-      const label = configFormat === 'yaml' ? 'YAML' : 'JSON'
-      setClashConfigError(
-        `${label} 格式错误: ${error instanceof Error ? error.message : String(error)}`
-      )
-    }
-  }
-
-  // 处理配置文本变化，实时验证
-  const handleClashConfigChange = (value: string) => {
-    if (!editingClashConfig) return
-
-    setEditingClashConfig({
-      ...editingClashConfig,
-      config: value,
-    })
-
-    // 根据当前格式实时验证
-    if (configFormat === 'yaml') {
-      try {
-        parseYAML(value)
-        setClashConfigError('')
-        setJsonErrorLines([])
-      } catch (error) {
-        const errorMsg = error instanceof Error ? error.message : String(error)
-        setClashConfigError(`YAML 格式错误: ${errorMsg}`)
-        setJsonErrorLines([])
-      }
-    } else {
-      try {
-        JSON.parse(value)
-        setClashConfigError('')
-        setJsonErrorLines([])
-      } catch (error) {
-        const errorMsg = error instanceof Error ? error.message : String(error)
-        setClashConfigError(`JSON 格式错误: ${errorMsg}`)
-
-        if (error instanceof SyntaxError && errorMsg.includes('position')) {
-          const match = errorMsg.match(/position (\d+)/)
-          if (match) {
-            const position = parseInt(match[1], 10)
-            const lines = value.substring(0, position).split('\n')
-            const errorLine = lines.length
-            const isMissingCommaError = errorMsg.includes("Expected ',' or '}'")
-            const errorLines =
-              isMissingCommaError && errorLine > 1
-                ? [errorLine - 1, errorLine]
-                : [errorLine]
-            setJsonErrorLines(errorLines)
-          }
-        } else {
-          setJsonErrorLines([])
-        }
-      }
-    }
-  }
-
-  // Write clash config draft to localStorage when changed
-  useEffect(() => {
-    if (
-      !editingClashConfig ||
-      !clashDialogOpen ||
-      editingClashConfig.nodeId === -1
-    )
-      return
-    if (editingClashConfig.config === clashConfigOriginalRef.current) return
-    localStorage.setItem(
-      SINGBOX_DRAFT_KEY_PREFIX + editingClashConfig.nodeId,
-      JSON.stringify({
-        nodeId: editingClashConfig.nodeId,
-        config: editingClashConfig.config,
-        savedAt: Date.now(),
-      })
-    )
-  }, [editingClashConfig, clashDialogOpen])
-
-  const handleRecoverClashDraft = () => {
-    const draft = pendingClashDraftRef.current
-    if (!draft) return
-    setEditingClashConfig({ nodeId: draft.nodeId, config: draft.config })
-    try {
-      if (configFormat === 'yaml') parseYAML(draft.config)
-      else JSON.parse(draft.config)
-      setClashConfigError('')
-      setJsonErrorLines([])
-    } catch (error) {
-      const label = configFormat === 'yaml' ? 'YAML' : 'JSON'
-      setClashConfigError(
-        `${label} 格式错误: ${error instanceof Error ? error.message : String(error)}`
-      )
-    }
-    setIsClashDraftRecoveryOpen(false)
-    pendingClashDraftRef.current = null
-  }
-
-  const handleDiscardClashDraft = () => {
-    if (editingClashConfig) {
-      localStorage.removeItem(
-        SINGBOX_DRAFT_KEY_PREFIX + editingClashConfig.nodeId
-      )
-    }
-    setIsClashDraftRecoveryOpen(false)
-    pendingClashDraftRef.current = null
-  }
-
-  // 切换配置格式
-  const handleConfigFormatChange = (fmt: 'json' | 'yaml') => {
-    if (fmt === configFormat || !editingClashConfig) return
-
-    try {
-      // 解析当前格式 (并重排 key: name/type/server/port 置顶)
-      const parsed = reorderProxyConfig(
-        (configFormat === 'yaml'
-          ? parseYAML(editingClashConfig.config)
-          : JSON.parse(editingClashConfig.config)) as ClashProxy
-      )
-
-      // 转为目标格式
-      const converted =
-        fmt === 'yaml'
-          ? dumpYAML(parsed, { indent: 2, lineWidth: -1, noRefs: true })
-          : JSON.stringify(parsed, null, 2)
-
-      setEditingClashConfig({ ...editingClashConfig, config: converted })
-      clashConfigOriginalRef.current = converted
-      setClashConfigError('')
-      setJsonErrorLines([])
-    } catch {
-      // 转换失败不切换，提示用户先修正格式
-      setClashConfigError(
-        `请先修正当前 ${configFormat === 'yaml' ? 'YAML' : 'JSON'} 格式错误后再切换`
-      )
-      return
-    }
-
-    setConfigFormat(fmt)
-    localStorage.setItem('nodeConfigFormat', fmt)
-  }
-
-  // 复制 URI 到剪贴板
-  const handleCopyUri = useCallback(async (node: ParsedNode) => {
-    if (!node.singbox_config) return
-
-    try {
-      const uri = getNodeUri(node)
-
-      // 尝试复制到剪贴板
-      try {
-        await navigator.clipboard.writeText(uri)
-        toast.success('URI 已复制到剪贴板')
-      } catch (clipboardError) {
-        // 复制失败，显示手动复制对话框
-        setUriContent(uri)
-        setUriDialogOpen(true)
-      }
-    } catch (error) {
-      toast.error(
-        '生成 URI 失败: ' +
-          (error instanceof Error ? error.message : String(error))
-      )
-    }
-  }, [])
-
-  const handleShowQrCode = useCallback((node: ParsedNode) => {
-    try {
-      setQrNode({ name: node.node_name, uri: getNodeUri(node) })
-    } catch (error) {
-      toast.error(
-        '生成 URI 失败: ' +
-          (error instanceof Error ? error.message : String(error))
-      )
-    }
-  }, [])
-
-  // 处理 TCPing 测试
-  const handleTcping = async (node: TempNode) => {
-    if (!node.parsed?.server || !node.parsed?.port) return
-
-    const nodeKey = node.isSaved ? String(node.dbId) : node.id
-    setTcpingNodeId(nodeKey)
-    setTcpingResults((prev) => ({
-      ...prev,
-      [nodeKey]: { success: false, latency: 0, loading: true },
-    }))
-
-    try {
-      const result = await api.post('/api/admin/tcping', {
-        host: node.parsed.server,
-        port: node.parsed.port,
-        timeout: 5000,
-      })
-
-      setTcpingResults((prev) => ({
-        ...prev,
-        [nodeKey]: {
-          success: result.data.success,
-          latency: result.data.latency,
-          error: result.data.error,
-          loading: false,
-        },
-      }))
-    } catch (error) {
-      setTcpingResults((prev) => ({
-        ...prev,
-        [nodeKey]: {
-          success: false,
-          latency: 0,
-          error: error instanceof Error ? error.message : '测试失败',
-          loading: false,
-        },
-      }))
-    } finally {
-      setTcpingNodeId(null)
-    }
-  }
-
-  // 批量 TCPing 测试状态
-  const [batchTcpingLoading, setBatchTcpingLoading] = useState(false)
-
-  // 批量 TCPing 测试选中的节点
-  const handleBatchTcping = async () => {
-    if (selectedNodeIds.size === 0) {
-      toast.error('请先选择要测试的节点')
-      return
-    }
-
-    // 获取选中的节点
-    const selectedNodes = deferredFilteredNodes.filter(
-      (node) =>
-        node.isSaved &&
-        node.dbId &&
-        selectedNodeIds.has(node.dbId) &&
-        node.parsed?.server &&
-        node.parsed?.port
-    )
-
-    if (selectedNodes.length === 0) {
-      toast.error('没有可测试的节点')
-      return
-    }
-
-    setBatchTcpingLoading(true)
-
-    // 设置所有选中节点为加载状态
-    const loadingState: Record<
-      string,
-      { success: boolean; latency: number; loading: boolean }
-    > = {}
-    selectedNodes.forEach((node) => {
-      const nodeKey = String(node.dbId)
-      loadingState[nodeKey] = { success: false, latency: 0, loading: true }
-    })
-    setTcpingResults((prev) => ({ ...prev, ...loadingState }))
-
-    try {
-      // 构建批量请求
-      const requests = selectedNodes.map((node) => ({
-        host: node.parsed!.server,
-        port: node.parsed!.port,
-        timeout: 5000,
-      }))
-
-      const result = await api.post('/api/admin/tcping/batch', requests)
-
-      // 更新结果
-      const newResults: Record<
-        string,
-        { success: boolean; latency: number; error?: string; loading: boolean }
-      > = {}
-      selectedNodes.forEach((node, index) => {
-        const nodeKey = String(node.dbId)
-        const response = result.data[index]
-        newResults[nodeKey] = {
-          success: response.success,
-          latency: response.latency,
-          error: response.error,
-          loading: false,
-        }
-      })
-      setTcpingResults((prev) => ({ ...prev, ...newResults }))
-
-      // 统计结果
-      const successCount = result.data.filter(
-        (r: { success: boolean }) => r.success
-      ).length
-      toast.success(
-        `测试完成: ${successCount}/${selectedNodes.length} 个节点连通`
-      )
-    } catch (error: unknown) {
-      // 提取后端错误信息
-      const axiosError = error as { response?: { data?: { error?: string } } }
-      const errorMessage =
-        axiosError.response?.data?.error ||
-        (error instanceof Error ? error.message : '测试失败')
-
-      // 所有节点标记为失败
-      const errorResults: Record<
-        string,
-        { success: boolean; latency: number; error: string; loading: boolean }
-      > = {}
-      selectedNodes.forEach((node) => {
-        const nodeKey = String(node.dbId)
-        errorResults[nodeKey] = {
-          success: false,
-          latency: 0,
-          error: errorMessage,
-          loading: false,
-        }
-      })
-      setTcpingResults((prev) => ({ ...prev, ...errorResults }))
-      toast.error(errorMessage)
-    } finally {
-      setBatchTcpingLoading(false)
-    }
-  }
-
-  // 处理IP解析
-  const handleResolveIp = async (node: TempNode) => {
-    if (!node.parsed?.server) return
-
-    const nodeKey = node.isSaved ? String(node.dbId) : node.id
-    setResolvingIpFor(nodeKey)
-
-    try {
-      const result = await resolveIpMutation.mutateAsync(node.parsed.server)
-
-      if (result.ips.length === 0) {
-        toast.error('未解析到IP地址')
-        setResolvingIpFor(null)
-        return
-      }
-
-      if (result.ips.length === 1) {
-        // 只有一个IP，直接更新
-        if (node.isSaved && node.dbId) {
-          // 已保存的节点，调用API更新
-          updateNodeServerMutation.mutate({
-            nodeId: node.dbId,
-            server: result.ips[0],
-          })
-        } else {
-          // 未保存的节点，更新临时节点列表
-          updateTempNodeServer(node.id, result.ips[0])
-          setResolvingIpFor(null)
-        }
-      } else {
-        // 多个IP，显示菜单让用户选择
-        setIpMenuState({ nodeId: nodeKey, ips: result.ips })
-        setResolvingIpFor(null)
-      }
-    } catch (error) {
-      // Error already handled by mutation
-    }
-  }
-
-  // 更新临时节点的服务器地址
-  const updateTempNodeServer = (nodeId: string, server: string) => {
-    setTempNodes((prev) =>
-      prev.map((n) => {
-        if (n.id !== nodeId) return n
-
-        // 如果还没有保存原始服务器地址，则保存当前的
-        const originalServer = n.originalServer || n.parsed?.server
-
-        // 更新 parsed 配置
-        const updatedParsed = n.parsed ? { ...n.parsed, server } : n.parsed
-
-        // 更新 clash 配置
-        const updatedClash = n.clash ? { ...n.clash, server } : n.clash
-
-        return {
-          ...n,
-          parsed: updatedParsed,
-          clash: updatedClash,
-          originalServer,
-        }
-      })
-    )
-    toast.success('服务器地址已更新')
-  }
-
-  // 恢复临时节点的原始服务器地址
-  const restoreTempNodeServer = (nodeId: string) => {
-    setTempNodes((prev) =>
-      prev.map((n) => {
-        if (n.id !== nodeId || !n.originalServer) return n
-
-        // 恢复到原始服务器地址
-        const updatedParsed = n.parsed
-          ? { ...n.parsed, server: n.originalServer }
-          : n.parsed
-        const updatedClash = n.clash
-          ? { ...n.clash, server: n.originalServer }
-          : n.clash
-
-        return {
-          ...n,
-          parsed: updatedParsed,
-          clash: updatedClash,
-          originalServer: undefined, // 清除原始服务器地址标记
-        }
-      })
-    )
-    toast.success('已恢复原始服务器地址')
-  }
-
-  // 批量创建节点
   const batchCreateMutation = useMutation({
-    mutationFn: async (nodes: TempNode[]) => {
-      // 根据当前标签类型使用对应的自定义标签
-      const tag =
-        currentTag === 'manual'
-          ? manualTag.trim() || '手动输入'
-          : subscriptionTag.trim() || '订阅导入'
-
-      const payload = nodes.map((n) => ({
-        raw_url: n.rawUrl,
-        node_name: n.name || '未知',
-        protocol: n.parsed?.type || 'unknown',
-        parsed_config: n.parsed
-          ? JSON.stringify(cloneProxyWithName(n.parsed, n.name))
-          : '',
-        singbox_config: n.clash
-          ? JSON.stringify(cloneProxyWithName(n.clash, n.name))
-          : '',
-        enabled: n.enabled,
-        tag: tag,
-        tags: [tag],
-      }))
-
+    mutationFn: async ({ nodes, tag }: { nodes: TempNode[]; tag: string }) => {
+      const payload = nodes.map((n) => {
+        const rawCfg = (n.clash ?? n.parsed ?? {}) as Record<string, unknown>
+        const kind = inferResourceKind(rawCfg)
+        const ordered = reorderSingboxConfig({ ...rawCfg, tag: n.name })
+        const json = JSON.stringify(ordered)
+        return {
+          raw_url: n.rawUrl,
+          node_name: n.name || '未知节点',
+          protocol: n.parsed?.type || 'unknown',
+          parsed_config: json,
+          singbox_config: json,
+          resource_kind: kind,
+          enabled: n.enabled,
+          tag,
+          tags: [tag],
+        }
+      })
       const response = await api.post('/api/admin/nodes/batch', {
         nodes: payload,
       })
-      return response.data
+      return response.data as { nodes?: ParsedNode[] }
     },
     onSuccess: (data) => {
-      // 获取新创建的节点列表
-      const newNodes = data.nodes || []
-      const newNodeIds = newNodes.map((n: any) => n.id)
-
-      // 将新节点 ID 添加到 nodeOrder 开头，保持节点在列表前面的位置
-      if (newNodeIds.length > 0) {
-        const newOrder = [...newNodeIds, ...nodeOrder]
-        setNodeOrder(newOrder)
-        updateNodeOrderMutation.mutate(newOrder)
+      const newNodes = data.nodes ?? []
+      const newIds = newNodes.map((n) => n.id)
+      if (newIds.length > 0) {
+        debouncedSaveNodeOrder([...newIds, ...nodeOrder])
       }
-
-      // 使用 setQueryData 直接更新缓存，避免闪烁
-      queryClient.setQueryData(
-        ['nodes'],
-        (oldData: { nodes: ParsedNode[] } | undefined) => {
-          if (!oldData) return { nodes: newNodes }
-          return { nodes: [...newNodes, ...oldData.nodes] }
-        }
-      )
-
-      toast.success('节点保存成功')
-      setInput('')
-      setTempNodes([])
+      queryClient.invalidateQueries({ queryKey: ['nodes'] })
+      toast.success(`成功导入 ${newNodes.length} 个节点`)
+      setImportDialogOpen(false)
     },
-    onError: (error: any) => {
-      toast.error(error.response?.data?.error || '保存失败')
+    onError: (error: unknown) => {
+      const err = error as { response?: { data?: { error?: string } } }
+      toast.error(err.response?.data?.error || '节点导入失败')
     },
   })
 
-  // 删除节点
+  const fetchSubscriptionMutation = useMutation({
+    mutationFn: async (params: {
+      url: string
+      userAgent: string
+      tag: string
+      namePrefix: string
+      fetchSkipCertVerify: boolean
+      forceNodeSkipCert: boolean
+      autoUpdate: boolean
+      updateIntervalMinutes: number
+    }) => {
+      const response = await api.post('/api/admin/nodes/fetch-subscription', {
+        url: params.url,
+        user_agent: params.userAgent,
+        fetch_skip_cert_verify: params.fetchSkipCertVerify,
+        force_node_skip_cert: params.forceNodeSkipCert,
+      })
+      return {
+        data: response.data as {
+          proxies?: Record<string, unknown>[]
+          suggested_tag?: string
+        },
+        params,
+      }
+    },
+    onSuccess: async ({ data, params }) => {
+      let defaultTag = data.suggested_tag || ''
+      if (!defaultTag) {
+        try {
+          defaultTag = new URL(params.url).hostname || '外部订阅'
+        } catch {
+          defaultTag = '外部订阅'
+        }
+      }
+      const finalTag = params.tag || defaultTag
+      const proxies = data.proxies ?? []
+      if (proxies.length === 0) {
+        toast.error('订阅中未解析到任何节点')
+        return
+      }
+
+      const tempNodes: TempNode[] = proxies.map((raw) => {
+        const baseName =
+          (typeof raw.tag === 'string' && raw.tag) ||
+          (typeof raw.name === 'string' && raw.name) ||
+          '未知节点'
+        const name = params.namePrefix
+          ? `${params.namePrefix}${baseName}`
+          : baseName
+        const protocol =
+          typeof raw.type === 'string' ? raw.type.toLowerCase() : 'unknown'
+        const server = typeof raw.server === 'string' ? raw.server : ''
+        const port =
+          typeof raw.server_port === 'number'
+            ? raw.server_port
+            : typeof raw.port === 'number'
+              ? raw.port
+              : 0
+        const ordered = reorderSingboxConfig({ ...raw, tag: name })
+        return {
+          id: Math.random().toString(36).slice(2, 10),
+          rawUrl: params.url,
+          name,
+          parsed: {
+            ...(ordered as Record<string, unknown>),
+            name,
+            type: protocol,
+            server,
+            port,
+          },
+          clash: {
+            ...(ordered as Record<string, unknown>),
+            resource_kind: inferResourceKind(raw),
+          } as unknown as ClashProxy,
+          enabled: true,
+          tag: finalTag,
+        }
+      })
+
+      // Save external subscription record (best-effort)
+      try {
+        await api.post('/api/user/external-subscriptions', {
+          name: finalTag,
+          url: params.url,
+          user_agent: params.userAgent,
+          auto_update: params.autoUpdate,
+          update_interval_minutes: params.updateIntervalMinutes,
+          name_prefix: params.namePrefix,
+        })
+        queryClient.invalidateQueries({ queryKey: ['external-subscriptions'] })
+      } catch {
+        // Ignore if subscription already exists
+      }
+
+      batchCreateMutation.mutate({ nodes: tempNodes, tag: finalTag })
+    },
+    onError: (error: unknown) => {
+      const err = error as { response?: { data?: { error?: string } } }
+      toast.error(err.response?.data?.error || '拉取订阅失败')
+    },
+  })
+
   const deleteMutation = useMutation({
     mutationFn: async (id: number) => {
       await api.delete(`/api/admin/nodes/${id}`)
     },
-    onSuccess: () => {
+    onSuccess: (_data, id) => {
       queryClient.invalidateQueries({ queryKey: ['nodes'] })
+      if (inspectNodeId === `saved-${id}`) setInspectNodeId(null)
       toast.success('节点已删除')
     },
-    onError: (error: any) => {
-      toast.error(error.response?.data?.error || '删除失败')
+    onError: (error: unknown) => {
+      const err = error as { response?: { data?: { error?: string } } }
+      toast.error(err.response?.data?.error || '删除失败')
     },
   })
 
-  const isDeletingNode = deleteMutation.isPending
-
-  // 清空所有节点
   const clearAllMutation = useMutation({
     mutationFn: async () => {
       await api.post('/api/admin/nodes/clear')
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['nodes'] })
+      setSelectedNodeIds(new Set())
+      setInspectNodeId(null)
+      setClearAllOpen(false)
       toast.success('所有节点已清空')
     },
-    onError: (error: any) => {
-      toast.error(error.response?.data?.error || '清空失败')
+    onError: (error: unknown) => {
+      const err = error as { response?: { data?: { error?: string } } }
+      toast.error(err.response?.data?.error || '清空失败')
     },
   })
 
-  // 单节点标签更新
   const updateNodeTagsMutation = useMutation({
     mutationFn: async ({
       nodeId,
@@ -1858,82 +720,63 @@ function NodesPage() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['nodes'] })
-      toast.success('标签已更新')
-      setTagManageSelectedTag(null)
-      setTagManageInput('')
+      setTagManageNodeId(null)
+      toast.success('节点标签已更新')
     },
-    onError: (error: any) => {
-      toast.error(error.response?.data?.error || '标签更新失败')
-    },
+    onError: () => toast.error('更新节点标签失败'),
   })
 
-  // 批量管理节点标签
   const batchUpdateTagMutation = useMutation({
     mutationFn: async ({
-      nodeIds,
-      action,
       tag,
-      oldTag,
+      mode,
     }: {
-      nodeIds: number[]
-      action: 'add' | 'rename' | 'delete'
       tag: string
-      oldTag?: string
+      mode: 'add' | 'replace' | 'remove'
     }) => {
-      const promises = nodeIds.map((id) => {
-        const node = savedNodes.find((n) => n.id === id)
-        if (!node) return Promise.resolve()
-
-        let newTags = [
-          ...(node.tags?.length ? node.tags : node.tag ? [node.tag] : []),
-        ]
-        if (action === 'add') {
-          if (!newTags.includes(tag)) newTags.push(tag)
-        } else if (action === 'rename' && oldTag) {
-          newTags = newTags.map((t) => (t === oldTag ? tag : t))
-        } else if (action === 'delete') {
-          newTags = newTags.filter((t) => t !== tag)
-        }
-        if (newTags.length === 0) newTags = ['手动输入']
-
-        return api.put(`/api/admin/nodes/${id}`, {
-          raw_url: node.raw_url,
-          node_name: node.node_name,
-          protocol: node.protocol,
-          parsed_config: node.parsed_config,
-          singbox_config: node.singbox_config,
-          resource_kind: node.resource_kind,
-          enabled: node.enabled,
-          tag: newTags[0],
-          tags: newTags,
+      const ids = Array.from(selectedNodeIds)
+      await Promise.all(
+        ids.map((id) => {
+          const node = savedNodes.find((n) => n.id === id)
+          if (!node) return Promise.resolve()
+          const currentTags = node.tags?.length
+            ? [...node.tags]
+            : node.tag
+              ? [node.tag]
+              : []
+          let nextTags: string[]
+          if (mode === 'replace') {
+            nextTags = [tag]
+          } else if (mode === 'remove') {
+            nextTags = currentTags.filter((t) => t !== tag)
+          } else {
+            nextTags = currentTags.includes(tag)
+              ? currentTags
+              : [...currentTags, tag]
+          }
+          return api.put(`/api/admin/nodes/${id}`, {
+            raw_url: node.raw_url,
+            node_name: node.node_name,
+            protocol: node.protocol,
+            parsed_config: node.parsed_config,
+            singbox_config: node.singbox_config,
+            resource_kind: node.resource_kind,
+            enabled: node.enabled,
+            tag: nextTags[0] || '',
+            tags: nextTags,
+            chain_proxy_node_id: node.chain_proxy_node_id ?? null,
+          })
         })
-      })
-      await Promise.all(promises)
-    },
-    onSuccess: (_data, variables) => {
-      queryClient.invalidateQueries({ queryKey: ['nodes'] })
-      const actionText =
-        variables.action === 'add'
-          ? '添加'
-          : variables.action === 'rename'
-            ? '修改'
-            : '删除'
-      toast.success(
-        `成功${actionText} ${variables.nodeIds.length} 个节点的标签`
       )
-      setBatchTagInput('')
-      setBatchTagSelectedTag(null)
-      if (variables.action !== 'delete') {
-        setBatchTagDialogOpen(false)
-        setSelectedNodeIds(new Set())
-      }
     },
-    onError: (error: any) => {
-      toast.error(error.response?.data?.error || '批量管理标签失败')
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['nodes'] })
+      setBatchTagOpen(false)
+      toast.success('批量标签更新成功')
     },
+    onError: () => toast.error('批量更新标签失败'),
   })
 
-  // 批量修改节点名称
   const batchRenameMutation = useMutation({
     mutationFn: async (
       updates: Array<{ node_id: number; new_name: string }>
@@ -1941,21 +784,17 @@ function NodesPage() {
       const response = await api.post('/api/admin/nodes/batch-rename', {
         updates,
       })
-      return response.data
+      return response.data as { success: number }
     },
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ['nodes'] })
       toast.success(`成功修改 ${data.success} 个节点名称`)
-      setBatchRenameDialogOpen(false)
+      setBatchRenameOpen(false)
       setSelectedNodeIds(new Set())
-      setBatchRenameText('')
-      setFindText('')
-      setReplaceText('')
-      setPrefixText('')
-      setSuffixText('')
     },
-    onError: (error: any) => {
-      toast.error(error.response?.data?.error || '批量修改名称失败')
+    onError: (error: unknown) => {
+      const err = error as { response?: { data?: { error?: string } } }
+      toast.error(err.response?.data?.error || '批量修改名称失败')
     },
   })
 
@@ -1965,7 +804,7 @@ function NodesPage() {
         '/api/admin/nodes/batch-disable-skip-cert',
         { node_ids: nodeIds }
       )
-      return response.data
+      return response.data as { success: number; skipped: number }
     },
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ['nodes'] })
@@ -1974,432 +813,74 @@ function NodesPage() {
       )
       setSelectedNodeIds(new Set())
     },
-    onError: (error: any) =>
-      toast.error(error.response?.data?.error || '批量关闭证书验证失败'),
+    onError: (error: unknown) => {
+      const err = error as { response?: { data?: { error?: string } } }
+      toast.error(err.response?.data?.error || '批量关闭证书验证失败')
+    },
   })
 
-  // 选中节点里配置为 vless 且带 REALITY 的(REALITY 参数批量配置的候选)
-  const realityCandidates = useMemo(
-    () =>
-      (savedNodes as ParsedNode[]).filter((n) => {
-        if (!selectedNodeIds.has(n.id)) return false
-        try {
-          const cfg = JSON.parse(n.singbox_config)
-          return (
-            cfg?.type?.toLowerCase() === 'vless' &&
-            (Boolean(cfg?.tls?.reality?.enabled) ||
-              (!!cfg['reality-opts'] &&
-                typeof cfg['reality-opts'] === 'object'))
-          )
-        } catch {
-          return false
-        }
-      }),
-    [savedNodes, selectedNodeIds]
-  )
-
   const updateRealityOptionsMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (mlkemEnabled: boolean) => {
       const response = await api.post(
         '/api/admin/nodes/batch-reality-options',
         {
           node_ids: realityCandidates.map((n) => n.id),
-          support_x25519mlkem768: realityMlkemEnabled,
+          support_x25519mlkem768: mlkemEnabled,
         }
       )
-      return response.data
+      return response.data as { success: number; skipped: number }
     },
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ['nodes'] })
       toast.success(
         `已更新 ${data.success} 个 VLESS REALITY 节点，跳过 ${data.skipped} 个`
       )
-      setRealityOptionsDialogOpen(false)
+      setRealityOpen(false)
     },
-    onError: (error: any) =>
-      toast.error(error.response?.data?.error || 'VLESS REALITY 参数修改失败'),
+    onError: (error: unknown) => {
+      const err = error as { response?: { data?: { error?: string } } }
+      toast.error(err.response?.data?.error || 'REALITY 参数修改失败')
+    },
   })
 
-  // 批量添加地区 emoji
-  const handleAddRegionEmoji = useCallback(async () => {
-    const nodeIds = Array.from(selectedNodeIds)
-    if (nodeIds.length === 0) {
-      toast.error('请先选择节点')
-      return
-    }
-
-    setAddingRegionEmoji(true)
-    let successCount = 0
-    let skipCount = 0
-    let failCount = 0
-
-    try {
-      for (const nodeId of nodeIds) {
-        const node = savedNodes.find((n) => n.id === nodeId)
-        if (!node) continue
-
-        // 检查节点名称是否已有 emoji 前缀
-        if (hasRegionEmoji(node.node_name)) {
-          skipCount++
-          continue
-        }
-
-        try {
-          // 获取 server 地址
-          let parsedConfig
-          try {
-            parsedConfig = JSON.parse(node.parsed_config)
-          } catch {
-            failCount++
-            continue
-          }
-
-          const server = parsedConfig?.server
-          if (!server) {
-            failCount++
-            continue
-          }
-
-          let ip = server
-
-          // 如果是域名，先解析为 IP（优先 IPv4）
-          if (!isIpAddress(server)) {
-            try {
-              const dnsResult = await api.get(
-                `/api/dns/resolve?hostname=${encodeURIComponent(server)}`
-              )
-              const ips = dnsResult.data?.ips || []
-              if (ips.length === 0) {
-                failCount++
-                continue
-              }
-              // 优先使用 IPv4（DNS 接口已经排序好）
-              ip = ips[0]
-            } catch {
-              failCount++
-              continue
-            }
-          }
-
-          // 获取 IP 地理位置
-          const geoInfo = await getGeoIPInfo(ip)
-          if (!geoInfo.country_code) {
-            failCount++
-            continue
-          }
-
-          // 转换为旗帜 emoji
-          const flag = countryCodeToFlag(geoInfo.country_code)
-          if (!flag) {
-            failCount++
-            continue
-          }
-
-          // 更新节点名称
-          const newName = `${flag} ${node.node_name}`
-          const updatedParsedConfig = updateConfigName(
-            node.parsed_config,
-            newName
-          )
-          const updatedSingboxConfig = updateSingboxConfigTag(
-            node.singbox_config,
-            newName
-          )
-
-          await api.put(`/api/admin/nodes/${nodeId}`, {
-            raw_url: node.raw_url,
-            node_name: newName,
-            protocol: node.protocol,
-            parsed_config: updatedParsedConfig,
-            singbox_config: updatedSingboxConfig,
-            resource_kind: node.resource_kind,
-            enabled: node.enabled,
-            tag: node.tag,
-            tags: node.tags || [node.tag],
-          })
-
-          successCount++
-        } catch (error) {
-          console.error(`Failed to add emoji for node ${nodeId}:`, error)
-          failCount++
-        }
-      }
-
-      // 刷新节点列表
-      queryClient.invalidateQueries({ queryKey: ['nodes'] })
-
-      // 显示结果
-      if (successCount > 0 && failCount === 0 && skipCount === 0) {
-        toast.success(`成功为 ${successCount} 个节点添加地区 emoji`)
-      } else {
-        const parts = []
-        if (successCount > 0) parts.push(`成功 ${successCount}`)
-        if (skipCount > 0) parts.push(`跳过 ${skipCount} (已有emoji)`)
-        if (failCount > 0) parts.push(`失败 ${failCount}`)
-        toast.info(parts.join('，'))
-      }
-    } finally {
-      setAddingRegionEmoji(false)
-    }
-  }, [selectedNodeIds, savedNodes, queryClient])
-
-  // 为单个节点添加地区 emoji
-  const handleAddSingleNodeEmoji = useCallback(
-    async (nodeId: number) => {
-      const node = savedNodes.find((n) => n.id === nodeId)
-      if (!node) return
-
-      setAddingEmojiForNode(nodeId)
-
-      try {
-        // 获取 server 地址
-        let parsedConfig
-        try {
-          parsedConfig = JSON.parse(node.parsed_config)
-        } catch {
-          toast.error('无法解析节点配置')
-          return
-        }
-
-        const server = parsedConfig?.server
-        if (!server) {
-          toast.error('节点配置中没有 server 地址')
-          return
-        }
-
-        let ip = server
-
-        // 如果是域名，先解析为 IP（优先 IPv4）
-        if (!isIpAddress(server)) {
-          try {
-            const dnsResult = await api.get(
-              `/api/dns/resolve?hostname=${encodeURIComponent(server)}`
-            )
-            const ips = dnsResult.data?.ips || []
-            if (ips.length === 0) {
-              toast.error('DNS 解析失败')
-              return
-            }
-            ip = ips[0]
-          } catch {
-            toast.error('DNS 解析失败')
-            return
-          }
-        }
-
-        // 获取 IP 地理位置
-        const geoInfo = await getGeoIPInfo(ip)
-        if (!geoInfo.country_code) {
-          toast.error('获取地理位置失败')
-          return
-        }
-
-        // 转换为旗帜 emoji
-        const flag = countryCodeToFlag(geoInfo.country_code)
-        if (!flag) {
-          toast.error('无法生成旗帜 emoji')
-          return
-        }
-
-        // 更新节点名称（先去除已有国旗 emoji）
-        const baseName = stripFlagEmoji(node.node_name)
-        const newName = `${flag} ${baseName}`
-        const updatedParsedConfig = updateConfigName(
-          node.parsed_config,
-          newName
-        )
-        const updatedSingboxConfig = updateSingboxConfigTag(
-          node.singbox_config,
-          newName
-        )
-
-        await api.put(`/api/admin/nodes/${nodeId}`, {
-          raw_url: node.raw_url,
-          node_name: newName,
-          protocol: node.protocol,
-          parsed_config: updatedParsedConfig,
-          singbox_config: updatedSingboxConfig,
-          resource_kind: node.resource_kind,
-          enabled: node.enabled,
-          tag: node.tag,
-          tags: node.tags || [node.tag],
-        })
-
-        queryClient.invalidateQueries({ queryKey: ['nodes'] })
-        toast.success('已添加地区 emoji')
-      } catch (error) {
-        console.error('Failed to add emoji:', error)
-        toast.error('添加 emoji 失败')
-      } finally {
-        setAddingEmojiForNode(null)
-      }
-    },
-    [savedNodes, queryClient]
-  )
-
-  // 手动选择国旗 emoji
-  const handleSetNodeFlag = useCallback(
-    async (nodeId: number, flag: string) => {
-      const node = savedNodes.find((n) => n.id === nodeId)
-      if (!node) return
-
-      setAddingEmojiForNode(nodeId)
-      try {
-        const baseName = stripFlagEmoji(node.node_name)
-        const newName = `${flag} ${baseName}`
-        const updatedParsedConfig = updateConfigName(
-          node.parsed_config,
-          newName
-        )
-        const updatedSingboxConfig = updateSingboxConfigTag(
-          node.singbox_config,
-          newName
-        )
-
-        await api.put(`/api/admin/nodes/${nodeId}`, {
-          raw_url: node.raw_url,
-          node_name: newName,
-          protocol: node.protocol,
-          parsed_config: updatedParsedConfig,
-          singbox_config: updatedSingboxConfig,
-          resource_kind: node.resource_kind,
-          enabled: node.enabled,
-          tag: node.tag,
-          tags: node.tags || [node.tag],
-        })
-
-        queryClient.invalidateQueries({ queryKey: ['nodes'] })
-        toast.success('已设置国旗 emoji')
-      } catch (error) {
-        console.error('Failed to set flag emoji:', error)
-        toast.error('设置国旗 emoji 失败')
-      } finally {
-        setAddingEmojiForNode(null)
-      }
-    },
-    [savedNodes, queryClient]
-  )
-
-  // 删除重复节点（保留每组的第一个）
-  const handleDeleteDuplicates = useCallback(async () => {
-    if (duplicateGroups.length === 0) return
-
-    // 收集所有要删除的节点 ID（每组保留第一个，删除其余）
-    const nodeIdsToDelete: number[] = []
-    for (const group of duplicateGroups) {
-      // 按创建时间排序，保留最早创建的
-      const sortedNodes = [...group.nodes].sort(
-        (a, b) =>
-          new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+  const updateNodeServerMutation = useMutation({
+    mutationFn: async (payload: { nodeId: number; server: string }) => {
+      const response = await api.put(
+        `/api/admin/nodes/${payload.nodeId}/server`,
+        { server: payload.server }
       )
-      // 跳过第一个，删除其余
-      for (let i = 1; i < sortedNodes.length; i++) {
-        nodeIdsToDelete.push(sortedNodes[i].id)
-      }
-    }
-
-    if (nodeIdsToDelete.length === 0) {
-      toast.info('没有需要删除的节点')
-      return
-    }
-
-    setDeletingDuplicates(true)
-    try {
-      await api.post('/api/admin/nodes/batch-delete', {
-        node_ids: nodeIdsToDelete,
-      })
-      queryClient.invalidateQueries({ queryKey: ['nodes'] })
-      toast.success(`成功删除 ${nodeIdsToDelete.length} 个重复节点`)
-      setDuplicateDialogOpen(false)
-      setDuplicateGroups([])
-    } catch (error: any) {
-      toast.error(error.response?.data?.error || '删除失败')
-    } finally {
-      setDeletingDuplicates(false)
-    }
-  }, [duplicateGroups, queryClient])
-
-  // 生成临时订阅 (支持单个节点或批量模式)
-  const generateTempSubscription = useCallback(
-    async (singleNodeId?: number) => {
-      const nodeIds =
-        singleNodeId !== undefined
-          ? [singleNodeId]
-          : Array.from(selectedNodeIds)
-      if (nodeIds.length === 0) {
-        toast.error('请先选择节点')
-        return
-      }
-
-      setTempSubGenerating(true)
-      try {
-        // 获取节点的 clash 配置（按 nodeOrder 排序）
-        const nodeIdsSet = new Set(nodeIds)
-        // 直接从 savedNodes 获取，按 nodeOrder 排序
-        const orderMap = new Map<number, number>()
-        nodeOrder.forEach((id, index) => orderMap.set(id, index))
-        const nodesData = savedNodes
-          .filter((n) => nodeIdsSet.has(n.id))
-          .sort((a, b) => {
-            const orderA = orderMap.get(a.id) ?? Number.MAX_SAFE_INTEGER
-            const orderB = orderMap.get(b.id) ?? Number.MAX_SAFE_INTEGER
-            return orderA - orderB
-          })
-        const proxies = nodesData
-          .map((node) => {
-            try {
-              return JSON.parse(node.singbox_config)
-            } catch {
-              return null
-            }
-          })
-          .filter(Boolean)
-
-        if (proxies.length === 0) {
-          toast.error('无法解析节点的配置')
-          return
-        }
-
-        const response = await api.post('/api/admin/temp-subscription', {
-          proxies,
-          max_access: tempSubMaxAccess,
-          expire_seconds: tempSubExpireSeconds,
-        })
-
-        const fullUrl = `${window.location.origin}${response.data.url}`
-        setTempSubUrl(fullUrl)
-      } catch (error: any) {
-        toast.error(error.response?.data?.error || '生成临时订阅失败')
-      } finally {
-        setTempSubGenerating(false)
-      }
+      return response.data
     },
-    [
-      selectedNodeIds,
-      savedNodes,
-      nodeOrder,
-      tempSubMaxAccess,
-      tempSubExpireSeconds,
-    ]
-  )
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['nodes'] })
+      toast.success('服务器地址已更新')
+      setResolvingIpFor(null)
+      setIpMenuState(null)
+    },
+    onError: (error: unknown) => {
+      const err = error as { response?: { data?: { error?: string } } }
+      toast.error(err.response?.data?.error || '服务器地址更新失败')
+      setResolvingIpFor(null)
+    },
+  })
 
-  // 自动生成临时订阅：Dialog 打开时或参数变化时自动生成
-  useEffect(() => {
-    if (tempSubDialogOpen) {
-      // 使用 setTimeout 来 debounce，避免频繁请求
-      const timer = setTimeout(() => {
-        generateTempSubscription(tempSubSingleNodeId ?? undefined)
-      }, 300)
-      return () => clearTimeout(timer)
-    }
-  }, [
-    tempSubDialogOpen,
-    tempSubMaxAccess,
-    tempSubExpireSeconds,
-    tempSubSingleNodeId,
-  ])
+  const restoreNodeServerMutation = useMutation({
+    mutationFn: async (nodeId: number) => {
+      const response = await api.put(
+        `/api/admin/nodes/${nodeId}/restore-server`
+      )
+      return response.data
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['nodes'] })
+      toast.success('已恢复原始域名')
+    },
+    onError: (error: unknown) => {
+      const err = error as { response?: { data?: { error?: string } } }
+      toast.error(err.response?.data?.error || '恢复原始域名失败')
+    },
+  })
 
-  // 创建链式代理节点
   const createRelayNodeMutation = useMutation({
     mutationFn: async ({
       sourceNode,
@@ -2408,32 +889,18 @@ function NodesPage() {
       sourceNode: ParsedNode
       targetNode: ParsedNode
     }) => {
-      // 解析源节点的 sing-box 配置
-      let sourceSingboxConfig: Record<string, any>
-      try {
-        sourceSingboxConfig = JSON.parse(sourceNode.singbox_config)
-      } catch (e) {
-        throw new Error('源节点配置解析失败')
-      }
-
-      // 创建新的节点名称：源节点名称 | 目标节点名称
+      const sourceCfg = JSON.parse(sourceNode.singbox_config) as Record<
+        string,
+        unknown
+      >
       const newNodeName = `${sourceNode.node_name} | ${targetNode.node_name}`
-
-      // 不再在 singbox_config 中设置 detour，通过 chain_proxy_node_id 在订阅生成时动态注入
-      const newSingboxConfig = {
-        ...sourceSingboxConfig,
-        ...('tag' in sourceSingboxConfig || !('name' in sourceSingboxConfig)
-          ? { tag: newNodeName }
-          : { name: newNodeName }),
-      }
-
-      // 创建新节点
+      const newCfg = { ...sourceCfg, tag: newNodeName }
       const response = await api.post('/api/admin/nodes', {
         raw_url: sourceNode.raw_url,
         node_name: newNodeName,
         protocol: `${sourceNode.protocol}⇋${targetNode.protocol}`,
-        parsed_config: JSON.stringify(newSingboxConfig),
-        singbox_config: JSON.stringify(newSingboxConfig),
+        parsed_config: JSON.stringify(newCfg),
+        singbox_config: JSON.stringify(newCfg),
         resource_kind: sourceNode.resource_kind,
         enabled: true,
         tag: '链式代理',
@@ -2446,4196 +913,769 @@ function NodesPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['nodes'] })
       toast.success('链式代理节点创建成功')
-      setExchangeDialogOpen(false)
-      setSourceNodeForExchange(null)
+      setExchangeSourceNode(null)
     },
-    onError: (error: any) => {
-      toast.error(error.response?.data?.error || '创建链式代理节点失败')
-    },
-  })
-
-  // 创建中转组
-  const createRelayGroupMutation = useMutation({
-    mutationFn: async ({
-      sourceNode,
-      groupName,
-      nodeIds,
-    }: {
-      sourceNode: ParsedNode
-      groupName: string
-      nodeIds: number[]
-    }) => {
-      const response = await api.put(`/api/admin/nodes/${sourceNode.id}`, {
-        relay_group_name: groupName,
-        relay_group_node_ids: nodeIds,
-        chain_proxy_node_id: null,
-        enabled: sourceNode.enabled,
-      })
-      return response.data
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['nodes'] })
-      toast.success('中转组创建成功')
-      setExchangeDialogOpen(false)
-      setSourceNodeForExchange(null)
-      setRelayGroupMode(false)
-      setRelayGroupName('')
-      setRelayGroupSelectedIds(new Set())
-    },
-    onError: (error: any) => {
-      toast.error(error.response?.data?.error || '创建中转组失败')
+    onError: (error: unknown) => {
+      const err = error as { response?: { data?: { error?: string } } }
+      toast.error(err.response?.data?.error || '创建链式代理节点失败')
     },
   })
 
-  // 解除中转组
   const unbindRelayGroupMutation = useMutation({
     mutationFn: async (nodeId: number) => {
-      const response = await api.put(`/api/admin/nodes/${nodeId}`, {
+      await api.put(`/api/admin/nodes/${nodeId}/relay-group`, {
         relay_group_name: '',
         relay_group_node_ids: [],
       })
-      return response.data
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['nodes'] })
       toast.success('已解除中转组')
     },
-    onError: (error: any) => {
-      toast.error(error.response?.data?.error || '解除中转组失败')
-    },
+    onError: () => toast.error('解除中转组失败'),
   })
 
-  // 从订阅获取节点
-  const fetchSubscriptionMutation = useMutation({
-    mutationFn: async ({
-      url,
-      userAgent,
-      fetchSkipCertVerify,
-      forceNodeSkipCert,
-    }: {
-      url: string
-      userAgent: string
-      fetchSkipCertVerify: boolean
-      forceNodeSkipCert: boolean
-      autoUpdate: boolean
-      updateIntervalMinutes: number
-    }) => {
-      const response = await api.post('/api/admin/nodes/fetch-subscription', {
-        url,
-        user_agent: userAgent,
-        fetch_skip_cert_verify: fetchSkipCertVerify,
-        force_node_skip_cert: forceNodeSkipCert,
-      })
-      return response.data as {
-        proxies?: ClashProxy[]
-        count: number
-        suggested_tag?: string
-      }
-    },
-    onSuccess: async (data, variables) => {
-      // 优先使用后端返回的 suggested_tag（从 Content-Disposition 提取）
-      // 其次使用 URL hostname
-      let defaultTag = data.suggested_tag || ''
-      if (!defaultTag) {
-        try {
-          const urlObj = new URL(variables.url)
-          defaultTag = urlObj.hostname || '外部订阅'
-        } catch {
-          defaultTag = '外部订阅'
-        }
-      }
+  // Handlers
+  const handleToggleProtocol = useCallback((protocol: string) => {
+    setSelectedProtocols((prev) => {
+      const next = new Set(prev)
+      if (next.has(protocol)) next.delete(protocol)
+      else next.add(protocol)
+      return next
+    })
+  }, [])
 
-      let parsed: TempNode[] = []
+  const handleToggleTag = useCallback((tag: string) => {
+    setSelectedTags((prev) => {
+      const next = new Set(prev)
+      if (next.has(tag)) next.delete(tag)
+      else next.add(tag)
+      return next
+    })
+  }, [])
 
-      // 优先使用用户输入的标签，如果没有则使用 defaultTag（从 Content-Disposition 提取或域名）
-      const finalTag = subscriptionTag.trim() || defaultTag
-      const namePrefix = resolveNodeNamePrefix(
-        nodeNamePrefixTouched.current,
-        nodeNamePrefix,
-        finalTag
-      )
+  const handleClearFilters = useCallback(() => {
+    setSearchQuery('')
+    setSelectedProtocols(new Set())
+    setSelectedTags(new Set())
+  }, [])
 
-      if (data.proxies) {
-        // 后端已统一解析(v2ray / clash 均返回 proxies),并按 force_node_skip_cert 处理过证书字段，前端直接消费
-        parsed = data.proxies.map((clashNode) => {
-          const proxyNode: ProxyNode = {
-            ...clashNode,
-            name: clashNode.name || '未知',
-            type: clashNode.type || 'unknown',
-            server: clashNode.server || '',
-            port: clashNode.port || 0,
-          }
-          const name = applyNodeNamePrefix(namePrefix, proxyNode.name || '未知')
-          const parsedProxy = cloneProxyWithName(proxyNode, name)
-          const clashProxy = cloneProxyWithName(clashNode, name)
-
-          return {
-            id: Math.random().toString(36).substring(7),
-            rawUrl: variables.url,
-            name,
-            parsed: parsedProxy,
-            clash: clashProxy,
-            enabled: true,
-            tag: subscriptionTag.trim() || defaultTag,
-          }
-        })
-      }
-
-      setTempNodes(parsed)
-      setCurrentTag('subscription') // 订阅导入
-
-      // 如果用户没有设置标签，自动使用 suggested_tag 或服务器地址作为标签
-      if (!subscriptionTag.trim()) {
-        setSubscriptionTag(defaultTag)
-      }
-
-      toast.success(`成功导入 ${parsed.length} 个节点`)
-
-      // 保存外部订阅链接
+  const handleCopyUri = useCallback(async (node: ParsedNode) => {
+    try {
+      const uri = getNodeUri(node)
       try {
-        await api.post('/api/user/external-subscriptions', {
-          name: finalTag,
-          url: variables.url,
-          user_agent: variables.userAgent, // 保存 User-Agent
-          auto_update: variables.autoUpdate,
-          update_interval_minutes: variables.updateIntervalMinutes,
-          name_prefix: namePrefix,
-        })
-        // 刷新外部订阅列表
-        queryClient.invalidateQueries({ queryKey: ['external-subscriptions'] })
-      } catch (error) {
-        // 如果保存失败（比如已经存在），忽略错误
-        console.log('保存外部订阅链接失败（可能已存在）:', error)
+        await navigator.clipboard.writeText(uri)
+        toast.success('已复制节点分享 URI')
+      } catch {
+        setUriDialogText(uri)
       }
-    },
-    onError: (error: any) => {
-      toast.error(error.response?.data?.error || '获取订阅失败')
-    },
-  })
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '生成 URI 失败')
+    }
+  }, [])
 
-  // 规范化 YAML 缩进：移除所有行的公共前导空格，并修复首行缩进不一致的问题
-  function normalizeIndentation(input: string): string {
-    const lines = input.split('\n')
+  const handleShowQrCode = useCallback((node: ParsedNode) => {
+    try {
+      setQrNode({ name: node.node_name, uri: getNodeUri(node) })
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '生成二维码失败')
+    }
+  }, [])
 
-    // 找出所有非空行的最小缩进
-    let minIndent = Infinity
-    for (const line of lines) {
-      if (line.trim() === '') continue // 跳过空行
-      const match = line.match(/^(\s*)/)
-      if (match) {
-        minIndent = Math.min(minIndent, match[1].length)
-      }
+  const handleTcping = useCallback(async (node: TempNode) => {
+    const { server, port } = extractNodeEndpoint(node)
+    if (!server || !port) {
+      toast.error('该节点缺少服务器地址或端口')
+      return
+    }
+    const nodeKey = node.isSaved ? String(node.dbId) : node.id
+    setTcpingResults((prev) => ({
+      ...prev,
+      [nodeKey]: { success: false, latency: 0, loading: true },
+    }))
+    try {
+      const result = await api.post('/api/admin/tcping', {
+        host: server,
+        port,
+        timeout: 5000,
+      })
+      setTcpingResults((prev) => ({
+        ...prev,
+        [nodeKey]: {
+          success: result.data.success,
+          latency: result.data.latency,
+          error: result.data.error,
+          loading: false,
+        },
+      }))
+    } catch (err) {
+      setTcpingResults((prev) => ({
+        ...prev,
+        [nodeKey]: {
+          success: false,
+          latency: 0,
+          error: err instanceof Error ? err.message : '测试失败',
+          loading: false,
+        },
+      }))
+    }
+  }, [])
+
+  const handleBatchTcping = useCallback(async () => {
+    const targets =
+      selectedNodeIds.size > 0
+        ? filteredNodes.filter(
+            (n) => n.isSaved && n.dbId && selectedNodeIds.has(n.dbId)
+          )
+        : filteredNodes.filter((n) => n.isSaved && n.dbId)
+    const testable = targets
+      .map((node) => ({ node, ...extractNodeEndpoint(node) }))
+      .filter((item) => item.server && item.port)
+
+    if (testable.length === 0) {
+      toast.error('没有可测试的节点')
+      return
     }
 
-    // 如果没有找到有效缩进，直接返回原内容
-    if (minIndent === Infinity) {
-      return input
+    setBatchTcpingLoading(true)
+    const loadingMap: Record<string, TcpingResult> = {}
+    for (const item of testable) {
+      loadingMap[String(item.node.dbId)] = { loading: true }
     }
-
-    // 移除每行的公共前导空格
-    let normalized =
-      minIndent > 0
-        ? lines
-            .map((line) => {
-              if (line.trim() === '') return ''
-              return line.slice(minIndent)
-            })
-            .join('\n')
-        : input
-
-    // 修复首行缩进不一致的问题：
-    // 比如 "- name: xxx\n    type: vless" 第一行没缩进但后续行有4空格
-    // 正确格式应该是 "- name: xxx\n  type: vless"（后续行2空格）
-    const normalizedLines = normalized.split('\n')
-    const firstLine = normalizedLines[0]?.trim() || ''
-
-    // 检测是否以 "- " 开头（YAML 列表项）
-    if (/^-\s+\w+:/.test(firstLine)) {
-      // 找到第一个属性行（不以 - 开头的行，如 "    type: vless"）
-      for (let i = 1; i < normalizedLines.length; i++) {
-        const line = normalizedLines[i]
-        if (line.trim() === '') continue
-        // 检查是否是属性行（不以 - 开头，有 key: 格式）
-        const attrMatch = line.match(/^(\s+)(\w+[-\w]*):/)
-        if (attrMatch) {
-          const actualIndent = attrMatch[1].length
-          const expectedIndent = 2 // YAML 列表项属性的标准缩进
-          if (actualIndent > expectedIndent) {
-            // 缩进过多，需要减少
-            const excess = actualIndent - expectedIndent
-            normalized = normalizedLines
-              .map((l, idx) => {
-                if (idx === 0 || l.trim() === '')
-                  return l.trim() === '' ? '' : l
-                // 减少多余的缩进
-                const currentIndent = l.match(/^(\s*)/)?.[1].length || 0
-                if (currentIndent >= excess) {
-                  return l.slice(excess)
-                }
-                return l
-              })
-              .join('\n')
-          }
-          break
-        }
-      }
-    }
-
-    return normalized
-  }
-
-  // 解析 YAML 格式的 proxies 配置
-  function parseYAMLProxies(input: string): ClashProxy[] | null {
-    // 首先规范化缩进，处理从 Clash 配置文件复制的带额外缩进的内容
-    const normalized = normalizeIndentation(input)
-    const trimmed = normalized.trim()
-
-    // 检测是否是 YAML 格式
-    const isYAMLFormat =
-      trimmed.includes('proxies:') ||
-      /^-\s+name:/m.test(trimmed) ||
-      /^\s*-\s+name:/m.test(trimmed) ||
-      /^\s*\{["']?name["']?:/m.test(trimmed) ||
-      /^-\s*\{["']?name["']?:/m.test(trimmed)
-
-    if (!isYAMLFormat) return null
+    setTcpingResults((prev) => ({ ...prev, ...loadingMap }))
 
     try {
-      let yamlContent = trimmed
+      const requests = testable.map((item) => ({
+        host: item.server,
+        port: item.port,
+        timeout: 5000,
+      }))
+      const result = await api.post('/api/admin/tcping/batch', requests)
+      const nextMap: Record<string, TcpingResult> = {}
+      let successCount = 0
+      testable.forEach((item, index) => {
+        const res = result.data[index]
+        if (res?.success) successCount += 1
+        nextMap[String(item.node.dbId)] = {
+          success: Boolean(res?.success),
+          latency: res?.latency ?? 0,
+          error: res?.error,
+          loading: false,
+        }
+      })
+      setTcpingResults((prev) => ({ ...prev, ...nextMap }))
+      toast.success(`测试完成: ${successCount}/${testable.length} 个节点连通`)
+    } catch {
+      toast.error('批量 TCPing 失败')
+    } finally {
+      setBatchTcpingLoading(false)
+    }
+  }, [filteredNodes, selectedNodeIds])
 
-      // {name: xxx} 或 {"name": xxx}
-      const isPureInlineFormat =
-        /^\s*\{["']?name["']?:/.test(trimmed) && !trimmed.startsWith('proxies:')
+  const { mutate: updateNodeServerMutate } = updateNodeServerMutation
 
-      // - name: xxx 或 - {"name": xxx}
-      const isListFormat = /^-\s/.test(trimmed) && !trimmed.includes('proxies:')
+  const handleResolveIp = useCallback(
+    async (node: TempNode) => {
+      const { server } = extractNodeEndpoint(node)
+      if (!server || isIpAddress(server) || !node.dbId) return
+      const nodeKey = String(node.dbId)
+      setResolvingIpFor(nodeKey)
+      try {
+        const response = await api.get(
+          `/api/dns/resolve?hostname=${encodeURIComponent(server)}`
+        )
+        const ips = (response.data?.ips ?? []) as string[]
+        if (ips.length === 0) {
+          toast.error('未解析到 IP 地址')
+          setResolvingIpFor(null)
+          return
+        }
+        if (ips.length === 1) {
+          updateNodeServerMutate({
+            nodeId: node.dbId,
+            server: ips[0],
+          })
+        } else {
+          setIpMenuState({ nodeId: nodeKey, ips })
+          setResolvingIpFor(null)
+        }
+      } catch {
+        toast.error('DNS 解析失败')
+        setResolvingIpFor(null)
+      }
+    },
+    [updateNodeServerMutate]
+  )
 
-      if (isPureInlineFormat) {
-        // 处理json内联格式
-        const lines = trimmed
-          .split('\n')
-          .map((line) => {
-            const l = line.trim()
-            if (l && l.startsWith('{')) {
-              return '  - ' + l
+  const { mutateAsync: updateNodeNameMutateAsync } = updateNodeNameMutation
+
+  const handleAddSingleRegionEmoji = useCallback(
+    async (node: TempNode) => {
+      if (!node.dbId || !node.dbNode) return
+      if (hasRegionEmoji(node.name)) {
+        toast.info('该节点名称已包含地区旗帜')
+        return
+      }
+      const { server } = extractNodeEndpoint(node)
+      if (!server) return
+      const nodeKey = String(node.dbId)
+      setAddingRegionEmojiFor(nodeKey)
+      try {
+        let ip = server
+        if (!isIpAddress(server)) {
+          const dnsRes = await api.get(
+            `/api/dns/resolve?hostname=${encodeURIComponent(server)}`
+          )
+          ip = dnsRes.data?.ips?.[0] || ''
+        }
+        if (!ip) {
+          toast.error('无法解析节点 IP')
+          return
+        }
+        const geo = await getGeoIPInfo(ip)
+        const flag = geo?.country_code
+          ? countryCodeToFlag(geo.country_code)
+          : ''
+        if (!flag) {
+          toast.error('未能识别节点所属地区')
+          return
+        }
+        const nextName = `${flag} ${node.name}`
+        await updateNodeNameMutateAsync({
+          id: node.dbId,
+          name: nextName,
+        })
+      } catch {
+        toast.error('添加地区旗帜失败')
+      } finally {
+        setAddingRegionEmojiFor(null)
+      }
+    },
+    [updateNodeNameMutateAsync]
+  )
+
+  const handleBatchAddRegionEmoji = useCallback(async () => {
+    const ids = Array.from(selectedNodeIds)
+    if (ids.length === 0) return
+    setAddingRegionEmoji(true)
+    let updated = 0
+    try {
+      for (const id of ids) {
+        const node = displayNodes.find((n) => n.dbId === id)
+        if (!node || !node.dbNode || hasRegionEmoji(node.name)) continue
+        const { server } = extractNodeEndpoint(node)
+        if (!server) continue
+        let ip = server
+        if (!isIpAddress(server)) {
+          try {
+            const dnsRes = await api.get(
+              `/api/dns/resolve?hostname=${encodeURIComponent(server)}`
+            )
+            ip = dnsRes.data?.ips?.[0] || ''
+          } catch {
+            continue
+          }
+        }
+        if (!ip) continue
+        const geo = await getGeoIPInfo(ip)
+        const flag = geo?.country_code
+          ? countryCodeToFlag(geo.country_code)
+          : ''
+        if (!flag) continue
+        const newName = `${flag} ${node.name}`
+        const updatedSingbox = updateSingboxConfigTag(
+          node.dbNode.singbox_config,
+          newName
+        )
+        await api.put(`/api/admin/nodes/${id}`, {
+          raw_url: node.dbNode.raw_url,
+          node_name: newName,
+          protocol: node.dbNode.protocol,
+          parsed_config: updatedSingbox || node.dbNode.parsed_config,
+          singbox_config: updatedSingbox,
+          resource_kind: node.dbNode.resource_kind,
+          enabled: node.dbNode.enabled,
+          tag: node.dbNode.tag,
+          tags: node.dbNode.tags || [node.dbNode.tag],
+          chain_proxy_node_id: node.dbNode.chain_proxy_node_id ?? null,
+        })
+        updated += 1
+      }
+      queryClient.invalidateQueries({ queryKey: ['nodes'] })
+      toast.success(`已为 ${updated} 个节点添加地区旗帜`)
+    } finally {
+      setAddingRegionEmoji(false)
+    }
+  }, [selectedNodeIds, displayNodes, queryClient])
+
+  const handleBatchDelete = useCallback(() => {
+    const ids = Array.from(selectedNodeIds)
+    if (ids.length === 0) return
+    api
+      .post('/api/admin/nodes/batch-delete', { node_ids: ids })
+      .then((response) => {
+        queryClient.invalidateQueries({ queryKey: ['nodes'] })
+        setSelectedNodeIds(new Set())
+        const { deleted, total } = response.data
+        toast.success(
+          deleted === total
+            ? `成功删除 ${deleted} 个节点`
+            : `成功删除 ${deleted}/${total} 个节点`
+        )
+      })
+      .catch((err) => {
+        toast.error(err.response?.data?.error || '批量删除失败')
+      })
+  }, [selectedNodeIds, queryClient])
+
+  const handleCreateTempSub = useCallback(
+    async (expireSeconds: number, maxAccess: number) => {
+      const targetIds =
+        tempSubSingleNodeId !== null
+          ? [tempSubSingleNodeId]
+          : Array.from(selectedNodeIds)
+      if (targetIds.length === 0) return
+      setTempSubGenerating(true)
+      try {
+        const proxies = targetIds
+          .map((id) => savedNodes.find((n) => n.id === id))
+          .filter((n): n is ParsedNode => Boolean(n))
+          .map((n) => {
+            try {
+              return JSON.parse(n.singbox_config)
+            } catch {
+              return null
             }
-            return ''
           })
           .filter(Boolean)
-        yamlContent = 'proxies:\n' + lines.join('\n')
-      } else if (isListFormat) {
-        // - name: xxx
-        yamlContent =
-          'proxies:\n' +
-          trimmed
-            .split('\n')
-            .map((l) => '  ' + l)
-            .join('\n')
-      }
 
-      const parsed = parseYAML(yamlContent) as
-        | { proxies?: ClashProxy[] }
-        | ClashProxy[]
-
-      let proxies: ClashProxy[] = []
-      if (Array.isArray(parsed)) {
-        proxies = parsed
-      } else if (parsed && Array.isArray(parsed.proxies)) {
-        proxies = parsed.proxies
-      }
-
-      if (proxies.length === 0 || !proxies[0]?.name) {
-        return null
-      }
-
-      return proxies
-    } catch (e) {
-      const errorMsg = e instanceof Error ? e.message : String(e)
-      toast.error(`YAML 解析失败: ${errorMsg}`)
-      return null
-    }
-  }
-
-  const handleParse = async () => {
-    const parsed: TempNode[] = []
-
-    // yaml 格式（本地解析）
-    const yamlProxies = parseYAMLProxies(input)
-    if (yamlProxies && yamlProxies.length > 0) {
-      for (const clashNode of yamlProxies) {
-        if (forceNodeSkipCert) clashNode['skip-cert-verify'] = true
-        const proxyNode: ProxyNode = {
-          ...clashNode,
-          name: clashNode.name || '未知',
-          type: clashNode.type || 'unknown',
-          server: clashNode.server || '',
-          port: clashNode.port || 0,
-        }
-        const name = proxyNode.name || '未知'
-        parsed.push({
-          id: Math.random().toString(36).substring(7),
-          rawUrl: '', // YAML 格式没有原始 URL
-          name,
-          parsed: cloneProxyWithName(proxyNode, name),
-          clash: cloneProxyWithName(clashNode, name),
-          enabled: true,
-          tag: manualTag.trim() || '手动输入',
+        const response = await api.post('/api/admin/temp-subscription', {
+          proxies,
+          max_access: maxAccess,
+          expire_seconds: expireSeconds,
         })
-      }
-      setTempNodes(parsed)
-      setCurrentTag('manual')
-      toast.success(`成功解析 ${parsed.length} 个节点`)
-      return
-    }
-
-    // 逐行：URI 行与 Surge INI 行(含 snell)统一交后端 proxyparser 解析
-    const lines = input
-      .split('\n')
-      .map((l) => l.trim())
-      .filter(
-        (l) =>
-          l && !l.startsWith('#') && !l.startsWith(';') && !l.startsWith('[')
-      )
-    const uriLines: string[] = lines.filter(
-      (l) => l.includes('://') || l.includes('=')
-    )
-
-    // 统一交后端解析
-    if (uriLines.length > 0) {
-      try {
-        const resp = await api.post('/api/admin/nodes/parse-uris', {
-          content: uriLines.join('\n'),
-          force_node_skip_cert: forceNodeSkipCert,
-        })
-        const data = resp.data as { proxies?: ClashProxy[] }
-        for (const clashNode of data.proxies || []) {
-          const proxyNode: ProxyNode = {
-            ...clashNode,
-            name: clashNode.name || '未知',
-            type: clashNode.type || 'unknown',
-            server: clashNode.server || '',
-            port: clashNode.port || 0,
-          }
-          const name = proxyNode.name || '未知'
-          parsed.push({
-            id: Math.random().toString(36).substring(7),
-            rawUrl: '',
-            name,
-            parsed: cloneProxyWithName(proxyNode, name),
-            clash: cloneProxyWithName(clashNode, name),
-            enabled: true,
-            tag: manualTag.trim() || '手动输入',
-          })
-        }
-      } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e)
-        toast.error(`URI 解析失败: ${msg}`)
-      }
-    }
-
-    setTempNodes(parsed)
-    setCurrentTag('manual') // 手动输入
-    if (parsed.length > 0) {
-      toast.success(`成功解析 ${parsed.length} 个节点`)
-    } else {
-      toast.error('未能解析任何有效节点')
-    }
-  }
-
-  const handleSave = () => {
-    if (tempNodes.length === 0) {
-      toast.error('没有可保存的节点')
-      return
-    }
-    batchCreateMutation.mutate(tempNodes)
-  }
-
-  const { mutate: deleteNodeMutate } = deleteMutation
-  const { mutate: updateNodeNameMutate } = updateNodeNameMutation
-
-  const handleDelete = useCallback(
-    (id: number | undefined) => {
-      if (id === undefined) return
-      deleteNodeMutate(id)
-    },
-    [deleteNodeMutate]
-  )
-
-  const handleDeleteTemp = useCallback((id: string) => {
-    setTempNodes((prev) => prev.filter((node) => node.id !== id))
-    toast.success('已移除临时节点')
-  }, [])
-
-  const handleNameEditStart = useCallback(
-    (node: { id: string; name: string }) => {
-      setEditingNode({ id: node.id, value: node.name })
-    },
-    []
-  )
-
-  const handleNameEditChange = useCallback((value: string) => {
-    setEditingNode((prev) => (prev ? { ...prev, value } : prev))
-  }, [])
-
-  const handleNameEditCancel = useCallback(() => {
-    setEditingNode(null)
-  }, [])
-
-  const handleNameEditSubmit = useCallback(
-    (node: TempNode) => {
-      if (!editingNode) return
-      const trimmed = editingNode.value.trim()
-      if (!trimmed) {
-        toast.error('节点名称不能为空')
-        return
-      }
-      if (trimmed === node.name) {
-        setEditingNode(null)
-        return
-      }
-
-      if (node.isSaved) {
-        if (node.dbId !== undefined) {
-          updateNodeNameMutate({ id: node.dbId, name: trimmed })
-        }
-        return
-      }
-
-      setTempNodes((prev) =>
-        prev.map((item) => {
-          if (item.id !== node.id) return item
-          return {
-            ...item,
-            name: trimmed,
-            parsed: cloneProxyWithName(item.parsed, trimmed),
-            clash: cloneProxyWithName(item.clash, trimmed),
-          }
-        })
-      )
-      toast.success('已更新临时节点名称')
-      setEditingNode(null)
-    },
-    [editingNode, updateNodeNameMutate]
-  )
-
-  const handleClearAll = () => {
-    clearAllMutation.mutate()
-  }
-
-  const handleFetchSubscription = () => {
-    if (!subscriptionUrl.trim()) {
-      toast.error('请输入订阅链接')
-      return
-    }
-
-    // 确定使用哪个 User-Agent
-    const finalUserAgent =
-      userAgent === '手动输入' ? customUserAgent : userAgent
-
-    if (userAgent === '手动输入' && !customUserAgent.trim()) {
-      toast.error('请输入自定义 User-Agent')
-      return
-    }
-
-    fetchSubscriptionMutation.mutate({
-      url: subscriptionUrl,
-      userAgent: finalUserAgent,
-      fetchSkipCertVerify,
-      forceNodeSkipCert,
-      autoUpdate: subscriptionAutoUpdate,
-      updateIntervalMinutes: subscriptionUpdateInterval,
-    })
-  }
-
-  // 合并保存的节点和临时节点用于显示
-  const displayNodes = useMemo(() => {
-    // 将保存的节点转换为显示格式
-    const saved = savedNodes.map((n) => {
-      let parsed: ProxyNode | null = null
-      let clash: ClashProxy | null = null
-      try {
-        if (n.parsed_config) parsed = JSON.parse(n.parsed_config)
-        if (n.singbox_config) clash = JSON.parse(n.singbox_config)
-      } catch (e) {
-        // 解析失败，保持 null
-      }
-      const displayName =
-        (n.node_name && n.node_name.trim()) || parsed?.name || '未知'
-      const parsedWithName = cloneProxyWithName(parsed, displayName)
-      const clashWithName = cloneProxyWithName(clash, displayName)
-      return {
-        id: n.id.toString(),
-        rawUrl: n.raw_url,
-        name: displayName,
-        parsed: parsedWithName,
-        clash: clashWithName,
-        enabled: n.enabled,
-        tag: n.tag || '手动输入',
-        isSaved: true as const,
-        dbId: n.id,
-        dbNode: n,
-      }
-    })
-
-    // 临时节点
-    const temp = tempNodes.map((n) => ({
-      ...n,
-      parsed: cloneProxyWithName(n.parsed, n.name),
-      clash: cloneProxyWithName(n.clash, n.name),
-      isSaved: false as const,
-      dbId: 0,
-    }))
-
-    // 按 nodeOrder 排序已保存的节点
-    const orderMap = new Map<number, number>()
-    nodeOrder.forEach((id, index) => orderMap.set(id, index))
-
-    const sortedSaved = [...saved].sort((a, b) => {
-      const aOrder = orderMap.get(a.dbId) ?? Infinity
-      const bOrder = orderMap.get(b.dbId) ?? Infinity
-      return aOrder - bOrder
-    })
-
-    // 临时节点在前，已保存节点按排序顺序在后
-    return [...temp, ...sortedSaved]
-  }, [savedNodes, tempNodes, nodeOrder])
-
-  // 拖拽开始处理：检测是否批量拖动
-  const handleDragStart = useCallback(
-    (event: DragStartEvent) => {
-      // 锁定 body 滚动
-      document.body.style.overflow = 'hidden'
-      document.body.style.touchAction = 'none'
-
-      const { active } = event
-      setActiveId(active.id as string)
-
-      const savedDisplayNodes = displayNodes.filter((n) => n.isSaved && n.dbId)
-      const activeNode = savedDisplayNodes.find((n) => n.id === active.id)
-
-      // 如果拖动的节点在选中集合中，且选中了多个节点，则是批量拖动
-      if (
-        activeNode?.dbId &&
-        selectedNodeIds.has(activeNode.dbId) &&
-        selectedNodeIds.size > 1
-      ) {
-        setBatchDraggingIds(new Set(selectedNodeIds))
-      } else {
-        setBatchDraggingIds(new Set())
+        setTempSubUrl(`${window.location.origin}${response.data.url}`)
+        toast.success('临时订阅链接已生成')
+      } catch (err: unknown) {
+        const e = err as { response?: { data?: { error?: string } } }
+        toast.error(e.response?.data?.error || '生成临时订阅失败')
+      } finally {
+        setTempSubGenerating(false)
       }
     },
-    [displayNodes, selectedNodeIds]
+    [tempSubSingleNodeId, selectedNodeIds, savedNodes]
   )
 
-  // 拖拽结束处理（支持批量拖动）
-  const handleDragEnd = useCallback(
-    (event: DragEndEvent) => {
-      // 恢复 body 滚动
-      document.body.style.overflow = ''
-      document.body.style.touchAction = ''
+  const handleMoveSelected = useCallback(
+    (direction: 'top' | 'up' | 'down' | 'bottom') => {
+      if (selectedNodeIds.size === 0) return
+      const currentOrder =
+        nodeOrder.length > 0
+          ? [
+              ...nodeOrder.filter((id) => savedNodes.some((n) => n.id === id)),
+              ...savedNodes
+                .map((n) => n.id)
+                .filter((id) => !nodeOrder.includes(id)),
+            ]
+          : savedNodes.map((n) => n.id)
 
-      const { active, over } = event
+      const moving = currentOrder.filter((id) => selectedNodeIds.has(id))
+      const rest = currentOrder.filter((id) => !selectedNodeIds.has(id))
+      if (moving.length === 0) return
 
-      // 清除拖动状态（无论结果如何都要清除）
-      setActiveId(null)
-      setBatchDraggingIds(new Set())
-
-      if (!over || active.id === over.id) return
-
-      // 获取当前显示的已保存节点（按当前顺序）
-      const savedDisplayNodes = displayNodes.filter((n) => n.isSaved && n.dbId)
-      const activeNode = savedDisplayNodes.find((n) => n.id === active.id)
-      if (!activeNode) return
-
-      const overIndex = savedDisplayNodes.findIndex((n) => n.id === over.id)
-      if (overIndex === -1) return
-
-      // 判断是否批量拖动：拖拽的节点在选中集合中，且选中了多个节点
-      const isDraggingSelected =
-        activeNode.dbId && selectedNodeIds.has(activeNode.dbId)
-
-      if (isDraggingSelected && selectedNodeIds.size > 1) {
-        // 批量拖动逻辑
-        const targetNode = savedDisplayNodes[overIndex]
-
-        // 如果目标也是选中的节点，忽略操作
-        if (targetNode.dbId && selectedNodeIds.has(targetNode.dbId)) return
-
-        // 获取选中节点的ID（保持当前显示顺序）
-        const selectedIds = savedDisplayNodes
-          .filter((n) => n.dbId && selectedNodeIds.has(n.dbId))
-          .map((n) => n.dbId!)
-
-        // 获取未选中的节点
-        const unselectedNodes = savedDisplayNodes.filter(
-          (n) => !n.dbId || !selectedNodeIds.has(n.dbId)
-        )
-
-        // 计算在目标位置之前还是之后插入
-        const activeIndex = savedDisplayNodes.findIndex(
-          (n) => n.id === active.id
-        )
-        const insertAfter = activeIndex < overIndex
-
-        // 重新排列：将选中的节点作为整体插入到目标位置
-        const newOrder: number[] = []
-        for (const node of unselectedNodes) {
-          if (node.dbId === targetNode.dbId && !insertAfter) {
-            // 在目标之前插入
-            newOrder.push(...selectedIds)
-          }
-          newOrder.push(node.dbId!)
-          if (node.dbId === targetNode.dbId && insertAfter) {
-            // 在目标之后插入
-            newOrder.push(...selectedIds)
-          }
-        }
-
-        debouncedSaveNodeOrder(newOrder)
-      } else {
-        // 单节点拖动（保持原有逻辑）
-        const activeIndex = savedDisplayNodes.findIndex(
-          (n) => n.id === active.id
-        )
-        if (activeIndex === -1) return
-
-        const currentIds = savedDisplayNodes.map((n) => n.dbId!)
-        const newOrderIds = arrayMove(currentIds, activeIndex, overIndex)
-
-        debouncedSaveNodeOrder(newOrderIds)
-      }
-    },
-    [displayNodes, selectedNodeIds, debouncedSaveNodeOrder]
-  )
-
-  // 拖拽取消处理
-  const handleDragCancel = useCallback(() => {
-    setActiveId(null)
-    setBatchDraggingIds(new Set())
-  }, [])
-
-  // 节点排序快捷操作：置顶/置底/上移/下移，支持单节点和批量
-  const handleMoveNodes = useCallback(
-    (direction: 'top' | 'bottom' | 'up' | 'down', targetIds?: Set<number>) => {
-      const ids = targetIds || selectedNodeIds
-      if (ids.size === 0) return
-
-      const currentOrder = [...nodeOrder]
-      // 确保所有已保存节点都在 order 中
-      const allSavedIds = savedNodes.map((n) => n.id)
-      const orderSet = new Set(currentOrder)
-      for (const id of allSavedIds) {
-        if (!orderSet.has(id)) currentOrder.push(id)
-      }
-
-      const movingIds = new Set(ids)
-      const movingItems = currentOrder.filter((id) => movingIds.has(id))
-      const restItems = currentOrder.filter((id) => !movingIds.has(id))
-
-      let newOrder: number[]
+      let nextOrder: number[] = currentOrder
       if (direction === 'top') {
-        newOrder = [...movingItems, ...restItems]
+        nextOrder = [...moving, ...rest]
       } else if (direction === 'bottom') {
-        newOrder = [...restItems, ...movingItems]
+        nextOrder = [...rest, ...moving]
       } else if (direction === 'up') {
-        // 找到选中节点块在原 order 中的最小索引
-        const firstIdx = currentOrder.findIndex((id) => movingIds.has(id))
+        const firstIdx = currentOrder.findIndex((id) => selectedNodeIds.has(id))
         if (firstIdx <= 0) return
-        // 将选中节点整体上移一位：插入到 firstIdx-1 的位置
         const insertBefore = currentOrder[firstIdx - 1]
-        const insertIdx = restItems.indexOf(insertBefore)
-        newOrder = [
-          ...restItems.slice(0, insertIdx),
-          ...movingItems,
-          ...restItems.slice(insertIdx),
-        ]
+        const idx = rest.indexOf(insertBefore)
+        nextOrder = [...rest.slice(0, idx), ...moving, ...rest.slice(idx)]
       } else {
-        // down: 找到选中节点块在原 order 中的最大索引
-        const lastIdx =
-          currentOrder.length -
-          1 -
-          [...currentOrder].reverse().findIndex((id) => movingIds.has(id))
+        const revIdx = [...currentOrder]
+          .reverse()
+          .findIndex((id) => selectedNodeIds.has(id))
+        const lastIdx = currentOrder.length - 1 - revIdx
         if (lastIdx >= currentOrder.length - 1) return
-        // 将选中节点整体下移一位：插入到 lastIdx+1 之后
         const insertAfter = currentOrder[lastIdx + 1]
-        const insertIdx = restItems.indexOf(insertAfter)
-        newOrder = [
-          ...restItems.slice(0, insertIdx + 1),
-          ...movingItems,
-          ...restItems.slice(insertIdx + 1),
+        const idx = rest.indexOf(insertAfter)
+        nextOrder = [
+          ...rest.slice(0, idx + 1),
+          ...moving,
+          ...rest.slice(idx + 1),
         ]
       }
 
-      debouncedSaveNodeOrder(newOrder)
+      debouncedSaveNodeOrder(nextOrder)
     },
     [selectedNodeIds, nodeOrder, savedNodes, debouncedSaveNodeOrder]
   )
 
-  // ===== 隐藏节点:只影响这里的列表显示,订阅 / 下发不受影响 =====
-  // 过滤放在列表这一层而不是 displayNodes:拖动排序要按全量节点算顺序,否则隐藏节点的位置会丢
-  const hiddenNodesQ = useQuery({
-    queryKey: ['nodes-hidden'],
-    queryFn: async () =>
-      (await api.get('/api/admin/nodes/hidden')).data as { ids: number[] },
-  })
-  const hiddenNodeIds = useMemo(
-    () => new Set<number>(hiddenNodesQ.data?.ids ?? []),
-    [hiddenNodesQ.data]
+  // Drag and drop handlers
+  const handleDragStart = useCallback((event: DragStartEvent) => {
+    setActiveDragId(String(event.active.id))
+  }, [])
+
+  const handleDragEnd = useCallback(
+    (event: DragEndEvent) => {
+      setActiveDragId(null)
+      const { active, over } = event
+      if (!over || active.id === over.id) return
+
+      const currentOrder = displayNodes
+        .filter((n) => n.isSaved && n.dbId !== undefined)
+        .map((n) => n.dbId!)
+
+      const activeNode = displayNodes.find((n) => n.id === active.id)
+      const overNode = displayNodes.find((n) => n.id === over.id)
+      if (!activeNode?.dbId || !overNode?.dbId) return
+
+      const oldIdx = currentOrder.indexOf(activeNode.dbId)
+      const newIdx = currentOrder.indexOf(overNode.dbId)
+      if (oldIdx === -1 || newIdx === -1) return
+
+      const nextOrder = arrayMove(currentOrder, oldIdx, newIdx)
+      debouncedSaveNodeOrder(nextOrder)
+    },
+    [displayNodes, debouncedSaveNodeOrder]
   )
-  const [showHiddenNodes, setShowHiddenNodes] = useState(false)
-  const [hideDialogOpen, setHideDialogOpen] = useState(false)
-  const listNodes = useMemo(
-    () =>
-      showHiddenNodes || hiddenNodeIds.size === 0
-        ? displayNodes
-        : displayNodes.filter(
-            (n) => !(n.isSaved && n.dbId && hiddenNodeIds.has(n.dbId))
-          ),
-    [displayNodes, hiddenNodeIds, showHiddenNodes]
-  )
-  const hiddenCount = useMemo(
-    () => savedNodes.filter((n) => hiddenNodeIds.has(n.id)).length,
-    [savedNodes, hiddenNodeIds]
-  )
-  const hiddenBadge = (node: { isSaved?: boolean; dbId?: number }) =>
-    showHiddenNodes &&
-    node.isSaved &&
-    node.dbId &&
-    hiddenNodeIds.has(node.dbId) ? (
-      <Badge
-        variant='outline'
-        className='text-muted-foreground shrink-0 gap-1 text-[10px]'
-      >
-        <EyeOff className='size-3' />
-        已隐藏
-      </Badge>
-    ) : null
+
+  const dragOverlayNodes = useMemo(() => {
+    if (!activeDragId) return []
+    const active = displayNodes.find((n) => n.id === activeDragId)
+    if (!active) return []
+    if (
+      active.dbId &&
+      selectedNodeIds.has(active.dbId) &&
+      selectedNodeIds.size > 1
+    ) {
+      return displayNodes.filter((n) => n.dbId && selectedNodeIds.has(n.dbId))
+    }
+    return [active]
+  }, [activeDragId, displayNodes, selectedNodeIds])
+
   const saveHiddenNodes = async (next: Set<number>) => {
     const toHide = [...next].filter((id) => !hiddenNodeIds.has(id))
     const toShow = [...hiddenNodeIds].filter((id) => !next.has(id))
     try {
-      if (toHide.length)
+      if (toHide.length) {
         await api.post('/api/admin/nodes/hidden', { ids: toHide, hidden: true })
-      if (toShow.length)
+      }
+      if (toShow.length) {
         await api.post('/api/admin/nodes/hidden', {
           ids: toShow,
           hidden: false,
         })
-      toast.success(`已隐藏 ${toHide.length} 个,取消隐藏 ${toShow.length} 个`)
-    } catch (e) {
-      const err = e as {
-        response?: { data?: { error?: string } }
-        message?: string
       }
-      toast.error(err.response?.data?.error || err.message || '保存失败')
-      throw e
+      toast.success(`已隐藏 ${toHide.length} 个，取消隐藏 ${toShow.length} 个`)
     } finally {
       queryClient.invalidateQueries({ queryKey: ['nodes-hidden'] })
     }
   }
 
-  const filteredNodes = useMemo(() => {
-    let nodes = listNodes
-
-    // 按协议筛选
-    if (selectedProtocol !== 'all') {
-      nodes = nodes.filter((node) => node.parsed?.type === selectedProtocol)
-    }
-
-    // 按标签筛选
-    if (tagFilter !== 'all') {
-      nodes = nodes.filter(
-        (node) =>
-          node.dbNode?.tags?.includes(tagFilter) || node.tag === tagFilter
-      )
-    }
-
-    return nodes
-  }, [listNodes, selectedProtocol, tagFilter])
-
-  const deferredFilteredNodes = useDeferredValue(filteredNodes)
-
-  // 筛选变化时回到第 1 页
-  useEffect(() => {
-    setNodePage(1)
-  }, [selectedProtocol, tagFilter, displayNodes.length])
-
-  const totalFilteredNodes = deferredFilteredNodes.length
-  const totalNodePages = Math.max(
-    1,
-    Math.ceil(totalFilteredNodes / nodePageSize) || 1
-  )
-
-  useEffect(() => {
-    if (nodePage > totalNodePages) {
-      setNodePage(totalNodePages)
-    }
-  }, [nodePage, totalNodePages])
-
-  const paginatedNodes = useMemo(() => {
-    const start = (nodePage - 1) * nodePageSize
-    return deferredFilteredNodes.slice(start, start + nodePageSize)
-  }, [deferredFilteredNodes, nodePage, nodePageSize])
-
-  const pageRangeLabel = useMemo(() => {
-    if (totalFilteredNodes === 0) return '0'
-    const start = (nodePage - 1) * nodePageSize + 1
-    const end = Math.min(nodePage * nodePageSize, totalFilteredNodes)
-    return `${start}-${end}`
-  }, [nodePage, nodePageSize, totalFilteredNodes])
-
-  // 翻页时滚回列表顶部
-  useEffect(() => {
-    virtualListRef.current?.scrollTo?.({ top: 0 })
-    tableVirtualListRef.current?.scrollTo?.({ top: 0 })
-  }, [nodePage, nodePageSize])
-
-  // 虚拟列表 - 移动端卡片视图
-  const mobileVirtualEnabled = renderMode === 'virtual' && !isTablet
-  const rowVirtualizer = useVirtualizer({
-    count: mobileVirtualEnabled ? paginatedNodes.length : 0,
-    getScrollElement: () => virtualListRef.current,
-    estimateSize: () => 180,
-    overscan: 10,
-    enabled: mobileVirtualEnabled,
-  })
-
-  // 虚拟列表 - 桌面端/平板端表格视图
-  const tableVirtualEnabled = renderMode === 'virtual' && isTablet
-  const tableVirtualizer = useVirtualizer({
-    count: tableVirtualEnabled ? paginatedNodes.length : 0,
-    getScrollElement: () => tableVirtualListRef.current,
-    estimateSize: () => 56,
-    overscan: 20,
-    enabled: tableVirtualEnabled,
-  })
-
-  // 获取要在 DragOverlay 中显示的节点
-  const dragOverlayNodes = useMemo(() => {
-    if (!activeId) return []
-
-    const activeNode = deferredFilteredNodes.find((n) => n.id === activeId)
-    if (!activeNode) return []
-
-    // 如果是批量拖动，返回所有选中的节点
-    if (
-      activeNode.dbId &&
-      selectedNodeIds.has(activeNode.dbId) &&
-      selectedNodeIds.size > 1
-    ) {
-      return deferredFilteredNodes.filter(
-        (n) => n.dbId && selectedNodeIds.has(n.dbId)
-      )
-    }
-
-    // 单节点拖动
-    return [activeNode]
-  }, [activeId, deferredFilteredNodes, selectedNodeIds])
-
-  const protocolCounts = useMemo(() => {
-    const counts: Record<string, number> = { all: displayNodes.length }
-    for (const protocol of PROTOCOLS) {
-      counts[protocol] = displayNodes.filter(
-        (n) => n.parsed?.type === protocol
-      ).length
-    }
-    return counts
-  }, [displayNodes])
-
-  const tagCounts = useMemo(() => {
-    const counts: Record<string, number> = { all: displayNodes.length }
-    displayNodes.forEach((node) => {
-      const nodeTags = node.dbNode?.tags?.length
-        ? node.dbNode.tags
-        : node.tag
-          ? [node.tag]
-          : []
-      for (const t of nodeTags) {
-        counts[t] = (counts[t] || 0) + 1
-      }
-    })
-    return counts
-  }, [displayNodes])
-
-  // 排序后的标签列表（根据 tagOrder 排序）
-  const sortedTags = useMemo(() => {
-    const tags = Object.keys(tagCounts).filter(
-      (tag) => tag !== 'all' && tagCounts[tag] > 0
-    )
-    if (tagOrder.length === 0) {
-      return tags
-    }
-    // 按 tagOrder 排序，不在 tagOrder 中的标签放到最后
-    return [...tags].sort((a, b) => {
-      const indexA = tagOrder.indexOf(a)
-      const indexB = tagOrder.indexOf(b)
-      if (indexA === -1 && indexB === -1) return 0
-      if (indexA === -1) return 1
-      if (indexB === -1) return -1
-      return indexA - indexB
-    })
-  }, [tagCounts, tagOrder])
-
-  // 标签拖拽结束处理 - 同步更新节点顺序
-  const handleTagDragEnd = useCallback(
-    async (event: DragEndEvent) => {
-      setDraggingTag(null)
-      const { active, over } = event
-      if (!over || active.id === over.id) return
-
-      const oldIndex = sortedTags.indexOf(active.id as string)
-      const newIndex = sortedTags.indexOf(over.id as string)
-      if (oldIndex === -1 || newIndex === -1) return
-
-      // 开始 Loading
-      setIsReorderingByTag(true)
-
-      // 使用 requestAnimationFrame 让 UI 先更新显示 Loading
-      await new Promise((resolve) => requestAnimationFrame(resolve))
-
-      try {
-        // 更新标签顺序
-        const newTagOrder = arrayMove(sortedTags, oldIndex, newIndex)
-        setTagOrder(newTagOrder)
-
-        // 根据新的标签顺序，重新排列节点
-        // 1. 获取所有已保存的节点
-        const savedDisplayNodes = displayNodes.filter(
-          (n) => n.isSaved && n.dbId
-        )
-
-        // 2. 按新的标签顺序分组节点
-        const nodesByTag: Record<string, typeof savedDisplayNodes> = {}
-        savedDisplayNodes.forEach((node) => {
-          const primaryTag = node.dbNode?.tags?.[0] || node.tag || ''
-          if (!nodesByTag[primaryTag]) {
-            nodesByTag[primaryTag] = []
-          }
-          nodesByTag[primaryTag].push(node)
-        })
-
-        // 3. 按新的标签顺序重建节点顺序
-        const newNodeOrder: number[] = []
-        newTagOrder.forEach((tag) => {
-          const nodesInTag = nodesByTag[tag] || []
-          nodesInTag.forEach((node) => {
-            if (node.dbId) {
-              newNodeOrder.push(node.dbId)
-            }
-          })
-        })
-        // 添加没有标签或标签不在列表中的节点
-        savedDisplayNodes.forEach((node) => {
-          if (node.dbId && !newNodeOrder.includes(node.dbId)) {
-            newNodeOrder.push(node.dbId)
-          }
-        })
-
-        // 4. 更新节点顺序并等待数据刷新完成
-        setNodeOrder(newNodeOrder)
-        await updateNodeOrderMutateAsync(newNodeOrder)
-        // 等待数据刷新完成
-        await queryClient.invalidateQueries({ queryKey: ['user-config'] })
-        await queryClient.invalidateQueries({ queryKey: ['nodes'] })
-      } finally {
-        setIsReorderingByTag(false)
-      }
-    },
-    [sortedTags, displayNodes, updateNodeOrderMutateAsync, queryClient]
-  )
-
-  // 提取所有唯一的标签
-  const allUniqueTags = useMemo(() => {
-    const tags = new Set<string>()
-    savedNodes.forEach((node) => {
-      const nodeTags = node.tags?.length
-        ? node.tags
-        : node.tag
-          ? [node.tag]
-          : []
-      for (const t of nodeTags) {
-        if (t.trim()) tags.add(t.trim())
-      }
-    })
-    return Array.from(tags).sort()
-  }, [savedNodes])
-
-  // 当选中的筛选器对应的节点都被删除时，自动重置为 'all'
-  // 注意：只有在节点数据加载完成后才执行检查，避免在初始化时错误重置从 localStorage 恢复的状态
-  useEffect(() => {
-    // 如果节点数据还没加载完成，不执行检查
-    if (!nodesData) return
-
-    // 检查 tagFilter
-    if (
-      tagFilter !== 'all' &&
-      (!tagCounts[tagFilter] || tagCounts[tagFilter] === 0)
-    ) {
-      setTagFilter('all')
-    }
-    // 检查 selectedProtocol
-    if (
-      selectedProtocol !== 'all' &&
-      (!protocolCounts[selectedProtocol] ||
-        protocolCounts[selectedProtocol] === 0)
-    ) {
-      setSelectedProtocol('all')
-    }
-  }, [nodesData, tagCounts, protocolCounts, tagFilter, selectedProtocol])
-
-  const handleToggleNodeCheckbox = (dbId: number, checked: boolean) => {
-    const newSet = new Set(selectedNodeIds)
-    if (checked) {
-      newSet.add(dbId)
-    } else {
-      newSet.delete(dbId)
-    }
-    setSelectedNodeIds(newSet)
-  }
-
-  const handleOpenExchangeForNode = (dbNode: ParsedNode) => {
-    setSourceNodeForExchange(dbNode)
-    setExchangeDialogOpen(true)
-  }
-
-  const handleOpenTempSubForNode = (dbId: number) => {
-    setTempSubSingleNodeId(dbId)
-    setTempSubUrl('')
-    setTempSubDialogOpen(true)
-  }
-
-  const handleOpenTagManageForNode = (dbId: number, tag: string) => {
-    setTagManageNodeId(dbId)
-    setTagManageSelectedTag(tag)
-    setTagManageInput(tag)
-    setTagManageDialogOpen(true)
-  }
-
-  const handleSelectResolvedIp = (node: TempNode, ip: string) => {
-    if (node.isSaved && node.dbId) {
-      updateNodeServerMutation.mutate({
-        nodeId: node.dbId,
-        server: ip,
-      })
-    } else {
-      updateTempNodeServer(node.id, ip)
-      setIpMenuState(null)
-    }
-  }
-
-  const handleDesktopClashDialogOpenChange = (open: boolean) => {
-    setClashDialogOpen(open)
-    if (!open) {
-      // Dialog关闭后清理状态
-      setTimeout(() => {
-        setEditingClashConfig(null)
-        setClashConfigError('')
-        setJsonErrorLines([])
-      }, 150) // 等待关闭动画完成
-    }
-  }
-
-  const handleUnbindRelayGroup = (nodeId: number) => {
-    unbindRelayGroupMutation.mutate(nodeId)
-  }
-
-  const handleRestoreSavedNodeServer = (dbId: number | undefined) => {
-    if (dbId === undefined) return
-    restoreNodeServerMutation.mutate(dbId)
-  }
-
   return (
     <div className='bg-background min-h-svh'>
-      <main className='mx-auto w-full max-w-7xl px-4 py-8 pt-24 sm:px-6'>
-        <section className='space-y-4'>
-          <div>
-            <h1 className='text-3xl font-semibold tracking-tight'>节点管理</h1>
-            <p className='text-muted-foreground mt-2'>
-              输入代理节点信息，每行一个节点，支持
-              VMess、VLESS、Trojan、Shadowsocks、Hysteria、Socks、TUIC、AnyTLS、WireGuard、Snell
-              协议。
-            </p>
-          </div>
+      <main className='mx-auto w-full max-w-7xl space-y-4 px-4 pt-24 pb-24 sm:px-6'>
+        <NodeWorkbenchToolbar
+          totalNodes={visibleListNodes.length}
+          filteredNodesCount={filteredNodes.length}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          availableProtocols={availableProtocols}
+          selectedProtocols={selectedProtocols}
+          onToggleProtocol={handleToggleProtocol}
+          availableTags={availableTags}
+          selectedTags={selectedTags}
+          onToggleTag={handleToggleTag}
+          hasActiveFilters={hasActiveFilters}
+          onClearFilters={handleClearFilters}
+          hiddenCount={hiddenCount}
+          showHiddenNodes={showHiddenNodes}
+          onToggleShowHidden={() => setShowHiddenNodes((prev) => !prev)}
+          onOpenHideDialog={() => setHideDialogOpen(true)}
+          onOpenSpeedTest={() => {
+            setSpeedDialogOpen(true)
+            setSpeedDialogMin(false)
+          }}
+          onOpenNodeProbe={() => setNodeProbeOpen(true)}
+          onSyncExternal={() => {
+            toast.promise(api.post('/api/admin/sync-external-subscriptions'), {
+              loading: '正在同步外部订阅...',
+              success: (response) => {
+                queryClient.invalidateQueries({ queryKey: ['nodes'] })
+                return externalSyncSelection.present(response.data)
+                  ? '已有节点已更新，请选择新增节点'
+                  : response.data.message || '外部订阅同步成功'
+              },
+              error: (error) => error.response?.data?.error || '同步失败',
+            })
+          }}
+          onOpenImport={() => setImportDialogOpen(true)}
+          onOpenClearAll={() => setClearAllOpen(true)}
+          canClearAll={savedNodes.length > 0}
+        />
 
-          <Collapsible
-            open={isInputCardExpanded}
-            onOpenChange={setIsInputCardExpanded}
-          >
-            <Card>
-              <CollapsibleTrigger asChild>
-                <CardHeader className='hover:bg-muted/50 cursor-pointer rounded-t-lg transition-colors'>
-                  <div className='flex items-center justify-between'>
-                    <CardTitle>导入节点</CardTitle>
-                    <div className='p-1.5 transition-all duration-200'>
-                      <ChevronDown
-                        className={cn(
-                          'h-5 w-5 transition-transform duration-200',
-                          isInputCardExpanded ? 'rotate-180' : 'animate-bounce'
-                        )}
-                      />
-                    </div>
-                  </div>
-                </CardHeader>
-              </CollapsibleTrigger>
-              <CollapsibleContent className='CollapsibleContent'>
-                <CardContent>
-                  <Tabs
-                    value={importTab}
-                    onValueChange={setImportTab}
-                    className='w-full'
-                  >
-                    <TabsList className='grid w-full grid-cols-2'>
-                      <TabsTrigger value='manual'>手动输入</TabsTrigger>
-                      <TabsTrigger value='subscription'>订阅导入</TabsTrigger>
-                    </TabsList>
-
-                    <TabsContent value='manual' className='mt-4 space-y-4'>
-                      <div className='relative'>
-                        <Textarea
-                          placeholder={`vmess://eyJwcyI6IuWPsOa5vualviIsImFkZCI6ImV4YW1wbGUuY29tIiwicG9ydCI6IjQ0MyIsImlkIjoidXVpZCIsImFpZCI6IjAiLCJzY3kiOiJhdXRvIiwibmV0Ijoid3MiLCJ0bHMiOiJ0bHMifQ==
-vless://uuid@example.com:443?type=ws&security=tls&path=/websocket#VLESS节点
-
-# 支持 Clash YAML 格式:
-- name: 节点1
-  type: vless
-  ...
-- name: 节点2
-  type: vless
-  ...`}
-                          value={input}
-                          onChange={(e) => setInput(e.target.value)}
-                          className='min-h-[200px] font-mono text-sm'
-                        />
-                      </div>
-                      <div className='space-y-2'>
-                        <Label
-                          htmlFor='manual-tag'
-                          className='text-sm font-medium'
-                        >
-                          节点标签
-                        </Label>
-                        {allUniqueTags.length > 0 && (
-                          <div className='flex flex-wrap gap-1.5'>
-                            {allUniqueTags.map((tag) => (
-                              <Badge
-                                key={tag}
-                                variant={
-                                  manualTag === tag ? 'default' : 'outline'
-                                }
-                                className='hover:bg-primary hover:text-primary-foreground cursor-pointer text-xs transition-colors'
-                                onClick={() => setManualTag(tag)}
-                              >
-                                {tag}
-                              </Badge>
-                            ))}
-                          </div>
-                        )}
-                        <div className='flex items-center gap-4'>
-                          <Input
-                            id='manual-tag'
-                            placeholder='手动输入'
-                            value={manualTag}
-                            onChange={(e) => setManualTag(e.target.value)}
-                            className='flex-1 font-mono text-sm'
-                          />
-                          <div className='flex shrink-0 items-center gap-2'>
-                            <Switch
-                              id='skip-cert-verify-manual'
-                              checked={forceNodeSkipCert}
-                              onCheckedChange={setForceNodeSkipCert}
-                            />
-                            <Label
-                              htmlFor='skip-cert-verify-manual'
-                              className='cursor-pointer text-sm whitespace-nowrap'
-                            >
-                              强制节点跳过证书验证
-                            </Label>
-                          </div>
-                        </div>
-                        <p className='text-muted-foreground text-xs'>
-                          为这些节点设置标签，用于节点管理中的分类和筛选
-                        </p>
-                      </div>
-                      <div className='flex justify-end gap-2'>
-                        <Button
-                          onClick={() => void handleParse()}
-                          disabled={!input.trim()}
-                          variant='outline'
-                        >
-                          解析节点
-                        </Button>
-                        <Button
-                          onClick={handleSave}
-                          disabled={
-                            tempNodes.length === 0 ||
-                            batchCreateMutation.isPending
-                          }
-                        >
-                          {batchCreateMutation.isPending
-                            ? '保存中...'
-                            : '保存节点'}
-                        </Button>
-                      </div>
-                    </TabsContent>
-
-                    <TabsContent
-                      value='subscription'
-                      className='mt-4 space-y-4'
-                    >
-                      <div className='space-y-2'>
-                        <div className='relative'>
-                          <Input
-                            ref={subscriptionUrlInputRef}
-                            placeholder='https://example.com/sub'
-                            value={subscriptionUrl}
-                            onChange={handleSubscriptionUrlChange}
-                            className='font-mono text-sm'
-                          />
-                        </div>
-                        <p className='text-muted-foreground text-xs'>
-                          请输入外部订阅链接，系统将自动获取并解析节点
-                        </p>
-                      </div>
-                      <div className='flex items-center gap-2'>
-                        <Label
-                          htmlFor='user-agent'
-                          className='whitespace-nowrap'
-                        >
-                          User-Agent:
-                        </Label>
-                        <Select
-                          value={userAgent}
-                          onValueChange={handleUserAgentChange}
-                        >
-                          <SelectTrigger id='user-agent' className='w-[200px]'>
-                            <SelectValue placeholder='选择 User-Agent' />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value='clash.meta'>
-                              clash.meta
-                            </SelectItem>
-                            <SelectItem value='clash-verge/v1.5.1'>
-                              clash-verge/v1.5.1
-                            </SelectItem>
-                            <SelectItem value='Clash'>Clash</SelectItem>
-                            <SelectItem value='v2ray'>v2ray</SelectItem>
-                            <SelectItem value='手动输入'>手动输入</SelectItem>
-                          </SelectContent>
-                        </Select>
-                        {userAgent === '手动输入' && (
-                          <Input
-                            placeholder='输入自定义 User-Agent'
-                            value={customUserAgent}
-                            onChange={handleCustomUserAgentChange}
-                            className='flex-1 font-mono text-sm'
-                          />
-                        )}
-                      </div>
-                      <div className='space-y-2'>
-                        <Label
-                          htmlFor='subscription-tag'
-                          className='text-sm font-medium'
-                        >
-                          节点标签
-                        </Label>
-                        {allUniqueTags.length > 0 && (
-                          <div className='flex flex-wrap gap-1.5'>
-                            {allUniqueTags.map((tag) => (
-                              <Badge
-                                key={tag}
-                                variant={
-                                  subscriptionTag === tag
-                                    ? 'default'
-                                    : 'outline'
-                                }
-                                className='hover:bg-primary hover:text-primary-foreground cursor-pointer text-xs transition-colors'
-                                onClick={() => setSubscriptionTag(tag)}
-                              >
-                                {tag}
-                              </Badge>
-                            ))}
-                          </div>
-                        )}
-                        <div className='flex items-center gap-4'>
-                          <Input
-                            id='subscription-tag'
-                            placeholder='默认使用服务器地址作为标签'
-                            value={subscriptionTag}
-                            onChange={(e) => setSubscriptionTag(e.target.value)}
-                            className='flex-1 font-mono text-sm'
-                          />
-                          <div className='flex shrink-0 items-center gap-2'>
-                            <Switch
-                              id='skip-cert-verify'
-                              checked={fetchSkipCertVerify}
-                              onCheckedChange={setFetchSkipCertVerify}
-                            />
-                            <Label
-                              htmlFor='skip-cert-verify'
-                              className='cursor-pointer text-sm whitespace-nowrap'
-                            >
-                              拉取时跳过证书验证
-                            </Label>
-                          </div>
-                        </div>
-                        <p className='text-muted-foreground text-xs'>
-                          为订阅导入的节点设置标签，留空将使用服务器地址作为标签
-                        </p>
-                      </div>
-                      <div className='space-y-2'>
-                        <div className='flex items-center justify-between gap-2'>
-                          <Label
-                            htmlFor='subscription-name-prefix'
-                            className='text-sm font-medium'
-                          >
-                            节点名前缀
-                          </Label>
-                          <Button
-                            type='button'
-                            variant='ghost'
-                            size='sm'
-                            className='h-7 px-2 text-xs'
-                            onClick={() => {
-                              const tag = subscriptionTag.trim()
-                              if (!tag) return
-                              nodeNamePrefixTouched.current = true
-                              setNodeNamePrefix(`〖${tag}〗`)
-                            }}
-                          >
-                            使用订阅名
-                          </Button>
-                        </div>
-                        <Input
-                          id='subscription-name-prefix'
-                          placeholder='默认 〖订阅名〗，留空则不加前缀'
-                          value={nodeNamePrefix}
-                          onChange={(e) => {
-                            nodeNamePrefixTouched.current = true
-                            setNodeNamePrefix(e.target.value)
-                          }}
-                          className='font-mono text-sm'
-                        />
-                        <p className='text-muted-foreground text-xs'>
-                          给节点名加前缀，例如〖机场A〗香港。
-                        </p>
-                      </div>
-                      <div className='space-y-2 rounded-md border p-3'>
-                        <div className='flex items-center justify-between gap-3'>
-                          <div className='space-y-1'>
-                            <Label
-                              htmlFor='subscription-auto-update'
-                              className='cursor-pointer text-sm font-medium'
-                            >
-                              定时更新此订阅
-                            </Label>
-                            <p className='text-muted-foreground text-xs'>
-                              开启后，服务端会按设定间隔自动拉取订阅并同步节点
-                            </p>
-                          </div>
-                          <Switch
-                            id='subscription-auto-update'
-                            checked={subscriptionAutoUpdate}
-                            onCheckedChange={setSubscriptionAutoUpdate}
-                          />
-                        </div>
-                        {subscriptionAutoUpdate && (
-                          <div className='flex flex-wrap items-center gap-2 pt-1'>
-                            <Label
-                              htmlFor='subscription-update-interval'
-                              className='text-sm whitespace-nowrap'
-                            >
-                              更新间隔
-                            </Label>
-                            <Select
-                              value={String(subscriptionUpdateInterval)}
-                              onValueChange={(v) =>
-                                setSubscriptionUpdateInterval(Number(v))
-                              }
-                            >
-                              <SelectTrigger
-                                id='subscription-update-interval'
-                                className='w-[160px]'
-                              >
-                                <SelectValue placeholder='选择间隔' />
-                              </SelectTrigger>
-                              <SelectContent>
-                                <SelectItem value='30'>30 分钟</SelectItem>
-                                <SelectItem value='60'>1 小时</SelectItem>
-                                <SelectItem value='180'>3 小时</SelectItem>
-                                <SelectItem value='360'>6 小时</SelectItem>
-                                <SelectItem value='720'>12 小时</SelectItem>
-                                <SelectItem value='1440'>24 小时</SelectItem>
-                              </SelectContent>
-                            </Select>
-                          </div>
-                        )}
-                      </div>
-                      <div className='flex justify-end gap-2'>
-                        <Button
-                          onClick={handleFetchSubscription}
-                          disabled={
-                            !subscriptionUrl.trim() ||
-                            fetchSubscriptionMutation.isPending
-                          }
-                          variant='outline'
-                        >
-                          {fetchSubscriptionMutation.isPending
-                            ? '导入中...'
-                            : '导入节点'}
-                        </Button>
-                        <Button
-                          onClick={handleSave}
-                          disabled={
-                            tempNodes.length === 0 ||
-                            batchCreateMutation.isPending
-                          }
-                        >
-                          {batchCreateMutation.isPending
-                            ? '保存中...'
-                            : '保存节点'}
-                        </Button>
-                      </div>
-                    </TabsContent>
-                  </Tabs>
-                </CardContent>
-              </CollapsibleContent>
-            </Card>
-          </Collapsible>
-
-          {displayNodes.length > 0 && (
-            <Card>
-              <CardHeader>
-                <div className='flex flex-col gap-4 md:flex-row md:items-center md:justify-between'>
-                  <div>
-                    <CardTitle>
-                      节点列表 ({deferredFilteredNodes.length})
-                      {totalFilteredNodes > 0 && (
-                        <span className='text-muted-foreground ml-2 text-sm font-normal'>
-                          显示 {pageRangeLabel}
-                        </span>
-                      )}
-                    </CardTitle>
-                    <p className='text-destructive mt-2 text-sm font-semibold'>
-                      注意!!! 节点的修改与删除均会同步更新所有订阅{' '}
-                    </p>
-                    <p className='text-primary mt-2 flex flex-wrap items-center gap-1 text-xs'>
-                      <Pencil className='inline h-4 w-4' /> 编辑节点名称，
-                      <img
-                        src={ExchangeIcon}
-                        alt='链式代理'
-                        className='inline h-4 w-4 [filter:invert(63%)_sepia(45%)_saturate(1068%)_hue-rotate(327deg)_brightness(95%)_contrast(88%)]'
-                      />{' '}
-                      创建链式代理，
-                      <Zap className='inline h-4 w-4' /> TCPing延迟测试，
-                      <Flag className='inline h-4 w-4' /> 添加地区emoji，
-                      <img
-                        src={IpIcon}
-                        alt='解析IP地址'
-                        className='inline h-4 w-4 [filter:invert(63%)_sepia(45%)_saturate(1068%)_hue-rotate(327deg)_brightness(95%)_contrast(88%)]'
-                      />{' '}
-                      解析IP地址，
-                      <Undo2 className='inline h-4 w-4' /> 恢复原始域名，
-                      <Eye className='inline h-4 w-4' /> 查看修改配置，
-                      <Copy className='inline h-4 w-4' /> 复制URI，
-                      <QrCode className='inline h-4 w-4' /> 显示节点二维码，
-                      <Link2 className='inline h-4 w-4' /> 生成临时订阅
-                    </p>
-                  </div>
-                  <div className='flex flex-wrap justify-end gap-2'>
-                    <Button
-                      variant='outline'
-                      size='sm'
-                      onClick={() => {
-                        setSpeedDialogOpen(true)
-                        setSpeedDialogMin(false)
-                      }}
-                    >
-                      <Gauge className='mr-1 size-4' />
-                      节点测速
-                    </Button>
-                    <Button
-                      variant='outline'
-                      size='sm'
-                      onClick={() => setNodeProbeOpen(true)}
-                    >
-                      <Activity className='mr-1 size-4' />
-                      节点探测
-                    </Button>
-                    <Button
-                      variant='outline'
-                      size='sm'
-                      onClick={() => {
-                        toast.promise(
-                          api.post('/api/admin/sync-external-subscriptions'),
-                          {
-                            loading: '正在同步外部订阅...',
-                            success: (response) => {
-                              queryClient.invalidateQueries({
-                                queryKey: ['nodes'],
-                              })
-                              return externalSyncSelection.present(
-                                response.data
-                              )
-                                ? '已有节点已更新，请选择新增节点'
-                                : response.data.message || '外部订阅同步成功'
-                            },
-                            error: (error) =>
-                              error.response?.data?.error || '同步失败',
-                          }
-                        )
-                      }}
-                    >
-                      同步外部订阅
-                    </Button>
-                    {selectedNodeIds.size > 0 && (
-                      <>
-                        <Button
-                          variant='default'
-                          size='sm'
-                          onClick={handleAddRegionEmoji}
-                          disabled={addingRegionEmoji}
-                        >
-                          {addingRegionEmoji
-                            ? '添加中...'
-                            : `添加emoji (${selectedNodeIds.size})`}
-                        </Button>
-                        <Button
-                          variant='default'
-                          size='sm'
-                          onClick={() => {
-                            // 按 displayNodes 顺序获取选中节点名称
-                            const selectedNodes = displayNodes.filter(
-                              (n) =>
-                                n.isSaved &&
-                                n.dbId &&
-                                selectedNodeIds.has(n.dbId)
-                            )
-                            const names = selectedNodes
-                              .map((n) => n.name)
-                              .join('\n')
-                            setBatchRenameText(names)
-                            setBatchRenameDialogOpen(true)
-                          }}
-                        >
-                          修改名称 ({selectedNodeIds.size})
-                        </Button>
-                        <Button
-                          variant='default'
-                          size='sm'
-                          onClick={() => setBatchTagDialogOpen(true)}
-                        >
-                          管理标签 ({selectedNodeIds.size})
-                        </Button>
-                        <Button
-                          variant='outline'
-                          size='sm'
-                          disabled={batchDisableSkipCertMutation.isPending}
-                          onClick={() =>
-                            batchDisableSkipCertMutation.mutate(
-                              Array.from(selectedNodeIds)
-                            )
-                          }
-                        >
-                          关闭证书跳过 ({selectedNodeIds.size})
-                        </Button>
-                        <Button
-                          variant='outline'
-                          size='sm'
-                          onClick={() => {
-                            if (realityCandidates.length === 0) {
-                              toast.info('选中的节点里没有 VLESS REALITY 节点')
-                              return
-                            }
-                            setRealityMlkemEnabled(true)
-                            setRealityOptionsDialogOpen(true)
-                          }}
-                        >
-                          REALITY 参数 ({realityCandidates.length})
-                        </Button>
-                        <Button
-                          variant='outline'
-                          size='sm'
-                          onClick={handleBatchTcping}
-                          disabled={batchTcpingLoading}
-                        >
-                          {batchTcpingLoading ? (
-                            <>
-                              <Loader2 className='mr-1 size-4 animate-spin' />
-                              测试中...
-                            </>
-                          ) : (
-                            <>
-                              <Zap className='mr-1 size-4' />
-                              TCPing ({selectedNodeIds.size})
-                            </>
-                          )}
-                        </Button>
-                        <Button
-                          variant='secondary'
-                          size='sm'
-                          onClick={() => {
-                            setTempSubSingleNodeId(null) // 批量模式
-                            setTempSubUrl('')
-                            setTempSubDialogOpen(true)
-                          }}
-                        >
-                          生成临时订阅 ({selectedNodeIds.size})
-                        </Button>
-                        <AlertDialog>
-                          <AlertDialogTrigger asChild>
-                            <Button variant='destructive' size='sm'>
-                              批量删除 ({selectedNodeIds.size})
-                            </Button>
-                          </AlertDialogTrigger>
-                          <AlertDialogContent>
-                            <AlertDialogHeader>
-                              <AlertDialogTitle>
-                                确认批量删除节点
-                              </AlertDialogTitle>
-                              <AlertDialogDescription>
-                                确定要删除选中的 {selectedNodeIds.size}{' '}
-                                个节点吗？此操作不可撤销。
-                              </AlertDialogDescription>
-                            </AlertDialogHeader>
-                            <AlertDialogFooter>
-                              <AlertDialogCancel>取消</AlertDialogCancel>
-                              <AlertDialogAction
-                                onClick={() => {
-                                  // 使用批量删除 API
-                                  const ids = Array.from(selectedNodeIds)
-                                  api
-                                    .post('/api/admin/nodes/batch-delete', {
-                                      node_ids: ids,
-                                    })
-                                    .then((response) => {
-                                      queryClient.invalidateQueries({
-                                        queryKey: ['nodes'],
-                                      })
-                                      setSelectedNodeIds(new Set())
-                                      const { deleted, total } = response.data
-                                      if (deleted === total) {
-                                        toast.success(
-                                          `成功删除 ${deleted} 个节点`
-                                        )
-                                      } else {
-                                        toast.success(
-                                          `成功删除 ${deleted}/${total} 个节点`
-                                        )
-                                      }
-                                    })
-                                    .catch((error) => {
-                                      toast.error(
-                                        error.response?.data?.error ||
-                                          '批量删除失败'
-                                      )
-                                    })
-                                }}
-                              >
-                                确认删除
-                              </AlertDialogAction>
-                            </AlertDialogFooter>
-                          </AlertDialogContent>
-                        </AlertDialog>
-                      </>
-                    )}
-                    {savedNodes.length > 0 && (
-                      <AlertDialog>
-                        <AlertDialogTrigger asChild>
-                          <Button
-                            variant='destructive'
-                            size='sm'
-                            disabled={clearAllMutation.isPending}
-                          >
-                            {clearAllMutation.isPending
-                              ? '清空中...'
-                              : '清空所有'}
-                          </Button>
-                        </AlertDialogTrigger>
-                        <AlertDialogContent>
-                          <AlertDialogHeader>
-                            <AlertDialogTitle>
-                              确认清空所有节点
-                            </AlertDialogTitle>
-                            <AlertDialogDescription>
-                              确定要清空所有已保存的节点吗？此操作不可撤销，将删除{' '}
-                              {savedNodes.length} 个节点。
-                            </AlertDialogDescription>
-                          </AlertDialogHeader>
-                          <AlertDialogFooter>
-                            <AlertDialogCancel>取消</AlertDialogCancel>
-                            <AlertDialogAction onClick={handleClearAll}>
-                              清空所有
-                            </AlertDialogAction>
-                          </AlertDialogFooter>
-                        </AlertDialogContent>
-                      </AlertDialog>
-                    )}
-                    {/* {savedNodes.length > 0 && (
-                      <Button
-                        variant='outline'
-                        size='sm'
-                        onClick={findDuplicateNodes}
-                      >
-                        删除重复
-                      </Button>
-                    )} */}
-                  </div>
-                </div>
-              </CardHeader>
-              <CardContent className='space-y-4'>
-                {/* 协议筛选按钮 */}
-                <div className='space-y-3'>
-                  <div>
-                    <div className='mb-2 text-sm font-medium'>按协议筛选</div>
-                    <div className='flex flex-wrap gap-2'>
-                      <Button
-                        size='sm'
-                        variant={
-                          selectedProtocol === 'all' ? 'default' : 'outline'
-                        }
-                        onClick={() => setSelectedProtocol('all')}
-                      >
-                        全部 ({protocolCounts.all})
-                      </Button>
-                      {PROTOCOLS.map((protocol) => {
-                        const count = protocolCounts[protocol] || 0
-                        if (count === 0) return null
-                        return (
-                          <Button
-                            key={protocol}
-                            size='sm'
-                            variant={
-                              selectedProtocol === protocol
-                                ? 'default'
-                                : 'outline'
-                            }
-                            onClick={() => setSelectedProtocol(protocol)}
-                          >
-                            {protocol.toUpperCase()} ({count})
-                          </Button>
-                        )
-                      })}
-                    </div>
-                  </div>
-
-                  {/* 标签筛选按钮 - 支持拖拽排序 */}
-                  <div>
-                    <div className='mb-2 text-sm font-medium'>
-                      按标签筛选{' '}
-                      <span className='text-muted-foreground text-xs'>
-                        (拖拽标签可排序节点)
-                      </span>
-                    </div>
-                    <div className='flex flex-wrap items-center justify-between gap-2'>
-                      <div className='flex flex-wrap gap-2'>
-                        <Button
-                          size='sm'
-                          variant={tagFilter === 'all' ? 'default' : 'outline'}
-                          onClick={() => {
-                            setTagFilter('all')
-                            // 计算应该选中的节点
-                            const nodesToSelect = displayNodes
-                              .filter((n) => n.isSaved && n.dbId)
-                              .filter(
-                                (n) =>
-                                  selectedProtocol === 'all' ||
-                                  n.dbNode?.protocol?.toLowerCase() ===
-                                    selectedProtocol
-                              )
-                            const nodeIdsToSelect = new Set(
-                              nodesToSelect.map((n) => n.dbId!)
-                            )
-
-                            // 如果当前选中的节点和应该选中的节点完全一致，则取消选中
-                            const currentIds =
-                              Array.from(selectedNodeIds).sort()
-                            const targetIds = Array.from(nodeIdsToSelect).sort()
-                            if (
-                              tagFilter === 'all' &&
-                              currentIds.length === targetIds.length &&
-                              currentIds.every((id, i) => id === targetIds[i])
-                            ) {
-                              setSelectedNodeIds(new Set())
-                            } else {
-                              setSelectedNodeIds(nodeIdsToSelect)
-                            }
-                          }}
-                        >
-                          全部 ({tagCounts.all})
-                        </Button>
-                        <DndContext
-                          sensors={sensors}
-                          collisionDetection={closestCenter}
-                          onDragStart={(event) =>
-                            setDraggingTag(event.active.id as string)
-                          }
-                          onDragEnd={handleTagDragEnd}
-                          onDragCancel={() => setDraggingTag(null)}
-                        >
-                          <SortableContext
-                            items={sortedTags}
-                            strategy={horizontalListSortingStrategy}
-                          >
-                            {sortedTags.map((tag) => (
-                              <SortableTagButton
-                                key={tag}
-                                tag={tag}
-                                count={tagCounts[tag]}
-                                isActive={tagFilter === tag}
-                                onClick={() => {
-                                  setTagFilter(tag)
-                                  // 计算应该选中的节点
-                                  const nodesToSelect = displayNodes
-                                    .filter(
-                                      (n) =>
-                                        n.isSaved &&
-                                        n.dbId &&
-                                        n.dbNode?.tags?.includes(tag)
-                                    )
-                                    .filter(
-                                      (n) =>
-                                        selectedProtocol === 'all' ||
-                                        n.dbNode?.protocol?.toLowerCase() ===
-                                          selectedProtocol
-                                    )
-                                  const nodeIdsToSelect = new Set(
-                                    nodesToSelect.map((n) => n.dbId!)
-                                  )
-
-                                  // 如果当前选中的节点和应该选中的节点完全一致，则取消选中
-                                  const currentIds =
-                                    Array.from(selectedNodeIds).sort()
-                                  const targetIds =
-                                    Array.from(nodeIdsToSelect).sort()
-                                  if (
-                                    tagFilter === tag &&
-                                    currentIds.length === targetIds.length &&
-                                    currentIds.every(
-                                      (id, i) => id === targetIds[i]
-                                    )
-                                  ) {
-                                    setSelectedNodeIds(new Set())
-                                  } else {
-                                    setSelectedNodeIds(nodeIdsToSelect)
-                                  }
-                                }}
-                              />
-                            ))}
-                          </SortableContext>
-                          {draggingTag &&
-                            createPortal(
-                              <DragOverlay>
-                                <Button
-                                  size='sm'
-                                  variant='default'
-                                  className='opacity-80 shadow-lg'
-                                >
-                                  {draggingTag} ({tagCounts[draggingTag]})
-                                </Button>
-                              </DragOverlay>,
-                              document.body
-                            )}
-                        </DndContext>
-                      </div>
-                      <div className='flex gap-2'>
-                        <Button
-                          variant={sortMode ? 'default' : 'outline'}
-                          size='sm'
-                          onClick={() => {
-                            setSortMode((m) => !m)
-                            if (sortMode) {
-                              setSelectedNodeIds(new Set())
-                              // 退出排序模式时，立即保存未提交的排序
-                              if (nodeOrderSaveTimerRef.current) {
-                                clearTimeout(nodeOrderSaveTimerRef.current)
-                                nodeOrderSaveTimerRef.current = null
-                                updateNodeOrderMutation.mutate(nodeOrder)
-                              }
-                            }
-                          }}
-                        >
-                          <ArrowUpDown className='mr-1 size-3.5' />
-                          排序模式
-                        </Button>
-                        <Button
-                          variant='outline'
-                          size='sm'
-                          onClick={() => setHideDialogOpen(true)}
-                        >
-                          <EyeOff className='mr-1 size-3.5' />
-                          隐藏节点
-                        </Button>
-                        {hiddenCount > 0 && (
-                          <Button
-                            variant={showHiddenNodes ? 'default' : 'outline'}
-                            size='sm'
-                            onClick={() => setShowHiddenNodes((v) => !v)}
-                          >
-                            <Eye className='mr-1 size-3.5' />
-                            显示已隐藏 ({hiddenCount})
-                          </Button>
-                        )}
-                        <Button
-                          variant='outline'
-                          size='sm'
-                          onClick={() =>
-                            setRenderMode((m) =>
-                              m === 'virtual' ? 'expanded' : 'virtual'
-                            )
-                          }
-                        >
-                          {renderMode === 'virtual' ? (
-                            <>
-                              <Expand className='mr-1 size-3.5' />
-                              展开模式
-                            </>
-                          ) : (
-                            <>
-                              <List className='mr-1 size-3.5' />
-                              滚动模式
-                            </>
-                          )}
-                        </Button>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* 节点列表区域 - 包含Loading overlay */}
-                <div className='relative'>
-                  {/* Loading Overlay */}
-                  {isReorderingByTag && (
-                    <div className='bg-background/80 absolute inset-0 z-50 flex items-start justify-center rounded-md pt-8 backdrop-blur-sm'>
-                      <div className='bg-background/95 flex items-center gap-2 rounded-md border px-4 py-2 shadow-lg'>
-                        <Loader2 className='text-primary size-5 animate-spin' />
-                        <span className='text-muted-foreground text-sm'>
-                          正在重新排序节点...
-                        </span>
-                      </div>
-                    </div>
-                  )}
-
-                  <NodeListPagination
-                    position='top'
-                    total={totalFilteredNodes}
-                    page={nodePage}
-                    pageSize={nodePageSize}
-                    totalPages={totalNodePages}
-                    onPageChange={setNodePage}
-                    onPageSizeChange={(size) => {
-                      setNodePageSize(size)
-                      setNodePage(1)
-                    }}
-                  />
-
-                  {/* 移动端卡片视图 (<768px) */}
-                  {!isTablet && renderMode === 'expanded' && (
-                    <DndContext
-                      sensors={sensors}
-                      collisionDetection={closestCenter}
-                      onDragStart={handleDragStart}
-                      onDragEnd={handleDragEnd}
-                      onDragCancel={handleDragCancel}
-                    >
-                      <SortableContext
-                        items={paginatedNodes.map((n) => n.id)}
-                        strategy={verticalListSortingStrategy}
-                      >
-                        <div className='space-y-3'>
-                          {deferredFilteredNodes.length === 0 ? (
-                            <Card>
-                              <CardContent className='text-muted-foreground py-8 text-center'>
-                                没有找到匹配的节点
-                              </CardContent>
-                            </Card>
-                          ) : (
-                            paginatedNodes.map((node) => {
-                              const nodeKey = node.isSaved
-                                ? String(node.dbId)
-                                : node.id
-                              const tcpingResult = tcpingResults[nodeKey]
-                              const isTcpingLoading = Boolean(
-                                tcpingNodeId === nodeKey ||
-                                  tcpingResult?.loading
-                              )
-                              return (
-                                <SortableCard
-                                  key={node.id}
-                                  id={node.id}
-                                  isSaved={node.isSaved}
-                                  isBatchDragging={Boolean(
-                                    node.dbId && batchDraggingIds.has(node.dbId)
-                                  )}
-                                  isSelected={
-                                    node.isSaved && node.dbId
-                                      ? selectedNodeIds.has(node.dbId)
-                                      : false
-                                  }
-                                  onClick={
-                                    node.isSaved && node.dbId
-                                      ? () => handleNodeSelect(node.dbId!)
-                                      : undefined
-                                  }
-                                >
-                                  <MobileNodeCardContent
-                                    mode='expanded'
-                                    node={node}
-                                    dragHandle={
-                                      node.isSaved ? (
-                                        <DragHandle id={node.id} size='large' />
-                                      ) : null
-                                    }
-                                    isSelected={Boolean(
-                                      node.isSaved &&
-                                        node.dbId &&
-                                        selectedNodeIds.has(node.dbId)
-                                    )}
-                                    onToggleSelect={handleToggleNodeCheckbox}
-                                    editingNode={editingNode}
-                                    isUpdatingNodeName={isUpdatingNodeName}
-                                    onNameEditStart={handleNameEditStart}
-                                    onNameEditChange={handleNameEditChange}
-                                    onNameEditSubmit={handleNameEditSubmit}
-                                    onNameEditCancel={handleNameEditCancel}
-                                    onOpenExchange={handleOpenExchangeForNode}
-                                    tcpingResult={tcpingResult}
-                                    isTcpingLoading={isTcpingLoading}
-                                    onTcping={handleTcping}
-                                    addingEmojiForNode={addingEmojiForNode}
-                                    onSetNodeFlag={handleSetNodeFlag}
-                                    onAddSingleNodeEmoji={
-                                      handleAddSingleNodeEmoji
-                                    }
-                                    onOpenTempSub={handleOpenTempSubForNode}
-                                    nodeIdToName={nodeIdToName}
-                                    onUnbindRelayGroup={handleUnbindRelayGroup}
-                                    hiddenBadge={hiddenBadge(node)}
-                                    onOpenTagManage={handleOpenTagManageForNode}
-                                    onEditClashConfig={handleEditClashConfig}
-                                    onOpenClashDialog={() =>
-                                      setClashDialogOpen(true)
-                                    }
-                                    onCopyUri={handleCopyUri}
-                                    onShowQrCode={handleShowQrCode}
-                                    isDeletingNode={isDeletingNode}
-                                    onDelete={handleDelete}
-                                    onDeleteTemp={handleDeleteTemp}
-                                  />
-                                </SortableCard>
-                              )
-                            })
-                          )}
-                        </div>
-                      </SortableContext>
-                      {createPortal(
-                        <DragOverlay dropAnimation={null}>
-                          {activeId && (
-                            <DragOverlayContent
-                              nodes={dragOverlayNodes}
-                              protocolColors={PROTOCOL_COLORS}
-                            />
-                          )}
-                        </DragOverlay>,
-                        document.body
-                      )}
-                    </DndContext>
-                  )}
-
-                  {/* 移动端虚拟滚动模式 (<768px) */}
-                  {!isTablet && renderMode === 'virtual' && (
-                    <div
-                      ref={virtualListRef}
-                      className='overflow-auto'
-                      style={{
-                        height: 'calc(100vh - 380px)',
-                        minHeight: '400px',
-                        contain: 'strict',
-                        willChange: 'transform',
-                      }}
-                    >
-                      {deferredFilteredNodes.length === 0 ? (
-                        <Card>
-                          <CardContent className='text-muted-foreground py-8 text-center'>
-                            没有找到匹配的节点
-                          </CardContent>
-                        </Card>
-                      ) : (
-                        <div
-                          style={{
-                            height: `${rowVirtualizer.getTotalSize()}px`,
-                            position: 'relative',
-                            contain: 'content',
-                          }}
-                        >
-                          {rowVirtualizer
-                            .getVirtualItems()
-                            .map((virtualRow) => {
-                              const node = paginatedNodes[virtualRow.index]
-                              if (!node) return null
-                              const nodeKey = node.isSaved
-                                ? String(node.dbId)
-                                : node.id
-                              const tcpingResult = tcpingResults[nodeKey]
-                              const isTcpingLoading = Boolean(
-                                tcpingNodeId === nodeKey ||
-                                  tcpingResult?.loading
-                              )
-                              return (
-                                <div
-                                  key={node.id}
-                                  data-index={virtualRow.index}
-                                  ref={rowVirtualizer.measureElement}
-                                  style={{
-                                    position: 'absolute',
-                                    top: 0,
-                                    left: 0,
-                                    width: '100%',
-                                    transform: `translateY(${virtualRow.start}px)`,
-                                    paddingBottom: '12px',
-                                  }}
-                                >
-                                  <Card
-                                    className={cn(
-                                      'cursor-pointer transition-colors',
-                                      node.isSaved &&
-                                        node.dbId &&
-                                        selectedNodeIds.has(node.dbId) &&
-                                        'ring-primary bg-primary/5 ring-2'
-                                    )}
-                                    onClick={
-                                      node.isSaved && node.dbId
-                                        ? () => handleNodeSelect(node.dbId!)
-                                        : undefined
-                                    }
-                                  >
-                                    <MobileNodeCardContent
-                                      mode='virtual'
-                                      node={node}
-                                      isSelected={Boolean(
-                                        node.isSaved &&
-                                          node.dbId &&
-                                          selectedNodeIds.has(node.dbId)
-                                      )}
-                                      onToggleSelect={handleToggleNodeCheckbox}
-                                      editingNode={editingNode}
-                                      isUpdatingNodeName={isUpdatingNodeName}
-                                      onNameEditStart={handleNameEditStart}
-                                      onNameEditChange={handleNameEditChange}
-                                      onNameEditSubmit={handleNameEditSubmit}
-                                      onNameEditCancel={handleNameEditCancel}
-                                      onOpenExchange={handleOpenExchangeForNode}
-                                      tcpingResult={tcpingResult}
-                                      isTcpingLoading={isTcpingLoading}
-                                      onTcping={handleTcping}
-                                      addingEmojiForNode={addingEmojiForNode}
-                                      onSetNodeFlag={handleSetNodeFlag}
-                                      onAddSingleNodeEmoji={
-                                        handleAddSingleNodeEmoji
-                                      }
-                                      onOpenTempSub={handleOpenTempSubForNode}
-                                      nodeIdToName={nodeIdToName}
-                                      onUnbindRelayGroup={
-                                        handleUnbindRelayGroup
-                                      }
-                                      hiddenBadge={hiddenBadge(node)}
-                                      onOpenTagManage={
-                                        handleOpenTagManageForNode
-                                      }
-                                      onEditClashConfig={handleEditClashConfig}
-                                      onOpenClashDialog={() =>
-                                        setClashDialogOpen(true)
-                                      }
-                                      onCopyUri={handleCopyUri}
-                                      onShowQrCode={handleShowQrCode}
-                                      isDeletingNode={isDeletingNode}
-                                      onDelete={handleDelete}
-                                      onDeleteTemp={handleDeleteTemp}
-                                    />
-                                  </Card>
-                                </div>
-                              )
-                            })}
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* 平板端和桌面端共享 DndContext */}
-                  <DndContext
-                    sensors={sensors}
-                    collisionDetection={closestCenter}
-                    onDragStart={handleDragStart}
-                    onDragEnd={handleDragEnd}
-                    onDragCancel={handleDragCancel}
-                  >
-                    {/* 平板端表格视图 - 展开模式 (768-1024px) */}
-                    {isTablet && !isDesktop && renderMode === 'expanded' && (
-                      <div className='rounded-md border'>
-                        <SortableContext
-                          items={paginatedNodes.map((n) => n.id)}
-                          strategy={verticalListSortingStrategy}
-                        >
-                          <Table className='w-full'>
-                            <TableHeader>
-                              <TableRow>
-                                <TableHead
-                                  style={{ width: '36px' }}
-                                ></TableHead>
-                                <TableHead style={{ width: '60px' }}>
-                                  协议
-                                </TableHead>
-                                <TableHead>节点名称</TableHead>
-                                <TableHead style={{ width: '100px' }}>
-                                  标签
-                                </TableHead>
-                                <TableHead
-                                  style={{ width: '132px' }}
-                                  className='text-center'
-                                >
-                                  配置
-                                </TableHead>
-                                <TableHead
-                                  style={{ width: '70px' }}
-                                  className='text-center'
-                                >
-                                  操作
-                                </TableHead>
-                              </TableRow>
-                            </TableHeader>
-                            <TableBody>
-                              {deferredFilteredNodes.length === 0 ? (
-                                <TableRow>
-                                  <TableCell
-                                    colSpan={6}
-                                    className='text-muted-foreground py-8 text-center'
-                                  >
-                                    没有找到匹配的节点
-                                  </TableCell>
-                                </TableRow>
-                              ) : (
-                                paginatedNodes.map((node) => {
-                                  const nodeKey = node.isSaved
-                                    ? String(node.dbId)
-                                    : node.id
-                                  const tcpingResult = tcpingResults[nodeKey]
-                                  const isTcpingLoading = Boolean(
-                                    tcpingNodeId === nodeKey ||
-                                      tcpingResult?.loading
-                                  )
-                                  return (
-                                    <SortableTableRow
-                                      key={node.id}
-                                      id={node.id}
-                                      isSaved={node.isSaved}
-                                      isBatchDragging={Boolean(
-                                        node.dbId &&
-                                          batchDraggingIds.has(node.dbId)
-                                      )}
-                                      isSelected={
-                                        node.isSaved && node.dbId
-                                          ? selectedNodeIds.has(node.dbId)
-                                          : false
-                                      }
-                                      onClick={
-                                        node.isSaved && node.dbId
-                                          ? (e) => handleRowClick(e, node.dbId)
-                                          : undefined
-                                      }
-                                    >
-                                      <TabletNodeRowContent
-                                        mode='expanded'
-                                        node={node}
-                                        dragHandle={
-                                          node.isSaved ? (
-                                            <DragHandle id={node.id} />
-                                          ) : null
-                                        }
-                                        isSelected={Boolean(
-                                          node.isSaved &&
-                                            node.dbId &&
-                                            selectedNodeIds.has(node.dbId)
-                                        )}
-                                        onToggleSelect={
-                                          handleToggleNodeCheckbox
-                                        }
-                                        editingNode={editingNode}
-                                        isUpdatingNodeName={isUpdatingNodeName}
-                                        onNameEditStart={handleNameEditStart}
-                                        onNameEditChange={handleNameEditChange}
-                                        onNameEditSubmit={handleNameEditSubmit}
-                                        onNameEditCancel={handleNameEditCancel}
-                                        nodeIdToName={nodeIdToName}
-                                        onUnbindRelayGroup={
-                                          handleUnbindRelayGroup
-                                        }
-                                        hiddenBadge={hiddenBadge(node)}
-                                        onOpenExchange={
-                                          handleOpenExchangeForNode
-                                        }
-                                        addingEmojiForNode={addingEmojiForNode}
-                                        onSetNodeFlag={handleSetNodeFlag}
-                                        onAddSingleNodeEmoji={
-                                          handleAddSingleNodeEmoji
-                                        }
-                                        ipMenuState={ipMenuState}
-                                        onCloseIpMenu={() =>
-                                          setIpMenuState(null)
-                                        }
-                                        resolvingIpFor={resolvingIpFor}
-                                        onResolveIp={handleResolveIp}
-                                        onSelectIp={handleSelectResolvedIp}
-                                        onRestoreTempServer={
-                                          restoreTempNodeServer
-                                        }
-                                        isRestoringServer={
-                                          restoreNodeServerMutation.isPending
-                                        }
-                                        onRestoreSavedServer={
-                                          handleRestoreSavedNodeServer
-                                        }
-                                        tcpingResult={tcpingResult}
-                                        isTcpingLoading={isTcpingLoading}
-                                        onTcping={handleTcping}
-                                        onOpenTagManage={
-                                          handleOpenTagManageForNode
-                                        }
-                                        onEditClashConfig={
-                                          handleEditClashConfig
-                                        }
-                                        onOpenClashDialog={() =>
-                                          setClashDialogOpen(true)
-                                        }
-                                        onCopyUri={handleCopyUri}
-                                        onShowQrCode={handleShowQrCode}
-                                        onOpenTempSub={handleOpenTempSubForNode}
-                                        isDeletingNode={isDeletingNode}
-                                        onDelete={handleDelete}
-                                        onDeleteTemp={handleDeleteTemp}
-                                      />
-                                    </SortableTableRow>
-                                  )
-                                })
-                              )}
-                            </TableBody>
-                          </Table>
-                        </SortableContext>
-                      </div>
-                    )}
-
-                    {/* 平板端表格视图 - 虚拟滚动模式 (768-1024px) */}
-                    {isTablet && !isDesktop && renderMode === 'virtual' && (
-                      <div className='rounded-md border'>
-                        <Table className='w-full'>
-                          <TableHeader>
-                            <TableRow>
-                              <TableHead style={{ width: '36px' }}></TableHead>
-                              <TableHead style={{ width: '60px' }}>
-                                协议
-                              </TableHead>
-                              <TableHead>节点名称</TableHead>
-                              <TableHead style={{ width: '100px' }}>
-                                标签
-                              </TableHead>
-                              <TableHead
-                                style={{ width: '132px' }}
-                                className='text-center'
-                              >
-                                配置
-                              </TableHead>
-                              <TableHead
-                                style={{ width: '70px' }}
-                                className='text-center'
-                              >
-                                操作
-                              </TableHead>
-                            </TableRow>
-                          </TableHeader>
-                        </Table>
-                        <div
-                          ref={tableVirtualListRef}
-                          className='overflow-auto'
-                          style={{
-                            height: 'calc(100vh - 420px)',
-                            minHeight: '400px',
-                            contain: 'strict',
-                            willChange: 'transform',
-                          }}
-                        >
-                          {deferredFilteredNodes.length === 0 ? (
-                            <div className='text-muted-foreground py-8 text-center'>
-                              没有找到匹配的节点
-                            </div>
-                          ) : (
-                            <div
-                              style={{
-                                height: `${tableVirtualizer.getTotalSize()}px`,
-                                position: 'relative',
-                                contain: 'content',
-                              }}
-                            >
-                              {tableVirtualizer
-                                .getVirtualItems()
-                                .map((virtualRow) => {
-                                  const node = paginatedNodes[virtualRow.index]
-                                  if (!node) return null
-                                  const nodeKey = node.isSaved
-                                    ? String(node.dbId)
-                                    : node.id
-                                  const tcpingResult = tcpingResults[nodeKey]
-                                  const isTcpingLoading = Boolean(
-                                    tcpingNodeId === nodeKey ||
-                                      tcpingResult?.loading
-                                  )
-                                  return (
-                                    <div
-                                      key={node.id}
-                                      data-index={virtualRow.index}
-                                      ref={tableVirtualizer.measureElement}
-                                      style={{
-                                        position: 'absolute',
-                                        top: 0,
-                                        left: 0,
-                                        width: '100%',
-                                        transform: `translateY(${virtualRow.start}px)`,
-                                      }}
-                                      className={cn(
-                                        'hover:bg-muted/50 flex cursor-pointer items-center border-b px-2 py-2',
-                                        node.isSaved &&
-                                          node.dbId &&
-                                          selectedNodeIds.has(node.dbId) &&
-                                          'bg-primary/5'
-                                      )}
-                                      onClick={
-                                        node.isSaved && node.dbId
-                                          ? () => handleNodeSelect(node.dbId!)
-                                          : undefined
-                                      }
-                                    >
-                                      <TabletNodeRowContent
-                                        mode='virtual'
-                                        node={node}
-                                        isSelected={Boolean(
-                                          node.isSaved &&
-                                            node.dbId &&
-                                            selectedNodeIds.has(node.dbId)
-                                        )}
-                                        onToggleSelect={
-                                          handleToggleNodeCheckbox
-                                        }
-                                        editingNode={editingNode}
-                                        isUpdatingNodeName={isUpdatingNodeName}
-                                        onNameEditStart={handleNameEditStart}
-                                        onNameEditChange={handleNameEditChange}
-                                        onNameEditSubmit={handleNameEditSubmit}
-                                        onNameEditCancel={handleNameEditCancel}
-                                        nodeIdToName={nodeIdToName}
-                                        onUnbindRelayGroup={
-                                          handleUnbindRelayGroup
-                                        }
-                                        hiddenBadge={hiddenBadge(node)}
-                                        onOpenExchange={
-                                          handleOpenExchangeForNode
-                                        }
-                                        addingEmojiForNode={addingEmojiForNode}
-                                        onSetNodeFlag={handleSetNodeFlag}
-                                        onAddSingleNodeEmoji={
-                                          handleAddSingleNodeEmoji
-                                        }
-                                        ipMenuState={ipMenuState}
-                                        onCloseIpMenu={() =>
-                                          setIpMenuState(null)
-                                        }
-                                        resolvingIpFor={resolvingIpFor}
-                                        onResolveIp={handleResolveIp}
-                                        onSelectIp={handleSelectResolvedIp}
-                                        onRestoreTempServer={
-                                          restoreTempNodeServer
-                                        }
-                                        isRestoringServer={
-                                          restoreNodeServerMutation.isPending
-                                        }
-                                        onRestoreSavedServer={
-                                          handleRestoreSavedNodeServer
-                                        }
-                                        tcpingResult={tcpingResult}
-                                        isTcpingLoading={isTcpingLoading}
-                                        onTcping={handleTcping}
-                                        onOpenTagManage={
-                                          handleOpenTagManageForNode
-                                        }
-                                        onEditClashConfig={
-                                          handleEditClashConfig
-                                        }
-                                        onOpenClashDialog={() =>
-                                          setClashDialogOpen(true)
-                                        }
-                                        onCopyUri={handleCopyUri}
-                                        onShowQrCode={handleShowQrCode}
-                                        onOpenTempSub={handleOpenTempSubForNode}
-                                        isDeletingNode={isDeletingNode}
-                                        onDelete={handleDelete}
-                                        onDeleteTemp={handleDeleteTemp}
-                                      />
-                                    </div>
-                                  )
-                                })}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* 桌面端表格视图 - 展开模式 (>=1024px) */}
-                    {isDesktop && renderMode === 'expanded' && (
-                      <div className='rounded-md border'>
-                        <SortableContext
-                          items={paginatedNodes.map((n) => n.id)}
-                          strategy={verticalListSortingStrategy}
-                        >
-                          <Table className='w-full'>
-                            <TableHeader>
-                              <TableRow>
-                                <TableHead
-                                  style={{ width: '36px' }}
-                                ></TableHead>
-                                <TableHead style={{ width: '90px' }}>
-                                  协议
-                                </TableHead>
-                                <TableHead>节点名称</TableHead>
-                                <TableHead style={{ width: '120px' }}>
-                                  标签
-                                </TableHead>
-                                <TableHead
-                                  style={{ width: '280px', maxWidth: '280px' }}
-                                >
-                                  服务器地址
-                                </TableHead>
-                                <TableHead
-                                  style={{ width: '160px' }}
-                                  className='text-center'
-                                >
-                                  配置
-                                </TableHead>
-                                <TableHead
-                                  style={{ width: '80px' }}
-                                  className='text-center'
-                                >
-                                  操作
-                                </TableHead>
-                              </TableRow>
-                            </TableHeader>
-                            <TableBody>
-                              {deferredFilteredNodes.length === 0 ? (
-                                <TableRow>
-                                  <TableCell
-                                    colSpan={7}
-                                    className='text-muted-foreground py-8 text-center'
-                                  >
-                                    没有找到匹配的节点
-                                  </TableCell>
-                                </TableRow>
-                              ) : (
-                                paginatedNodes.map((node) => {
-                                  const nodeKey = node.isSaved
-                                    ? String(node.dbId)
-                                    : node.id
-                                  const tcpingResult = tcpingResults[nodeKey]
-                                  const isTcpingLoading = Boolean(
-                                    tcpingNodeId === nodeKey ||
-                                      tcpingResult?.loading
-                                  )
-                                  return (
-                                    <SortableTableRow
-                                      key={node.id}
-                                      id={node.id}
-                                      isSaved={node.isSaved}
-                                      isBatchDragging={Boolean(
-                                        node.dbId &&
-                                          batchDraggingIds.has(node.dbId)
-                                      )}
-                                      isSelected={
-                                        node.isSaved && node.dbId
-                                          ? selectedNodeIds.has(node.dbId)
-                                          : false
-                                      }
-                                      onClick={
-                                        node.isSaved && node.dbId
-                                          ? (e) => handleRowClick(e, node.dbId)
-                                          : undefined
-                                      }
-                                    >
-                                      <DesktopNodeRowContent
-                                        mode='expanded'
-                                        node={node}
-                                        dragHandle={
-                                          node.isSaved ? (
-                                            <DragHandle id={node.id} />
-                                          ) : null
-                                        }
-                                        isSelected={Boolean(
-                                          node.isSaved &&
-                                            node.dbId &&
-                                            selectedNodeIds.has(node.dbId)
-                                        )}
-                                        onToggleSelect={
-                                          handleToggleNodeCheckbox
-                                        }
-                                        editingNode={editingNode}
-                                        isUpdatingNodeName={isUpdatingNodeName}
-                                        onNameEditStart={handleNameEditStart}
-                                        onNameEditChange={handleNameEditChange}
-                                        onNameEditSubmit={handleNameEditSubmit}
-                                        onNameEditCancel={handleNameEditCancel}
-                                        nodeIdToName={nodeIdToName}
-                                        onUnbindRelayGroup={
-                                          handleUnbindRelayGroup
-                                        }
-                                        hiddenBadge={hiddenBadge(node)}
-                                        onOpenExchange={
-                                          handleOpenExchangeForNode
-                                        }
-                                        addingEmojiForNode={addingEmojiForNode}
-                                        onSetNodeFlag={handleSetNodeFlag}
-                                        onAddSingleNodeEmoji={
-                                          handleAddSingleNodeEmoji
-                                        }
-                                        ipMenuState={ipMenuState}
-                                        onCloseIpMenu={() =>
-                                          setIpMenuState(null)
-                                        }
-                                        resolvingIpFor={resolvingIpFor}
-                                        onResolveIp={handleResolveIp}
-                                        onSelectIp={handleSelectResolvedIp}
-                                        onRestoreTempServer={
-                                          restoreTempNodeServer
-                                        }
-                                        isRestoringServer={
-                                          restoreNodeServerMutation.isPending
-                                        }
-                                        onRestoreSavedServer={
-                                          handleRestoreSavedNodeServer
-                                        }
-                                        tcpingResult={tcpingResult}
-                                        isTcpingLoading={isTcpingLoading}
-                                        onTcping={handleTcping}
-                                        onOpenTagManage={
-                                          handleOpenTagManageForNode
-                                        }
-                                        onEditClashConfig={
-                                          handleEditClashConfig
-                                        }
-                                        onOpenClashDialog={() =>
-                                          setClashDialogOpen(true)
-                                        }
-                                        onCopyUri={handleCopyUri}
-                                        onShowQrCode={handleShowQrCode}
-                                        onOpenTempSub={handleOpenTempSubForNode}
-                                        isDeletingNode={isDeletingNode}
-                                        onDelete={handleDelete}
-                                        onDeleteTemp={handleDeleteTemp}
-                                        clashDialogOpen={clashDialogOpen}
-                                        editingClashConfig={editingClashConfig}
-                                        configFormat={configFormat}
-                                        jsonErrorLines={jsonErrorLines}
-                                        clashConfigError={clashConfigError}
-                                        isSavingClashConfig={
-                                          updateClashConfigMutation.isPending
-                                        }
-                                        onClashDialogOpenChange={
-                                          handleDesktopClashDialogOpenChange
-                                        }
-                                        onConfigFormatChange={
-                                          handleConfigFormatChange
-                                        }
-                                        onClashConfigChange={
-                                          handleClashConfigChange
-                                        }
-                                        onSaveClashConfig={
-                                          handleSaveClashConfig
-                                        }
-                                        onCloseClashDialog={() =>
-                                          setClashDialogOpen(false)
-                                        }
-                                      />
-                                    </SortableTableRow>
-                                  )
-                                })
-                              )}
-                            </TableBody>
-                          </Table>
-                        </SortableContext>
-                      </div>
-                    )}
-
-                    {/* 桌面端表格视图 - 虚拟滚动模式 (>=1024px) */}
-                    {isDesktop && renderMode === 'virtual' && (
-                      <div className='rounded-md border'>
-                        <Table className='w-full'>
-                          <TableHeader>
-                            <TableRow>
-                              <TableHead style={{ width: '36px' }}></TableHead>
-                              <TableHead style={{ width: '90px' }}>
-                                协议
-                              </TableHead>
-                              <TableHead>节点名称</TableHead>
-                              <TableHead style={{ width: '120px' }}>
-                                标签
-                              </TableHead>
-                              <TableHead
-                                style={{ width: '280px', maxWidth: '280px' }}
-                              >
-                                服务器地址
-                              </TableHead>
-                              <TableHead
-                                style={{ width: '132px' }}
-                                className='text-center'
-                              >
-                                配置
-                              </TableHead>
-                              <TableHead
-                                style={{ width: '80px' }}
-                                className='text-center'
-                              >
-                                操作
-                              </TableHead>
-                            </TableRow>
-                          </TableHeader>
-                        </Table>
-                        <div
-                          ref={tableVirtualListRef}
-                          className='overflow-auto'
-                          style={{
-                            height: 'calc(100vh - 420px)',
-                            minHeight: '400px',
-                            contain: 'strict',
-                            willChange: 'transform',
-                          }}
-                        >
-                          {deferredFilteredNodes.length === 0 ? (
-                            <div className='text-muted-foreground py-8 text-center'>
-                              没有找到匹配的节点
-                            </div>
-                          ) : (
-                            <div
-                              style={{
-                                height: `${tableVirtualizer.getTotalSize()}px`,
-                                position: 'relative',
-                                contain: 'content',
-                              }}
-                            >
-                              {tableVirtualizer
-                                .getVirtualItems()
-                                .map((virtualRow) => {
-                                  const node = paginatedNodes[virtualRow.index]
-                                  if (!node) return null
-                                  const nodeKey = node.isSaved
-                                    ? String(node.dbId)
-                                    : node.id
-                                  const tcpingResult = tcpingResults[nodeKey]
-                                  const isTcpingLoading = Boolean(
-                                    tcpingNodeId === nodeKey ||
-                                      tcpingResult?.loading
-                                  )
-                                  return (
-                                    <div
-                                      key={node.id}
-                                      data-index={virtualRow.index}
-                                      ref={tableVirtualizer.measureElement}
-                                      style={{
-                                        position: 'absolute',
-                                        top: 0,
-                                        left: 0,
-                                        width: '100%',
-                                        transform: `translateY(${virtualRow.start}px)`,
-                                      }}
-                                      className={cn(
-                                        'hover:bg-muted/50 flex cursor-pointer items-center border-b px-2 py-2',
-                                        node.isSaved &&
-                                          node.dbId &&
-                                          selectedNodeIds.has(node.dbId) &&
-                                          'bg-primary/5'
-                                      )}
-                                      onClick={
-                                        node.isSaved && node.dbId
-                                          ? () => handleNodeSelect(node.dbId!)
-                                          : undefined
-                                      }
-                                    >
-                                      <DesktopNodeRowContent
-                                        mode='virtual'
-                                        node={node}
-                                        isSelected={Boolean(
-                                          node.isSaved &&
-                                            node.dbId &&
-                                            selectedNodeIds.has(node.dbId)
-                                        )}
-                                        onToggleSelect={
-                                          handleToggleNodeCheckbox
-                                        }
-                                        editingNode={editingNode}
-                                        isUpdatingNodeName={isUpdatingNodeName}
-                                        onNameEditStart={handleNameEditStart}
-                                        onNameEditChange={handleNameEditChange}
-                                        onNameEditSubmit={handleNameEditSubmit}
-                                        onNameEditCancel={handleNameEditCancel}
-                                        nodeIdToName={nodeIdToName}
-                                        onUnbindRelayGroup={
-                                          handleUnbindRelayGroup
-                                        }
-                                        hiddenBadge={hiddenBadge(node)}
-                                        onOpenExchange={
-                                          handleOpenExchangeForNode
-                                        }
-                                        addingEmojiForNode={addingEmojiForNode}
-                                        onSetNodeFlag={handleSetNodeFlag}
-                                        onAddSingleNodeEmoji={
-                                          handleAddSingleNodeEmoji
-                                        }
-                                        ipMenuState={ipMenuState}
-                                        onCloseIpMenu={() =>
-                                          setIpMenuState(null)
-                                        }
-                                        resolvingIpFor={resolvingIpFor}
-                                        onResolveIp={handleResolveIp}
-                                        onSelectIp={handleSelectResolvedIp}
-                                        onRestoreTempServer={
-                                          restoreTempNodeServer
-                                        }
-                                        isRestoringServer={
-                                          restoreNodeServerMutation.isPending
-                                        }
-                                        onRestoreSavedServer={
-                                          handleRestoreSavedNodeServer
-                                        }
-                                        tcpingResult={tcpingResult}
-                                        isTcpingLoading={isTcpingLoading}
-                                        onTcping={handleTcping}
-                                        onOpenTagManage={
-                                          handleOpenTagManageForNode
-                                        }
-                                        onEditClashConfig={
-                                          handleEditClashConfig
-                                        }
-                                        onOpenClashDialog={() =>
-                                          setClashDialogOpen(true)
-                                        }
-                                        onCopyUri={handleCopyUri}
-                                        onShowQrCode={handleShowQrCode}
-                                        onOpenTempSub={handleOpenTempSubForNode}
-                                        isDeletingNode={isDeletingNode}
-                                        onDelete={handleDelete}
-                                        onDeleteTemp={handleDeleteTemp}
-                                      />
-                                    </div>
-                                  )
-                                })}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    )}
-
-                    {createPortal(
-                      <DragOverlay dropAnimation={null}>
-                        {activeId && (
-                          <DragOverlayContent
-                            nodes={dragOverlayNodes}
-                            protocolColors={PROTOCOL_COLORS}
-                          />
-                        )}
-                      </DragOverlay>,
-                      document.body
-                    )}
-                  </DndContext>
-
-                  <NodeListPagination
-                    position='bottom'
-                    total={totalFilteredNodes}
-                    page={nodePage}
-                    pageSize={nodePageSize}
-                    totalPages={totalNodePages}
-                    onPageChange={setNodePage}
-                    onPageSizeChange={(size) => {
-                      setNodePageSize(size)
-                      setNodePage(1)
-                    }}
-                  />
-                </div>
-              </CardContent>
-            </Card>
-          )}
-        </section>
+        <NodeTable
+          nodes={paginatedNodes}
+          totalFilteredNodes={filteredNodes.length}
+          selectedNodeIds={selectedNodeIds}
+          activeInspectNodeId={inspectNodeId}
+          hiddenNodeIds={hiddenNodeIds}
+          showHiddenNodes={showHiddenNodes}
+          nodeIdToName={nodeIdToName}
+          tcpingResults={tcpingResults}
+          resolvingIpFor={resolvingIpFor}
+          addingRegionEmojiFor={addingRegionEmojiFor}
+          editingNode={editingNode}
+          isUpdatingNodeName={updateNodeNameMutation.isPending}
+          isDeletingNode={deleteMutation.isPending}
+          activeDragId={activeDragId}
+          dragOverlayNodes={dragOverlayNodes}
+          page={page}
+          pageSize={pageSize}
+          totalPages={totalPages}
+          onPageChange={setPage}
+          onPageSizeChange={(size) => {
+            setPageSize(size)
+            setPage(1)
+          }}
+          onDragStart={handleDragStart}
+          onDragEnd={handleDragEnd}
+          onDragCancel={() => setActiveDragId(null)}
+          onToggleSelect={(dbId, checked) => {
+            setSelectedNodeIds((prev) => {
+              const next = new Set(prev)
+              if (checked) next.add(dbId)
+              else next.delete(dbId)
+              return next
+            })
+          }}
+          onToggleSelectAllPage={(checked) => {
+            setSelectedNodeIds((prev) => {
+              const next = new Set(prev)
+              for (const n of paginatedNodes) {
+                if (!n.isSaved || n.dbId === undefined) continue
+                if (checked) next.add(n.dbId)
+                else next.delete(n.dbId)
+              }
+              return next
+            })
+          }}
+          onInspectNode={(node) => setInspectNodeId(node.id)}
+          onTcping={(node) => void handleTcping(node)}
+          onCopyUri={(dbNode) => void handleCopyUri(dbNode)}
+          onShowQrCode={handleShowQrCode}
+          onOpenTempSub={(dbId) => {
+            setTempSubSingleNodeId(dbId)
+            setTempSubUrl('')
+            setTempSubOpen(true)
+          }}
+          onOpenTagManage={(dbId) => setTagManageNodeId(dbId)}
+          onOpenExchange={(dbNode) => setExchangeSourceNode(dbNode)}
+          onUnbindRelayGroup={(nodeId) =>
+            unbindRelayGroupMutation.mutate(nodeId)
+          }
+          onResolveIp={(node) => void handleResolveIp(node)}
+          onRestoreServer={(node) => {
+            if (node.dbId) restoreNodeServerMutation.mutate(node.dbId)
+          }}
+          onAddSingleRegionEmoji={(node) =>
+            void handleAddSingleRegionEmoji(node)
+          }
+          onNameEditStart={(node) =>
+            setEditingNode({ id: node.id, value: node.name })
+          }
+          onNameEditChange={(value) =>
+            setEditingNode((prev) => (prev ? { ...prev, value } : prev))
+          }
+          onNameEditSubmit={(node) => {
+            if (!editingNode) return
+            const trimmed = editingNode.value.trim()
+            if (!trimmed) {
+              toast.error('节点名称不能为空')
+              return
+            }
+            if (trimmed === node.name) {
+              setEditingNode(null)
+              return
+            }
+            if (node.dbId !== undefined) {
+              updateNodeNameMutation.mutate({ id: node.dbId, name: trimmed })
+            }
+          }}
+          onNameEditCancel={() => setEditingNode(null)}
+          onDelete={(dbId) => {
+            if (dbId !== undefined) deleteMutation.mutate(dbId)
+          }}
+          onDeleteTemp={() => {}}
+        />
       </main>
 
-      {/* Clash 配置对话框 - 独立于表格，供移动端和平板端使用 */}
-      <Dialog
-        open={clashDialogOpen && editingClashConfig !== null}
-        onOpenChange={(open) => {
-          setClashDialogOpen(open)
-          if (!open) {
-            setTimeout(() => {
-              setEditingClashConfig(null)
-              setClashConfigError('')
-              setJsonErrorLines([])
-            }, 150)
-          }
+      {/* Floating Contextual Bulk Action Bar */}
+      <NodeBulkActionBar
+        selectedCount={selectedNodeIds.size}
+        realityCandidateCount={realityCandidates.length}
+        batchTcpingLoading={batchTcpingLoading}
+        addingRegionEmoji={addingRegionEmoji}
+        disablingSkipCert={batchDisableSkipCertMutation.isPending}
+        onClearSelection={() => setSelectedNodeIds(new Set())}
+        onBatchTcping={() => void handleBatchTcping()}
+        onOpenBatchTags={() => setBatchTagOpen(true)}
+        onAddRegionEmoji={() => void handleBatchAddRegionEmoji()}
+        onOpenBatchRename={() => {
+          const selected = displayNodes.filter(
+            (n) => n.dbId && selectedNodeIds.has(n.dbId)
+          )
+          setBatchRenameInitialText(selected.map((n) => n.name).join('\n'))
+          setBatchRenameOpen(true)
         }}
-      >
-        <DialogContent className='flex max-h-[80vh] max-w-4xl flex-col sm:max-w-4xl'>
-          <DialogHeader>
-            <DialogTitle>
-              Clash 配置详情
-              {editingClashConfig?.nodeId === -1 ? '（仅查看）' : ''}
-            </DialogTitle>
-            <DialogDescription>
-              {editingClashConfig?.nodeId === -1 && '保存节点后可编辑配置'}
-            </DialogDescription>
-          </DialogHeader>
-          <div className='mt-4 flex min-h-0 flex-1 flex-col gap-3'>
-            <div className='flex gap-1'>
-              <Button
-                variant={configFormat === 'json' ? 'default' : 'outline'}
-                size='sm'
-                className='h-7 px-3 text-xs'
-                onClick={() => handleConfigFormatChange('json')}
-              >
-                JSON
-              </Button>
-              <Button
-                variant={configFormat === 'yaml' ? 'default' : 'outline'}
-                size='sm'
-                className='h-7 px-3 text-xs'
-                onClick={() => handleConfigFormatChange('yaml')}
-              >
-                YAML
-              </Button>
-            </div>
-            <div className='bg-muted flex flex-1 overflow-hidden rounded border'>
-              {/* 行号列 */}
-              <div className='bg-muted-foreground/10 text-muted-foreground flex flex-col px-2 py-3 text-right font-mono text-xs select-none'>
-                {editingClashConfig?.config.split('\n').map((_, i) => {
-                  const lineNum = i + 1
-                  const isErrorLine = jsonErrorLines.includes(lineNum)
-                  return (
-                    <div
-                      key={i}
-                      className={`h-5 leading-5 ${isErrorLine ? 'bg-destructive/20 text-destructive font-bold' : ''}`}
-                    >
-                      {lineNum}
-                    </div>
-                  )
-                })}
-              </div>
-              {/* 文本编辑区 */}
-              <Textarea
-                value={editingClashConfig?.config || ''}
-                onChange={(e) => handleClashConfigChange(e.target.value)}
-                className='min-h-[400px] flex-1 resize-none rounded-none border-0 font-mono text-xs leading-5 focus-visible:ring-0'
-                placeholder={
-                  configFormat === 'yaml'
-                    ? '输入 YAML 配置...'
-                    : '输入 JSON 配置...'
-                }
-                readOnly={editingClashConfig?.nodeId === -1}
-              />
-            </div>
-            {clashConfigError && (
-              <div className='text-destructive bg-destructive/10 rounded p-2 text-xs'>
-                {clashConfigError}
-              </div>
-            )}
-            <div className='flex justify-end gap-2'>
-              <Button
-                variant='outline'
-                size='sm'
-                onClick={() => setClashDialogOpen(false)}
-              >
-                {editingClashConfig?.nodeId === -1 ? '关闭' : '取消'}
-              </Button>
-              {editingClashConfig?.nodeId !== -1 && (
-                <Button
-                  size='sm'
-                  onClick={handleSaveClashConfig}
-                  disabled={
-                    !!clashConfigError || updateClashConfigMutation.isPending
-                  }
-                >
-                  {updateClashConfigMutation.isPending ? '保存中...' : '保存'}
-                </Button>
-              )}
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
+        onOpenBatchTempSub={() => {
+          setTempSubSingleNodeId(null)
+          setTempSubUrl('')
+          setTempSubOpen(true)
+        }}
+        onBatchDisableSkipCert={() =>
+          batchDisableSkipCertMutation.mutate(Array.from(selectedNodeIds))
+        }
+        onOpenRealityOptions={() => {
+          if (realityCandidates.length === 0) {
+            toast.info('选中的节点里没有 VLESS REALITY 节点')
+            return
+          }
+          setRealityOpen(true)
+        }}
+        onMoveSelected={handleMoveSelected}
+        onBatchDelete={handleBatchDelete}
+      />
 
-      {/* Clash 配置草稿恢复对话框 */}
-      <AlertDialog
-        open={isClashDraftRecoveryOpen}
-        onOpenChange={setIsClashDraftRecoveryOpen}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>恢复本地缓存</AlertDialogTitle>
-            <AlertDialogDescription>
-              检测到未保存的本地缓存，是否恢复？
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel onClick={handleDiscardClashDraft}>
-              放弃
-            </AlertDialogCancel>
-            <AlertDialogAction onClick={handleRecoverClashDraft}>
-              恢复
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      <NodeQrCodeDialog node={qrNode} onClose={() => setQrNode(null)} />
-
-      {/* URI 手动复制对话框 */}
-      <Dialog open={uriDialogOpen} onOpenChange={setUriDialogOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>手动复制 URI</DialogTitle>
-            <DialogDescription>
-              自动复制失败，请手动复制下方的 URI
-            </DialogDescription>
-          </DialogHeader>
-          <div className='space-y-4 py-4'>
-            <div className='bg-muted rounded-md p-3'>
-              <code className='text-xs break-all'>{uriContent}</code>
-            </div>
-            <div className='flex justify-end gap-2'>
-              <Button variant='outline' onClick={() => setUriDialogOpen(false)}>
-                关闭
-              </Button>
-              <Button
-                onClick={() => {
-                  navigator.clipboard
-                    .writeText(uriContent)
-                    .then(() => {
-                      toast.success('URI 已复制到剪贴板')
-                      setUriDialogOpen(false)
-                    })
-                    .catch(() => {
-                      toast.error('复制失败，请手动选择文本复制')
-                    })
-                }}
-              >
-                再试一次
-              </Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
-
-      {/* 节点交换对话框 */}
-      <Dialog
-        open={exchangeDialogOpen}
+      {/* Right Slide-Over sing-box 1.14 Sheet Inspector */}
+      <NodeInspectorSheet
+        node={inspectedNode}
+        open={Boolean(inspectedNode)}
         onOpenChange={(open) => {
-          setExchangeDialogOpen(open)
-          if (!open) {
-            setExchangeFilterText('')
-            setRelayGroupMode(false)
-            setRelayGroupName('')
-            setRelayGroupSelectedIds(new Set())
-          } else if (
-            sourceNodeForExchange?.relay_group_name &&
-            sourceNodeForExchange?.relay_group_node_ids?.length
-          ) {
-            setRelayGroupMode(true)
-            setRelayGroupName(sourceNodeForExchange.relay_group_name)
-            setRelayGroupSelectedIds(
-              new Set(sourceNodeForExchange.relay_group_node_ids)
+          if (!open) setInspectNodeId(null)
+        }}
+        isSaving={updateConfigMutation.isPending}
+        tcpingResult={
+          inspectedNode?.dbId
+            ? tcpingResults[String(inspectedNode.dbId)]
+            : undefined
+        }
+        onSave={({ node, singboxConfig, resourceKind }) => {
+          if (!node.dbId) return
+          updateConfigMutation.mutate({
+            nodeId: node.dbId,
+            singboxConfig,
+            resourceKind,
+          })
+        }}
+        onTcping={(node) => void handleTcping(node)}
+        onCopyUri={(dbNode) => void handleCopyUri(dbNode)}
+        onShowQrCode={handleShowQrCode}
+        onOpenTempSub={(dbId) => {
+          setTempSubSingleNodeId(dbId)
+          setTempSubUrl('')
+          setTempSubOpen(true)
+        }}
+      />
+
+      {/* sing-box JSON / URI / Subscription Import Modal */}
+      <SingboxImportDialog
+        open={importDialogOpen}
+        onOpenChange={setImportDialogOpen}
+        existingTags={allUniqueTags}
+        isSaving={batchCreateMutation.isPending}
+        isFetchingSubscription={fetchSubscriptionMutation.isPending}
+        onImportNodes={(nodes, tag) =>
+          batchCreateMutation.mutate({ nodes, tag })
+        }
+        onFetchSubscription={(params) =>
+          fetchSubscriptionMutation.mutate(params)
+        }
+      />
+
+      {/* Secondary Dialogs */}
+      <NodeSecondaryDialogs
+        tagManageNode={tagManageNode}
+        allUniqueTags={allUniqueTags}
+        isUpdatingTags={updateNodeTagsMutation.isPending}
+        onCloseTagManage={() => setTagManageNodeId(null)}
+        onSaveSingleNodeTags={(nodeId, tags) =>
+          updateNodeTagsMutation.mutate({ nodeId, tags })
+        }
+        batchTagOpen={batchTagOpen}
+        selectedCount={selectedNodeIds.size}
+        isBatchUpdatingTags={batchUpdateTagMutation.isPending}
+        onBatchTagOpenChange={setBatchTagOpen}
+        onSaveBatchTags={(tag, mode) =>
+          batchUpdateTagMutation.mutate({ tag, mode })
+        }
+        batchRenameOpen={batchRenameOpen}
+        batchRenameInitialText={batchRenameInitialText}
+        isBatchRenaming={batchRenameMutation.isPending}
+        onBatchRenameOpenChange={setBatchRenameOpen}
+        onSubmitBatchRename={(names) => {
+          const selected = displayNodes.filter(
+            (n) => n.dbId && selectedNodeIds.has(n.dbId)
+          )
+          if (names.length !== selected.length) {
+            toast.error(
+              `名称行数 (${names.length}) 与选中节点数 (${selected.length}) 不一致`
             )
+            return
+          }
+          batchRenameMutation.mutate(
+            selected.map((n, i) => ({ node_id: n.dbId!, new_name: names[i] }))
+          )
+        }}
+        realityOpen={realityOpen}
+        realityCandidateCount={realityCandidates.length}
+        isUpdatingReality={updateRealityOptionsMutation.isPending}
+        onRealityOpenChange={setRealityOpen}
+        onSubmitRealityOptions={(mlkemEnabled) =>
+          updateRealityOptionsMutation.mutate(mlkemEnabled)
+        }
+        tempSubOpen={tempSubOpen}
+        tempSubNodeCount={
+          tempSubSingleNodeId !== null ? 1 : selectedNodeIds.size
+        }
+        tempSubUrl={tempSubUrl}
+        isCreatingTempSub={tempSubGenerating}
+        onTempSubOpenChange={setTempSubOpen}
+        onCreateTempSub={(expireSeconds, maxAccess) =>
+          void handleCreateTempSub(expireSeconds, maxAccess)
+        }
+        exchangeSourceNode={exchangeSourceNode}
+        savedNodes={savedNodes}
+        isCreatingRelay={createRelayNodeMutation.isPending}
+        onCloseExchange={() => setExchangeSourceNode(null)}
+        onCreateRelayNode={(sourceNode, targetId) => {
+          const targetNode = savedNodes.find((n) => n.id === targetId)
+          if (!targetNode) return
+          createRelayNodeMutation.mutate({ sourceNode, targetNode })
+        }}
+        ipMenuState={ipMenuState}
+        onCloseIpMenu={() => setIpMenuState(null)}
+        onSelectIp={(nodeId, ip) => {
+          const numericId = Number(nodeId)
+          if (Number.isFinite(numericId)) {
+            updateNodeServerMutation.mutate({ nodeId: numericId, server: ip })
           }
         }}
-      >
-        <DialogContent className='flex max-h-[80vh] max-w-2xl flex-col'>
-          <DialogHeader>
-            <DialogTitle>
-              <Twemoji>{sourceNodeForExchange?.node_name ?? ''}</Twemoji>
-            </DialogTitle>
-            <DialogDescription>
-              {relayGroupMode
-                ? '多选节点组成中转代理组'
-                : '选择目标节点创建链式代理'}
-            </DialogDescription>
-          </DialogHeader>
-          <div className='flex shrink-0 border-b'>
-            <button
-              className={`flex-1 py-1.5 text-center text-sm font-medium transition-colors ${!relayGroupMode ? 'border-primary text-primary border-b-2' : 'text-muted-foreground hover:text-foreground'}`}
-              onClick={() => {
-                if (relayGroupMode) {
-                  setRelayGroupMode(false)
-                  setRelayGroupSelectedIds(new Set())
-                }
-              }}
-            >
-              链式代理
-            </button>
-            <button
-              className={`flex-1 py-1.5 text-center text-sm font-medium transition-colors ${relayGroupMode ? 'border-primary text-primary border-b-2' : 'text-muted-foreground hover:text-foreground'}`}
-              onClick={() => {
-                if (!relayGroupMode) {
-                  setRelayGroupMode(true)
-                  if (!relayGroupName) {
-                    setRelayGroupName(
-                      `${sourceNodeForExchange?.node_name ?? ''}中转`
-                    )
-                  }
-                }
-              }}
-            >
-              中转组
-            </button>
-          </div>
-          {relayGroupMode && (
-            <div className='shrink-0 space-y-2'>
-              {(() => {
-                const existingGroups = new Map<string, number[]>()
-                for (const n of savedNodes) {
-                  if (
-                    n.relay_group_name &&
-                    n.relay_group_node_ids?.length &&
-                    n.id !== sourceNodeForExchange?.id
-                  ) {
-                    if (!existingGroups.has(n.relay_group_name)) {
-                      existingGroups.set(
-                        n.relay_group_name,
-                        n.relay_group_node_ids
-                      )
-                    }
-                  }
-                }
-                return existingGroups.size > 0 ? (
-                  <div className='flex flex-wrap gap-1'>
-                    <span className='text-muted-foreground text-xs leading-6'>
-                      已有中转组:
-                    </span>
-                    {Array.from(existingGroups.entries()).map(([name, ids]) => (
-                      <Button
-                        key={name}
-                        variant={
-                          relayGroupName === name ? 'default' : 'outline'
-                        }
-                        size='sm'
-                        className='h-6 px-2 text-xs'
-                        onClick={() => {
-                          setRelayGroupName(name)
-                          setRelayGroupSelectedIds(new Set(ids))
-                        }}
-                      >
-                        {name} ({ids.length})
-                      </Button>
-                    ))}
-                  </div>
-                ) : null
-              })()}
-              <Input
-                placeholder='中转组名称'
-                value={relayGroupName}
-                onChange={(e) => setRelayGroupName(e.target.value)}
-                className='text-sm'
-              />
-            </div>
-          )}
-          <div className='shrink-0 space-y-2'>
-            <Input
-              placeholder='搜索节点名称、协议或标签...'
-              value={exchangeFilterText}
-              onChange={(e) => setExchangeFilterText(e.target.value)}
-              className='text-sm'
-            />
-            <p className='text-muted-foreground text-xs'>
-              自动排除链式代理节点
-            </p>
-          </div>
-          <div className='min-h-0 overflow-y-auto py-2'>
-            {(() => {
-              const filteredNodes = savedNodes
-                .filter((node) => node.id !== sourceNodeForExchange?.id)
-                .filter((node) => !node.protocol.includes('⇋'))
-                .filter((node) => {
-                  if (!exchangeFilterText.trim()) return true
-                  const searchText = exchangeFilterText.toLowerCase()
-                  return (
-                    node.node_name.toLowerCase().includes(searchText) ||
-                    node.protocol.toLowerCase().includes(searchText) ||
-                    node.tags?.some((t) =>
-                      t.toLowerCase().includes(searchText)
-                    ) ||
-                    (node.tag && node.tag.toLowerCase().includes(searchText))
-                  )
-                })
+        uriDialogText={uriDialogText}
+        onCloseUriDialog={() => setUriDialogText(null)}
+        clearAllOpen={clearAllOpen}
+        totalSavedCount={savedNodes.length}
+        isClearingAll={clearAllMutation.isPending}
+        onClearAllOpenChange={setClearAllOpen}
+        onConfirmClearAll={() => clearAllMutation.mutate()}
+      />
 
-              return filteredNodes.length > 0 ? (
-                <div className='space-y-2'>
-                  {filteredNodes.map((node) => (
-                    <Button
-                      key={node.id}
-                      variant={
-                        relayGroupMode && relayGroupSelectedIds.has(node.id)
-                          ? 'default'
-                          : 'outline'
-                      }
-                      className='h-auto w-full justify-start py-3 text-left'
-                      onClick={() => {
-                        if (relayGroupMode) {
-                          setRelayGroupSelectedIds((prev) => {
-                            const next = new Set(prev)
-                            if (next.has(node.id)) {
-                              next.delete(node.id)
-                            } else {
-                              next.add(node.id)
-                            }
-                            return next
-                          })
-                        } else if (sourceNodeForExchange) {
-                          createRelayNodeMutation.mutate({
-                            sourceNode: sourceNodeForExchange,
-                            targetNode: node,
-                          })
-                        }
-                      }}
-                      disabled={
-                        !relayGroupMode && createRelayNodeMutation.isPending
-                      }
-                    >
-                      <div className='flex w-full flex-col items-start gap-2'>
-                        <div className='flex w-full flex-wrap items-center gap-2'>
-                          {relayGroupMode && (
-                            <span
-                              className={`flex size-4 shrink-0 items-center justify-center rounded-sm border ${relayGroupSelectedIds.has(node.id) ? 'bg-primary border-primary text-primary-foreground' : 'border-muted-foreground'}`}
-                            >
-                              {relayGroupSelectedIds.has(node.id) && '✓'}
-                            </span>
-                          )}
-                          <span className='font-medium'>
-                            <Twemoji>{node.node_name}</Twemoji>
-                          </span>
-                          <span className='text-muted-foreground text-xs'>
-                            {node.protocol} - {node.original_server}
-                          </span>
-                        </div>
-                        {(node.tags?.length
-                          ? node.tags
-                          : node.tag
-                            ? [node.tag]
-                            : []
-                        ).map((t) => (
-                          <Badge
-                            key={t}
-                            variant='secondary'
-                            className='text-xs'
-                          >
-                            {t}
-                          </Badge>
-                        ))}
-                      </div>
-                    </Button>
-                  ))}
-                </div>
-              ) : (
-                <div className='text-muted-foreground py-8 text-center text-sm'>
-                  {exchangeFilterText.trim()
-                    ? '未找到匹配的节点'
-                    : '暂无可用的节点'}
-                </div>
-              )
-            })()}
-          </div>
-          {relayGroupMode && (
-            <div className='shrink-0 border-t pt-2'>
-              <Button
-                className='w-full'
-                disabled={
-                  relayGroupSelectedIds.size === 0 ||
-                  !relayGroupName.trim() ||
-                  createRelayGroupMutation.isPending
-                }
-                onClick={() => {
-                  if (sourceNodeForExchange) {
-                    createRelayGroupMutation.mutate({
-                      sourceNode: sourceNodeForExchange,
-                      groupName: relayGroupName.trim(),
-                      nodeIds: Array.from(relayGroupSelectedIds),
-                    })
-                  }
-                }}
-              >
-                {createRelayGroupMutation.isPending
-                  ? '创建中...'
-                  : `确认创建中转组 (${relayGroupSelectedIds.size})`}
-              </Button>
-            </div>
-          )}
-        </DialogContent>
-      </Dialog>
-
-      {/* 单节点标签管理对话框 */}
-      <Dialog
-        open={tagManageDialogOpen}
-        onOpenChange={(open) => {
-          setTagManageDialogOpen(open)
-          if (!open) {
-            setTagManageInput('')
-            setTagManageSelectedTag(null)
-            setTagManageNodeId(null)
-          }
-        }}
-      >
-        <DialogContent className='max-w-sm'>
-          <DialogHeader>
-            <DialogTitle>管理标签</DialogTitle>
-            <DialogDescription>点击标签可编辑，或添加新标签</DialogDescription>
-          </DialogHeader>
-          <div className='space-y-4 py-4'>
-            {(() => {
-              const node = tagManageNodeId
-                ? savedNodes.find((n) => n.id === tagManageNodeId)
-                : null
-              const nodeTags = node?.tags?.length
-                ? node.tags
-                : node?.tag
-                  ? [node.tag]
-                  : []
-              return (
-                <>
-                  <div className='flex flex-wrap gap-2'>
-                    {nodeTags.map((tag) => (
-                      <Badge
-                        key={tag}
-                        variant={
-                          tagManageSelectedTag === tag ? 'default' : 'outline'
-                        }
-                        className='cursor-pointer transition-colors'
-                        onClick={() => {
-                          setTagManageSelectedTag(tag)
-                          setTagManageInput(tag)
-                        }}
-                      >
-                        {tag}
-                      </Badge>
-                    ))}
-                    {nodeTags.length === 0 && (
-                      <span className='text-muted-foreground text-sm'>
-                        暂无标签
-                      </span>
-                    )}
-                  </div>
-                  <Input
-                    placeholder='输入标签名称'
-                    value={tagManageInput}
-                    onChange={(e) => setTagManageInput(e.target.value)}
-                  />
-                  <div className='flex justify-end gap-2'>
-                    {tagManageSelectedTag && (
-                      <>
-                        <Button
-                          variant='destructive'
-                          size='sm'
-                          disabled={updateNodeTagsMutation.isPending}
-                          onClick={() => {
-                            if (!tagManageNodeId) return
-                            const newTags = nodeTags.filter(
-                              (t) => t !== tagManageSelectedTag
-                            )
-                            updateNodeTagsMutation.mutate({
-                              nodeId: tagManageNodeId,
-                              tags: newTags.length > 0 ? newTags : ['手动输入'],
-                            })
-                          }}
-                        >
-                          删除
-                        </Button>
-                        <Button
-                          size='sm'
-                          disabled={
-                            updateNodeTagsMutation.isPending ||
-                            !tagManageInput.trim() ||
-                            tagManageInput.trim() === tagManageSelectedTag
-                          }
-                          onClick={() => {
-                            if (!tagManageNodeId) return
-                            const newTags = nodeTags.map((t) =>
-                              t === tagManageSelectedTag
-                                ? tagManageInput.trim()
-                                : t
-                            )
-                            updateNodeTagsMutation.mutate({
-                              nodeId: tagManageNodeId,
-                              tags: newTags,
-                            })
-                          }}
-                        >
-                          保存
-                        </Button>
-                      </>
-                    )}
-                    <Button
-                      size='sm'
-                      variant='outline'
-                      disabled={
-                        updateNodeTagsMutation.isPending ||
-                        !tagManageInput.trim() ||
-                        nodeTags.includes(tagManageInput.trim())
-                      }
-                      onClick={() => {
-                        if (!tagManageNodeId) return
-                        updateNodeTagsMutation.mutate({
-                          nodeId: tagManageNodeId,
-                          tags: [...nodeTags, tagManageInput.trim()],
-                        })
-                      }}
-                    >
-                      添加
-                    </Button>
-                  </div>
-                </>
-              )
-            })()}
-          </div>
-        </DialogContent>
-      </Dialog>
-
-      {/* 批量管理标签对话框 */}
-      <Dialog
-        open={batchTagDialogOpen}
-        onOpenChange={(open) => {
-          setBatchTagDialogOpen(open)
-          if (!open) {
-            setBatchTagInput('')
-            setBatchTagSelectedTag(null)
-            setBatchTagMode('add')
-          }
-        }}
-      >
-        <DialogContent className='max-w-md'>
-          <DialogHeader>
-            <DialogTitle>批量管理标签</DialogTitle>
-            <DialogDescription>
-              为选中的 {selectedNodeIds.size} 个节点管理标签
-            </DialogDescription>
-          </DialogHeader>
-          <div className='space-y-4 py-4'>
-            {/* 操作模式选择 */}
-            <div className='flex gap-2'>
-              {(['add', 'rename', 'delete'] as const).map((mode) => (
-                <Button
-                  key={mode}
-                  variant={batchTagMode === mode ? 'default' : 'outline'}
-                  size='sm'
-                  onClick={() => {
-                    setBatchTagMode(mode)
-                    setBatchTagSelectedTag(null)
-                    setBatchTagInput('')
-                  }}
-                >
-                  {mode === 'add'
-                    ? '添加标签'
-                    : mode === 'rename'
-                      ? '修改标签'
-                      : '删除标签'}
-                </Button>
-              ))}
-            </div>
-
-            {/* 修改/删除模式：显示选中节点的已有标签 */}
-            {batchTagMode !== 'add' &&
-              (() => {
-                const tags = new Set<string>()
-                for (const id of selectedNodeIds) {
-                  const node = savedNodes.find((n) => n.id === id)
-                  ;(node?.tags?.length
-                    ? node.tags
-                    : node?.tag
-                      ? [node.tag]
-                      : []
-                  ).forEach((t) => tags.add(t))
-                }
-                const batchTags = [...tags].sort()
-                return batchTags.length > 0 ? (
-                  <div className='space-y-2'>
-                    <Label className='text-sm font-medium'>
-                      选择要{batchTagMode === 'rename' ? '修改' : '删除'}的标签
-                    </Label>
-                    <div className='flex flex-wrap gap-2'>
-                      {batchTags.map((tag) => (
-                        <Badge
-                          key={tag}
-                          variant={
-                            batchTagSelectedTag === tag ? 'default' : 'outline'
-                          }
-                          className='cursor-pointer transition-colors'
-                          onClick={() => {
-                            setBatchTagSelectedTag(tag)
-                            if (batchTagMode === 'rename') setBatchTagInput(tag)
-                            if (batchTagMode === 'delete') setBatchTagInput(tag)
-                          }}
-                        >
-                          {tag}
-                        </Badge>
-                      ))}
-                    </div>
-                  </div>
-                ) : (
-                  <p className='text-muted-foreground text-sm'>
-                    选中节点暂无标签
-                  </p>
-                )
-              })()}
-
-            {/* 添加/修改模式：输入框 */}
-            {batchTagMode !== 'delete' && (
-              <div className='space-y-2'>
-                <Label className='text-sm font-medium'>
-                  {batchTagMode === 'add' ? '新标签名称' : '新标签名称'}
-                </Label>
-                <Input
-                  placeholder={
-                    batchTagMode === 'add' ? '输入新标签' : '输入新标签名'
-                  }
-                  value={batchTagInput}
-                  onChange={(e) => setBatchTagInput(e.target.value)}
-                />
-              </div>
-            )}
-
-            {/* 添加模式：快速选择 */}
-            {batchTagMode === 'add' && allUniqueTags.length > 0 && (
-              <div className='space-y-2'>
-                <Label className='text-sm font-medium'>快速选择</Label>
-                <div className='flex flex-wrap gap-2'>
-                  {allUniqueTags.map((tag) => (
-                    <Badge
-                      key={tag}
-                      variant='outline'
-                      className='hover:bg-primary hover:text-primary-foreground cursor-pointer transition-colors'
-                      onClick={() => setBatchTagInput(tag)}
-                    >
-                      {tag}
-                    </Badge>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* 操作按钮 */}
-            <div className='flex justify-end gap-2 pt-2'>
-              <Button
-                variant='outline'
-                onClick={() => setBatchTagDialogOpen(false)}
-                disabled={batchUpdateTagMutation.isPending}
-              >
-                取消
-              </Button>
-              <Button
-                variant={batchTagMode === 'delete' ? 'destructive' : 'default'}
-                disabled={
-                  batchUpdateTagMutation.isPending ||
-                  (batchTagMode === 'add'
-                    ? !batchTagInput.trim()
-                    : batchTagMode === 'rename'
-                      ? !batchTagSelectedTag ||
-                        !batchTagInput.trim() ||
-                        batchTagInput.trim() === batchTagSelectedTag
-                      : !batchTagSelectedTag)
-                }
-                onClick={() => {
-                  const nodeIds = Array.from(selectedNodeIds)
-                  if (batchTagMode === 'add') {
-                    batchUpdateTagMutation.mutate({
-                      nodeIds,
-                      action: 'add',
-                      tag: batchTagInput.trim(),
-                    })
-                  } else if (batchTagMode === 'rename' && batchTagSelectedTag) {
-                    batchUpdateTagMutation.mutate({
-                      nodeIds,
-                      action: 'rename',
-                      tag: batchTagInput.trim(),
-                      oldTag: batchTagSelectedTag,
-                    })
-                  } else if (batchTagMode === 'delete' && batchTagSelectedTag) {
-                    batchUpdateTagMutation.mutate({
-                      nodeIds,
-                      action: 'delete',
-                      tag: batchTagSelectedTag,
-                    })
-                  }
-                }}
-              >
-                {batchUpdateTagMutation.isPending
-                  ? '处理中...'
-                  : batchTagMode === 'add'
-                    ? '添加'
-                    : batchTagMode === 'rename'
-                      ? '保存'
-                      : '删除'}
-              </Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
-
-      {/* VLESS REALITY 节点参数批量配置 */}
-      <Dialog
-        open={realityOptionsDialogOpen}
-        onOpenChange={setRealityOptionsDialogOpen}
-      >
-        <DialogContent className='flex max-h-[85vh] max-w-2xl flex-col'>
-          <DialogHeader>
-            <DialogTitle>VLESS REALITY 参数配置</DialogTitle>
-            <DialogDescription>
-              批量修改 VLESS REALITY
-              节点的客户端参数。仅影响订阅里的客户端配置，服务端不需要改。
-            </DialogDescription>
-          </DialogHeader>
-          <div className='flex items-center justify-between gap-3 rounded-lg border p-3'>
-            <div>
-              <Label htmlFor='reality-mlkem-switch'>
-                X25519MLKEM768 后量子密钥交换
-              </Label>
-              <p className='text-muted-foreground text-xs'>
-                客户端开启 X25519MLKEM768 后量子密钥交换（mihomo
-                reality-opts.support-x25519mlkem768）。关闭时删除该参数
-              </p>
-            </div>
-            <Switch
-              id='reality-mlkem-switch'
-              checked={realityMlkemEnabled}
-              onCheckedChange={setRealityMlkemEnabled}
-            />
-          </div>
-          <div className='min-h-0 flex-1 space-y-1 overflow-y-auto rounded-lg border p-2'>
-            {realityCandidates.map((node) => {
-              let mlkem = false
-              try {
-                const parsed = JSON.parse(node.singbox_config)
-                mlkem =
-                  parsed?.['reality-opts']?.['support-x25519mlkem768'] === true
-              } catch {
-                // 候选已按可解析过滤,这里只做兜底
-              }
-              return (
-                <div
-                  key={node.id}
-                  className='flex items-center gap-3 rounded-md px-2 py-2'
-                >
-                  <span className='min-w-0 flex-1 truncate text-sm'>
-                    {node.node_name}
-                  </span>
-                  <span className='text-muted-foreground shrink-0 text-xs'>
-                    MLKEM {mlkem ? '已开启' : '未开启'}
-                  </span>
-                </div>
-              )
-            })}
-          </div>
-          <DialogFooter>
-            <Button
-              variant='outline'
-              onClick={() => setRealityOptionsDialogOpen(false)}
-              disabled={updateRealityOptionsMutation.isPending}
-            >
-              取消
-            </Button>
-            <Button
-              onClick={() => updateRealityOptionsMutation.mutate()}
-              disabled={
-                updateRealityOptionsMutation.isPending ||
-                realityCandidates.length === 0
-              }
-            >
-              {updateRealityOptionsMutation.isPending
-                ? '保存中...'
-                : `保存 ${realityCandidates.length} 个节点`}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* 批量修改名称对话框 */}
-      <Dialog
-        open={batchRenameDialogOpen}
-        onOpenChange={setBatchRenameDialogOpen}
-      >
-        <DialogContent className='flex max-h-[80vh] max-w-3xl flex-col'>
-          <DialogHeader>
-            <DialogTitle>批量修改节点名称</DialogTitle>
-            <DialogDescription>
-              修改选中的 {selectedNodeIds.size} 个节点名称
-            </DialogDescription>
-          </DialogHeader>
-          <div className='flex min-h-0 flex-1 flex-col space-y-4 py-4'>
-            {/* 搜索替换工具 */}
-            <div className='grid grid-cols-3 grid-cols-[1fr_1fr_auto] items-end gap-2'>
-              <div className='space-y-2'>
-                <Label htmlFor='find-text' className='text-sm font-medium'>
-                  查找内容
-                </Label>
-                <Input
-                  id='find-text'
-                  placeholder='输入要查找的文本'
-                  value={findText}
-                  onChange={(e) => setFindText(e.target.value)}
-                  className='text-sm'
-                />
-              </div>
-              <div className='space-y-2'>
-                <Label htmlFor='replace-text' className='text-sm font-medium'>
-                  替换为
-                </Label>
-                <div className='flex gap-2'>
-                  <Input
-                    id='replace-text'
-                    placeholder='输入替换后的文本'
-                    value={replaceText}
-                    onChange={(e) => setReplaceText(e.target.value)}
-                    className='text-sm'
-                  />
-                </div>
-              </div>
-              <Button
-                size='sm'
-                variant='outline'
-                onClick={() => {
-                  if (!findText) {
-                    toast.error('请输入要查找的内容')
-                    return
-                  }
-                  const replaced = batchRenameText
-                    .split('\n')
-                    .map((line) =>
-                      line.replace(
-                        new RegExp(
-                          findText.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
-                          'g'
-                        ),
-                        replaceText
-                      )
-                    )
-                    .join('\n')
-                  setBatchRenameText(replaced)
-                  toast.success('替换完成')
-                }}
-              >
-                替换
-              </Button>
-            </div>
-
-            {/* 前缀后缀工具 */}
-            <div className='grid grid-cols-3 grid-cols-[1fr_1fr_auto] items-end gap-2'>
-              <div className='space-y-2'>
-                <Label htmlFor='prefix-text' className='text-sm font-medium'>
-                  前缀
-                </Label>
-                <Input
-                  id='prefix-text'
-                  placeholder='添加到名称前面'
-                  value={prefixText}
-                  onChange={(e) => setPrefixText(e.target.value)}
-                  className='text-sm'
-                />
-              </div>
-              <div className='space-y-2'>
-                <Label htmlFor='suffix-text' className='text-sm font-medium'>
-                  后缀
-                </Label>
-                <Input
-                  id='suffix-text'
-                  placeholder='添加到名称后面'
-                  value={suffixText}
-                  onChange={(e) => setSuffixText(e.target.value)}
-                  className='text-sm'
-                />
-              </div>
-              <Button
-                size='sm'
-                variant='outline'
-                onClick={() => {
-                  if (!prefixText && !suffixText) {
-                    toast.error('请输入前缀或后缀')
-                    return
-                  }
-                  const updated = batchRenameText
-                    .split('\n')
-                    .map((line) =>
-                      line ? `${prefixText}${line}${suffixText}` : line
-                    )
-                    .join('\n')
-                  setBatchRenameText(updated)
-                  setPrefixText('')
-                  setSuffixText('')
-                  toast.success('应用完成')
-                }}
-              >
-                应用
-              </Button>
-            </div>
-
-            {/* 名称编辑区 */}
-            <div className='flex min-h-0 flex-1 flex-col space-y-2'>
-              <Label
-                htmlFor='batch-rename-text'
-                className='text-sm font-medium'
-              >
-                节点名称 (每行一个，共 {batchRenameText.split('\n').length} 行)
-              </Label>
-              <Textarea
-                id='batch-rename-text'
-                value={batchRenameText}
-                onChange={(e) => setBatchRenameText(e.target.value)}
-                className='min-h-[300px] flex-1 resize-none font-mono text-sm'
-                placeholder='每行一个节点名称'
-              />
-              {/* <p className='text-xs text-muted-foreground'>
-                支持多行编辑，使用上方的查找替换功能批量修改文本
-              </p> */}
-            </div>
-
-            {/* 操作按钮 */}
-            <div className='flex justify-end gap-2 pt-2'>
-              <Button
-                variant='outline'
-                onClick={() => {
-                  setBatchRenameDialogOpen(false)
-                  setBatchRenameText('')
-                  setFindText('')
-                  setReplaceText('')
-                  setPrefixText('')
-                  setSuffixText('')
-                }}
-                disabled={batchRenameMutation.isPending}
-              >
-                取消
-              </Button>
-              <Button
-                onClick={() => {
-                  const newNames = batchRenameText
-                    .split('\n')
-                    .map((line) => line.trim())
-                    .filter((line) => line)
-                  // 按 displayNodes 顺序获取选中节点 ID，与打开时一致
-                  const nodeIds = displayNodes
-                    .filter(
-                      (n) => n.isSaved && n.dbId && selectedNodeIds.has(n.dbId)
-                    )
-                    .map((n) => n.dbId!)
-
-                  if (newNames.length === 0) {
-                    toast.error('请输入节点名称')
-                    return
-                  }
-
-                  if (newNames.length !== nodeIds.length) {
-                    toast.error(
-                      `名称数量 (${newNames.length}) 与选中节点数量 (${nodeIds.length}) 不匹配`
-                    )
-                    return
-                  }
-
-                  // 构建更新请求
-                  const updates = nodeIds.map((nodeId, index) => ({
-                    node_id: nodeId,
-                    new_name: newNames[index],
-                  }))
-
-                  batchRenameMutation.mutate(updates)
-                }}
-                disabled={
-                  batchRenameMutation.isPending || !batchRenameText.trim()
-                }
-              >
-                {batchRenameMutation.isPending ? '保存中...' : '确认修改'}
-              </Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
-
-      {/* 删除重复节点对话框 */}
-      <Dialog open={duplicateDialogOpen} onOpenChange={setDuplicateDialogOpen}>
-        <DialogContent className='flex max-h-[80vh] max-w-2xl flex-col'>
-          <DialogHeader>
-            <DialogTitle>删除重复节点</DialogTitle>
-            <DialogDescription>
-              发现 {duplicateGroups.length} 组重复节点，共{' '}
-              {duplicateGroups.reduce((sum, g) => sum + g.nodes.length - 1, 0)}{' '}
-              个重复节点将被删除（每组保留最早创建的节点）
-            </DialogDescription>
-          </DialogHeader>
-          <div className='flex-1 space-y-4 overflow-y-auto py-4'>
-            {duplicateGroups.map((group, groupIndex) => (
-              <div key={groupIndex} className='space-y-2 rounded-lg border p-3'>
-                <div className='flex items-center justify-between'>
-                  <span className='text-sm font-medium'>
-                    重复组 {groupIndex + 1}（{group.nodes.length} 个节点）
-                  </span>
-                  <Badge variant='secondary'>
-                    将删除 {group.nodes.length - 1} 个
-                  </Badge>
-                </div>
-                <div className='space-y-1'>
-                  {[...group.nodes]
-                    .sort(
-                      (a, b) =>
-                        new Date(a.created_at).getTime() -
-                        new Date(b.created_at).getTime()
-                    )
-                    .map((node, nodeIndex) => (
-                      <div
-                        key={node.id}
-                        className={`flex items-center justify-between rounded p-2 text-sm ${
-                          nodeIndex === 0
-                            ? 'border border-green-500/20 bg-green-500/10'
-                            : 'border border-red-500/20 bg-red-500/10'
-                        }`}
-                      >
-                        <div className='flex min-w-0 flex-1 items-center gap-2'>
-                          <Badge variant='outline' className='shrink-0'>
-                            {node.protocol.toUpperCase()}
-                          </Badge>
-                          <span className='truncate'>{node.node_name}</span>
-                          {(node.tags?.length
-                            ? node.tags
-                            : node.tag
-                              ? [node.tag]
-                              : []
-                          ).map((t) => (
-                            <Badge
-                              key={t}
-                              variant='secondary'
-                              className='shrink-0'
-                            >
-                              {t}
-                            </Badge>
-                          ))}
-                        </div>
-                        <span
-                          className={`ml-2 shrink-0 text-xs ${nodeIndex === 0 ? 'text-green-600' : 'text-red-600'}`}
-                        >
-                          {nodeIndex === 0 ? '保留' : '删除'}
-                        </span>
-                      </div>
-                    ))}
-                </div>
-              </div>
-            ))}
-          </div>
-          <div className='flex justify-end gap-2 border-t pt-4'>
-            <Button
-              variant='outline'
-              onClick={() => {
-                setDuplicateDialogOpen(false)
-                setDuplicateGroups([])
-              }}
-              disabled={deletingDuplicates}
-            >
-              取消
-            </Button>
-            <Button
-              variant='destructive'
-              onClick={handleDeleteDuplicates}
-              disabled={deletingDuplicates}
-            >
-              {deletingDuplicates
-                ? '删除中...'
-                : `确认删除 ${duplicateGroups.reduce((sum, g) => sum + g.nodes.length - 1, 0)} 个重复节点`}
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
-
-      {/* 临时订阅对话框 */}
-      <Dialog
-        open={tempSubDialogOpen}
-        onOpenChange={(open) => {
-          setTempSubDialogOpen(open)
-          if (!open) {
-            setTempSubUrl('')
-            setTempSubSingleNodeId(null)
-          }
-        }}
-      >
-        <DialogContent className='max-w-md'>
-          <DialogHeader>
-            <DialogTitle>生成临时订阅</DialogTitle>
-            <DialogDescription>
-              {tempSubSingleNodeId !== null
-                ? `为节点 "${savedNodes.find((n) => n.id === tempSubSingleNodeId)?.node_name || '未知'}" 生成临时订阅链接`
-                : `为选中的 ${selectedNodeIds.size} 个节点生成临时订阅链接`}
-            </DialogDescription>
-          </DialogHeader>
-          <div className='space-y-4 py-4'>
-            <div className='grid grid-cols-2 gap-4'>
-              <div className='space-y-2'>
-                <Label
-                  htmlFor='temp-sub-max-access'
-                  className='text-sm font-medium'
-                >
-                  访问次数
-                </Label>
-                <Input
-                  id='temp-sub-max-access'
-                  type='number'
-                  min={1}
-                  max={100}
-                  value={tempSubMaxAccess}
-                  onChange={(e) =>
-                    setTempSubMaxAccess(parseInt(e.target.value) || 1)
-                  }
-                  className='text-sm'
-                />
-              </div>
-              <div className='space-y-2'>
-                <Label
-                  htmlFor='temp-sub-expire'
-                  className='text-sm font-medium'
-                >
-                  过期时间（秒）
-                </Label>
-                <Input
-                  id='temp-sub-expire'
-                  type='number'
-                  min={10}
-                  max={3600}
-                  value={tempSubExpireSeconds}
-                  onChange={(e) =>
-                    setTempSubExpireSeconds(parseInt(e.target.value) || 60)
-                  }
-                  className='text-sm'
-                />
-              </div>
-            </div>
-            <div className='space-y-2'>
-              <Label className='text-sm font-medium'>临时订阅链接</Label>
-              <div className='flex gap-2'>
-                <Input
-                  value={tempSubGenerating ? '生成中...' : tempSubUrl}
-                  readOnly
-                  placeholder='自动生成中...'
-                  className='font-mono text-sm'
-                />
-                {tempSubUrl && !tempSubGenerating && (
-                  <Button
-                    variant='outline'
-                    size='icon'
-                    onClick={async () => {
-                      try {
-                        await navigator.clipboard.writeText(tempSubUrl)
-                        toast.success('链接已复制')
-                        setTempSubDialogOpen(false)
-                        setTempSubUrl('')
-                        setTempSubSingleNodeId(null)
-                      } catch {
-                        toast.error('复制失败，请手动复制')
-                      }
-                    }}
-                  >
-                    <Copy className='h-4 w-4' />
-                  </Button>
-                )}
-              </div>
-              {tempSubUrl && !tempSubGenerating && (
-                <p className='text-muted-foreground text-xs'>
-                  链接将在 {tempSubExpireSeconds} 秒后或访问 {tempSubMaxAccess}{' '}
-                  次后失效
-                </p>
-              )}
-            </div>
-            <div className='flex justify-end pt-2'>
-              <Button
-                variant='outline'
-                onClick={() => {
-                  setTempSubDialogOpen(false)
-                  setTempSubUrl('')
-                  setTempSubSingleNodeId(null)
-                }}
-              >
-                关闭
-              </Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
-
-      {/* 底部悬浮批量排序栏 */}
-      {sortMode && selectedNodeIds.size > 0 && (
-        <div className='bg-background/95 fixed bottom-4 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-lg border px-4 py-2 shadow-lg backdrop-blur'>
-          <span className='text-muted-foreground text-sm whitespace-nowrap'>
-            已选 {selectedNodeIds.size} 个节点
-          </span>
-          <div className='flex items-center gap-0.5 rounded-md border px-0.5'>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant='ghost'
-                  size='icon'
-                  className='h-8 w-8'
-                  onClick={() => handleMoveNodes('top')}
-                >
-                  <ArrowUpToLine className='size-4' />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side='top'>置顶</TooltipContent>
-            </Tooltip>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant='ghost'
-                  size='icon'
-                  className='h-8 w-8'
-                  onClick={() => handleMoveNodes('up')}
-                >
-                  <ArrowUp className='size-4' />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side='top'>上移</TooltipContent>
-            </Tooltip>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant='ghost'
-                  size='icon'
-                  className='h-8 w-8'
-                  onClick={() => handleMoveNodes('down')}
-                >
-                  <ArrowDown className='size-4' />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side='top'>下移</TooltipContent>
-            </Tooltip>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant='ghost'
-                  size='icon'
-                  className='h-8 w-8'
-                  onClick={() => handleMoveNodes('bottom')}
-                >
-                  <ArrowDownToLine className='size-4' />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side='top'>置底</TooltipContent>
-            </Tooltip>
-          </div>
-          <Button
-            variant='ghost'
-            size='icon'
-            className='text-muted-foreground h-8 w-8'
-            onClick={() => {
-              setSortMode(false)
-              setSelectedNodeIds(new Set())
-            }}
-          >
-            <X className='size-4' />
-          </Button>
-        </div>
-      )}
-
+      {/* Existing Feature Dialogs */}
+      <NodeQrCodeDialog node={qrNode} onClose={() => setQrNode(null)} />
       <NodeProbeDialog open={nodeProbeOpen} onOpenChange={setNodeProbeOpen} />
       <HideNodesDialog
         open={hideDialogOpen}
@@ -6649,10 +1689,9 @@ vless://uuid@example.com:443?type=ws&security=tls&path=/websocket#VLESS节点
             name: n.name || '',
             protocol: n.parsed?.type || n.dbNode?.protocol || '',
             group: (n.dbNode?.tags?.length ? n.dbNode.tags[0] : n.tag) || '',
-            server: n.parsed?.server || '',
+            server: extractNodeEndpoint(n).server,
           }))}
       />
-      {/* 节点测速 */}
       <SpeedTestDialog
         open={speedDialogOpen && !speedDialogMin}
         onMinimize={() => setSpeedDialogMin(true)}
@@ -6671,11 +1710,13 @@ vless://uuid@example.com:443?type=ws&security=tls&path=/websocket#VLESS节点
       />
       {speedDialogMin && (
         <button
+          type='button'
+          aria-label='恢复节点测速窗口'
           className='bg-primary text-primary-foreground fixed right-6 bottom-6 z-50 flex items-center gap-1.5 rounded-full px-4 py-2 text-sm shadow-lg transition-opacity hover:opacity-90'
           onClick={() => setSpeedDialogMin(false)}
         >
           <Gauge className='size-4' />
-          测速中
+          <span>测速中</span>
         </button>
       )}
     </div>

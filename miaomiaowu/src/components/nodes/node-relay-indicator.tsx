@@ -42,6 +42,7 @@ export function NodeRelayIndicator({
           type='button'
           className='hover:text-destructive shrink-0'
           title='解除中转组'
+          aria-label='解除中转组'
           onClick={(e) => {
             e.stopPropagation()
             onUnbindRelayGroup(dbNode.id)

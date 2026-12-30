@@ -8,9 +8,14 @@ import {
 import { ReactQueryDevtools } from '@tanstack/react-query-devtools'
 import { TanStackRouterDevtools } from '@tanstack/react-router-devtools'
 import { useAuthStore } from '@/stores/auth-store'
+import {
+  applyThemeStyleToDocument,
+  getInitialThemeStyle,
+} from '@/lib/theme-style'
 import { Toaster } from '@/components/ui/sonner'
 import { AnimeStarfield } from '@/components/anime-starfield'
 import { DebugFloatingViewer } from '@/components/debug-floating-viewer'
+import { CommandPalette } from '@/components/layout/command-palette'
 import { Topbar } from '@/components/layout/topbar'
 import { NavigationProgress } from '@/components/navigation-progress'
 
@@ -24,6 +29,10 @@ function RootComponent() {
   // (滑块靠对同一个持久 DOM 容器做布局动画,topbar 每页重建就没有「上一个位置」可动)。
   const showTopbar =
     Boolean(auth.accessToken) && pathname !== '/login' && pathname !== '/404'
+
+  useEffect(() => {
+    applyThemeStyleToDocument(getInitialThemeStyle())
+  }, [])
 
   useEffect(() => {
     const checkMobile = () => {
@@ -41,6 +50,7 @@ function RootComponent() {
       <NavigationProgress />
       {auth.accessToken && <AnimeStarfield />}
       {showTopbar && <Topbar />}
+      {showTopbar && <CommandPalette />}
       <Outlet />
       <DebugFloatingViewer />
       <Toaster

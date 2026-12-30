@@ -1,5 +1,6 @@
 /* 扁平主题 - 覆盖像素风格 */
 
+:root[data-theme='flat'],
 :root.theme-flat {
   --radius: 0.625rem;
   --radius-sm: calc(0.625rem - 4px);

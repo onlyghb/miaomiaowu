@@ -7,7 +7,6 @@ import { QRCodeSVG } from 'qrcode.react'
 import { toast } from 'sonner'
 import { useAuthStore } from '@/stores/auth-store'
 import { api } from '@/lib/api'
-import { getCookie, setCookie } from '@/lib/cookies'
 import { handleServerError } from '@/lib/handle-server-error'
 import {
   deletePasskey,
@@ -16,6 +15,7 @@ import {
   registerPasskey,
 } from '@/lib/passkey'
 import { profileQueryFn } from '@/lib/profile'
+import { THEME_STYLE_OPTIONS, useThemeStyleStore } from '@/lib/theme-style'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import {
@@ -67,6 +67,7 @@ function SettingsPage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const { auth } = useAuthStore()
+  const { themeStyle, setThemeStyle } = useThemeStyleStore()
 
   const { data: profile, isLoading: loadingProfile } = useQuery({
     queryKey: ['profile'],
@@ -348,34 +349,24 @@ function SettingsPage() {
               <CardHeader>
                 <CardTitle>界面风格</CardTitle>
                 <CardDescription>
-                  选择界面显示风格，切换后页面将刷新
+                  选择界面显示风格，切换后即时生效无需刷新页面
                 </CardDescription>
               </CardHeader>
               <CardContent>
-                <div className='flex gap-2'>
-                  {[
-                    { value: 'miaomiaowu', label: '妙妙屋' },
-                    { value: 'flat', label: '扁平' },
-                    { value: 'anime', label: '二次元' },
-                  ].map((opt) => (
+                <div className='flex flex-wrap gap-2'>
+                  {THEME_STYLE_OPTIONS.map((opt) => (
                     <button
                       key={opt.value}
                       type='button'
+                      aria-label={`切换到${opt.label}主题`}
+                      title={`切换到${opt.label}主题`}
                       onClick={() => {
-                        const current =
-                          getCookie('mmw-theme-style') || 'miaomiaowu'
-                        if (current !== opt.value) {
-                          setCookie(
-                            'mmw-theme-style',
-                            opt.value,
-                            60 * 60 * 24 * 365
-                          )
-                          window.location.reload()
+                        if (themeStyle !== opt.value) {
+                          setThemeStyle(opt.value)
                         }
                       }}
                       className={`flex items-center gap-2 rounded-md border px-3 py-1.5 text-sm transition-colors ${
-                        (getCookie('mmw-theme-style') || 'miaomiaowu') ===
-                        opt.value
+                        themeStyle === opt.value
                           ? 'bg-primary text-primary-foreground border-primary'
                           : 'bg-background hover:bg-muted border-border'
                       }`}
