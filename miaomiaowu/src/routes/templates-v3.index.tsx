@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react'
+import { AxiosError } from 'axios'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, redirect } from '@tanstack/react-router'
-import { Pencil, Plus, Save, Star, Trash2, Upload } from 'lucide-react'
+import { Pencil, Plus, Star, Trash2, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuthStore } from '@/stores/auth-store'
 import { api } from '@/lib/api'
@@ -35,50 +36,11 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Textarea } from '@/components/ui/textarea'
-
-const DEFAULT_SINGBOX_TEMPLATE = JSON.stringify(
-  {
-    log: { level: 'info', timestamp: true },
-    dns: {
-      servers: [
-        { tag: 'google', address: 'tls://8.8.8.8' },
-        { tag: 'local', address: '223.5.5.5', detour: 'direct' },
-      ],
-      final: 'google',
-    },
-    inbounds: [
-      {
-        type: 'mixed',
-        tag: 'mixed-in',
-        listen: '127.0.0.1',
-        listen_port: 7890,
-      },
-    ],
-    outbounds: [
-      {
-        type: 'selector',
-        tag: 'proxy',
-        outbounds: ['auto', '{all}', 'direct'],
-      },
-      {
-        type: 'urltest',
-        tag: 'auto',
-        outbounds: ['{all}'],
-        url: 'https://www.gstatic.com/generate_204',
-        interval: '5m',
-      },
-      { type: 'direct', tag: 'direct' },
-    ],
-    route: {
-      auto_detect_interface: true,
-      final: 'proxy',
-    },
-  },
-  null,
-  2
-)
+import { SingboxTemplateStudioDialog } from '@/components/templates/singbox-template-studio-dialog'
+import {
+  DEFAULT_SINGBOX_V114_TEMPLATE,
+  type SingboxTemplateValidationResult,
+} from '@/components/templates/singbox-template-types'
 
 export const Route = createFileRoute('/templates-v3/')({
   beforeLoad: () => {
@@ -95,11 +57,13 @@ function SingboxTemplatesPage() {
   const { auth } = useAuthStore()
   const fileInputRef = useRef<HTMLInputElement | null>(null)
 
-  const [editingName, setEditingName] = useState<string | null>(null)
-  const [editingContent, setEditingContent] = useState('')
-  const [isNewDialogOpen, setIsNewDialogOpen] = useState(false)
-  const [newName, setNewName] = useState('')
-  const [newContent, setNewContent] = useState(DEFAULT_SINGBOX_TEMPLATE)
+  const [studioMode, setStudioMode] = useState<'create' | 'edit' | null>(null)
+  const [studioName, setStudioName] = useState('')
+  const [studioInitialContent, setStudioInitialContent] = useState(
+    DEFAULT_SINGBOX_V114_TEMPLATE
+  )
+  const [studioValidationError, setStudioValidationError] =
+    useState<SingboxTemplateValidationResult | null>(null)
   const [renamingTarget, setRenamingTarget] = useState<string | null>(null)
   const [renameValue, setRenameValue] = useState('')
   const [deletingTarget, setDeletingTarget] = useState<string | null>(null)
@@ -170,12 +134,21 @@ function SingboxTemplatesPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['rule-templates'] })
       toast.success('模板保存成功')
-      setEditingName(null)
-      setIsNewDialogOpen(false)
-      setNewName('')
-      setNewContent(DEFAULT_SINGBOX_TEMPLATE)
+      setStudioMode(null)
+      setStudioName('')
+      setStudioValidationError(null)
     },
-    onError: handleServerError,
+    onError: (error) => {
+      if (error instanceof AxiosError) {
+        const data = error.response?.data as
+          | { validation?: SingboxTemplateValidationResult }
+          | undefined
+        if (data?.validation) {
+          setStudioValidationError(data.validation)
+        }
+      }
+      handleServerError(error)
+    },
   })
 
   const uploadMutation = useMutation({
@@ -239,23 +212,22 @@ function SingboxTemplatesPage() {
       const res = await api.get(
         `/api/admin/rule-templates/${encodeURIComponent(name)}`
       )
-      setEditingName(name)
-      setEditingContent(res.data?.content ?? '')
+      setStudioValidationError(null)
+      setStudioName(name)
+      setStudioInitialContent(
+        res.data?.content ?? DEFAULT_SINGBOX_V114_TEMPLATE
+      )
+      setStudioMode('edit')
     } catch (error) {
       handleServerError(error)
     }
   }
 
-  const validateJSON = (text: string): boolean => {
-    try {
-      JSON.parse(text)
-      return true
-    } catch (err) {
-      toast.error(
-        `JSON 格式错误: ${err instanceof Error ? err.message : '无效 JSON'}`
-      )
-      return false
-    }
+  const openCreateStudio = () => {
+    setStudioValidationError(null)
+    setStudioName('singbox_v114_custom.json')
+    setStudioInitialContent(DEFAULT_SINGBOX_V114_TEMPLATE)
+    setStudioMode('create')
   }
 
   return (
@@ -267,8 +239,8 @@ function SingboxTemplatesPage() {
               sing-box 模板管理
             </h1>
             <p className='text-muted-foreground text-sm'>
-              管理 sing-box JSON 模板。未指定默认模板时，订阅下发将使用内置的
-              sing-box 配置模板。
+              管理 sing-box 1.14 JSON 模板。支持可视化工作室分组、路由、DNS 与
+              HTTP 客户端编排及实时 Schema 校验。
             </p>
           </section>
           {isAdmin && (
@@ -295,7 +267,7 @@ function SingboxTemplatesPage() {
                 <Upload className='mr-1.5 size-4' />
                 上传 .json
               </Button>
-              <Button size='sm' onClick={() => setIsNewDialogOpen(true)}>
+              <Button size='sm' onClick={openCreateStudio}>
                 <Plus className='mr-1.5 size-4' />
                 新建模板
               </Button>
@@ -355,7 +327,7 @@ function SingboxTemplatesPage() {
                               onClick={() => void openEditor(name)}
                             >
                               <Pencil className='mr-1.5 size-3.5' />
-                              编辑
+                              可视化编辑
                             </Button>
                             <Button
                               variant='outline'
@@ -387,97 +359,25 @@ function SingboxTemplatesPage() {
         </Card>
       </main>
 
-      {/* 新建模板 */}
-      <Dialog open={isNewDialogOpen} onOpenChange={setIsNewDialogOpen}>
-        <DialogContent className='max-w-2xl'>
-          <DialogHeader>
-            <DialogTitle>新建 sing-box 模板</DialogTitle>
-            <DialogDescription>
-              使用占位符 {'{all}'} 注入所有节点标签，文件名自动补全 .json 后缀。
-            </DialogDescription>
-          </DialogHeader>
-          <div className='space-y-4'>
-            <div className='space-y-2'>
-              <Label htmlFor='new-template-name'>模板文件名</Label>
-              <Input
-                id='new-template-name'
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                placeholder='custom-singbox.json'
-              />
-            </div>
-            <div className='space-y-2'>
-              <Label htmlFor='new-template-content'>JSON 内容</Label>
-              <Textarea
-                id='new-template-content'
-                value={newContent}
-                onChange={(e) => setNewContent(e.target.value)}
-                rows={16}
-                className='font-mono text-xs'
-              />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant='outline' onClick={() => setIsNewDialogOpen(false)}>
-              取消
-            </Button>
-            <Button
-              disabled={!newName.trim() || saveMutation.isPending}
-              onClick={() => {
-                if (!validateJSON(newContent)) return
-                saveMutation.mutate({
-                  name: newName.trim(),
-                  content: newContent,
-                })
-              }}
-            >
-              <Save className='mr-1.5 size-4' />
-              创建
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* 编辑模板 */}
-      <Dialog
-        open={Boolean(editingName)}
+      {/* sing-box 1.14 Visual Template Studio (Create / Edit) */}
+      <SingboxTemplateStudioDialog
+        open={studioMode !== null}
+        mode={studioMode ?? 'edit'}
+        filename={studioName}
+        initialContent={studioInitialContent}
+        isSaving={saveMutation.isPending}
+        externalValidation={studioValidationError}
+        onFilenameChange={setStudioName}
         onOpenChange={(open) => {
-          if (!open) setEditingName(null)
+          if (!open) {
+            setStudioMode(null)
+            setStudioValidationError(null)
+          }
         }}
-      >
-        <DialogContent className='max-w-2xl'>
-          <DialogHeader>
-            <DialogTitle>编辑模板：{editingName}</DialogTitle>
-            <DialogDescription>
-              修改 sing-box JSON 模板内容并保存。
-            </DialogDescription>
-          </DialogHeader>
-          <Textarea
-            value={editingContent}
-            onChange={(e) => setEditingContent(e.target.value)}
-            rows={18}
-            className='font-mono text-xs'
-          />
-          <DialogFooter>
-            <Button variant='outline' onClick={() => setEditingName(null)}>
-              取消
-            </Button>
-            <Button
-              disabled={saveMutation.isPending}
-              onClick={() => {
-                if (!editingName || !validateJSON(editingContent)) return
-                saveMutation.mutate({
-                  name: editingName,
-                  content: editingContent,
-                })
-              }}
-            >
-              <Save className='mr-1.5 size-4' />
-              保存
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+        onSave={(name, content) => {
+          saveMutation.mutate({ name, content })
+        }}
+      />
 
       {/* 重命名模板 */}
       <Dialog

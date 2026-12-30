@@ -22,6 +22,7 @@ import (
 	"miaomiaowu/internal/taskrun"
 	"miaomiaowu/internal/version"
 	"miaomiaowu/internal/web"
+	ruletemplates "miaomiaowu/rule_templates"
 	"miaomiaowu/subscribes"
 )
 
@@ -78,7 +79,7 @@ func main() {
 	}
 
 	ruleTemplatesDir := filepath.Join("rule_templates")
-	if err := os.MkdirAll(ruleTemplatesDir, 0o755); err != nil {
+	if err := ruletemplates.Ensure(ruleTemplatesDir); err != nil {
 		logger.Error("规则模板目录准备失败", "error", err)
 		os.Exit(1)
 	}

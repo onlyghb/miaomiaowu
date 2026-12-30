@@ -36,6 +36,12 @@ func (h *RuleTemplatesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		h.handleListTemplates(w, r)
+	case path == "/validate":
+		if r.Method != http.MethodPost {
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		h.handleValidateTemplate(w, r)
 	case path == "/upload":
 		if r.Method != http.MethodPost {
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
@@ -151,11 +157,20 @@ func (h *RuleTemplatesHandler) handleUpdateTemplate(w http.ResponseWriter, r *ht
 		return
 	}
 
-	if verr := validateSingboxTemplate(payload.Content); verr != nil {
+	validation := validateSingboxTemplateDetailed(payload.Content)
+	if !validation.Valid {
+		errMsg := "sing-box 模板校验失败"
+		for _, d := range validation.Diagnostics {
+			if d.Level == "error" {
+				errMsg = d.Message
+				break
+			}
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
 		json.NewEncoder(w).Encode(map[string]any{
-			"error": "sing-box 模板无效: " + verr.Error(),
+			"error":      "sing-box 模板无效: " + errMsg,
+			"validation": validation,
 		})
 		return
 	}
@@ -321,15 +336,26 @@ func (h *RuleTemplatesHandler) handleUploadTemplate(w http.ResponseWriter, r *ht
 	}
 
 	uploaded, rerr := os.ReadFile(templatePath)
-	if rerr == nil {
-		rerr = validateSingboxTemplate(string(uploaded))
-	}
 	if rerr != nil {
 		os.Remove(templatePath)
+		http.Error(w, "Failed to read uploaded template", http.StatusInternalServerError)
+		return
+	}
+	validation := validateSingboxTemplateDetailed(string(uploaded))
+	if !validation.Valid {
+		os.Remove(templatePath)
+		errMsg := "sing-box 模板校验失败"
+		for _, d := range validation.Diagnostics {
+			if d.Level == "error" {
+				errMsg = d.Message
+				break
+			}
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
 		json.NewEncoder(w).Encode(map[string]any{
-			"error": "sing-box 模板无效: " + rerr.Error(),
+			"error":      "sing-box 模板无效: " + errMsg,
+			"validation": validation,
 		})
 		return
 	}
@@ -339,4 +365,18 @@ func (h *RuleTemplatesHandler) handleUploadTemplate(w http.ResponseWriter, r *ht
 		"filename": filename,
 		"message":  "模板上传成功",
 	})
+}
+
+func (h *RuleTemplatesHandler) handleValidateTemplate(w http.ResponseWriter, r *http.Request) {
+	var payload struct {
+		Content string `json:"content"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		http.Error(w, "Invalid request body", http.StatusBadRequest)
+		return
+	}
+
+	result := validateSingboxTemplateDetailed(payload.Content)
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(result)
 }

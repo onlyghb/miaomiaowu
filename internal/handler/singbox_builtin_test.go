@@ -33,6 +33,18 @@ func TestConvertSubscription_SingboxUsesBuiltinTemplate(t *testing.T) {
 	}
 
 	doc := parseSBTestDoc(t, string(out))
+	if !strings.Contains(string(out), `"$schema"`) {
+		t.Fatalf("内置模板应包含 $schema:\n%s", out)
+	}
+	if strings.Contains(string(out), `"download_detour"`) {
+		t.Fatalf("内置模板不应包含已弃用的 download_detour:\n%s", out)
+	}
+	if len(doc.HTTPClients) == 0 {
+		t.Fatalf("内置模板应定义 http_clients:\n%s", out)
+	}
+	if !strings.Contains(string(out), `"default_http_client"`) {
+		t.Fatalf("内置模板应设置 route.default_http_client:\n%s", out)
+	}
 	if !strings.Contains(string(out), `"inbounds"`) {
 		t.Fatalf("完整配置应含入站:\n%s", out)
 	}
@@ -43,10 +55,10 @@ func TestConvertSubscription_SingboxUsesBuiltinTemplate(t *testing.T) {
 		t.Errorf("规则集 / DNS 服务器数量不对: rule_set=%d dns=%d", len(doc.Route.RuleSet), len(doc.DNS.Servers))
 	}
 
-	if got := strings.Join(sbMembers(sbFind(doc, "🚀 节点选择")), ","); got != "♻️ 自动选择,HK-01,JP-01,US-01,落地-01,🎯 直连" {
+	if got := strings.Join(sbMembers(sbFind(doc, "🚀 节点选择")), ","); got != "♻️ 自动选择,HK-01,JP-01,US-01,落地-01,SN-01,🎯 直连" {
 		t.Errorf("节点选择成员不对,实际 %s", got)
 	}
-	if got := strings.Join(sbMembers(sbFind(doc, "♻️ 自动选择")), ","); got != "HK-01,JP-01,US-01,落地-01" {
+	if got := strings.Join(sbMembers(sbFind(doc, "♻️ 自动选择")), ","); got != "HK-01,JP-01,US-01,落地-01,SN-01" {
 		t.Errorf("自动选择成员不对,实际 %s", got)
 	}
 
@@ -64,8 +76,11 @@ func TestConvertSubscription_SingboxUsesBuiltinTemplate(t *testing.T) {
 	if sbFind(doc, "🚀 手动选择") != nil {
 		t.Errorf("Clash 的普通分组不该带进内置模板")
 	}
-	if sbFind(doc, "SN-01") != nil {
-		t.Errorf("sing-box 客户端加载不了的 snell 节点不该下发")
+	if sn := sbFind(doc, "SN-01"); sn == nil || sn["type"] != "snell" {
+		t.Errorf("sing-box 1.14 原生支持 snell，应保留 SN-01 出站,实际 %v", sn)
+	}
+	if err := validateSingboxTemplate(builtinSingboxTemplate); err != nil {
+		t.Errorf("builtinSingboxTemplate 应通过 1.14 模板校验: %v", err)
 	}
 }
 

@@ -2,6 +2,7 @@ package handler
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -11,8 +12,12 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sagernet/sing-box/option"
+	sbjson "github.com/sagernet/sing/common/json"
+
 	"miaomiaowu/internal/logger"
 	"miaomiaowu/internal/singbox"
+	"miaomiaowu/internal/validator"
 )
 
 // sing-box 模板。
@@ -338,45 +343,470 @@ func jsonOffsetToLineCol(data []byte, offset int64) (line, col int) {
 	return line, col
 }
 
-// validateSingboxTemplate 保存模板前的检查。
-//
-// 只查「这份东西套上节点后一定出不来」的结构问题:不是合法 JSON、没有 outbounds、出站没有 tag、
-// tag 重复。路由规则引用了哪个出站不查 —— 规则可以直接指向某个节点名,那要到生成订阅时才知道在不在。
-func validateSingboxTemplate(content string) error {
+// SingboxTemplateDiagnostic describes a single section/field diagnostic from sing-box 1.14 template validation.
+type SingboxTemplateDiagnostic struct {
+	Level      string `json:"level"`
+	Section    string `json:"section"`
+	Field      string `json:"field,omitempty"`
+	Message    string `json:"message"`
+	Deprecated bool   `json:"deprecated,omitempty"`
+}
+
+// SingboxTemplateValidationResult is the structured result returned by template validation and save/upload errors.
+type SingboxTemplateValidationResult struct {
+	Valid           bool                        `json:"valid"`
+	ErrorCount      int                         `json:"error_count"`
+	WarningCount    int                         `json:"warning_count"`
+	DeprecatedCount int                         `json:"deprecated_count"`
+	Diagnostics     []SingboxTemplateDiagnostic `json:"diagnostics"`
+}
+
+func (r *SingboxTemplateValidationResult) add(d SingboxTemplateDiagnostic) {
+	if d.Level == "" {
+		d.Level = "error"
+	}
+	if d.Section == "" {
+		d.Section = "root"
+	}
+	r.Diagnostics = append(r.Diagnostics, d)
+	if d.Level == "error" {
+		r.ErrorCount++
+		r.Valid = false
+	} else if d.Level == "warning" {
+		r.WarningCount++
+	}
+	if d.Deprecated {
+		r.DeprecatedCount++
+	}
+}
+
+func inferSingboxSectionFromMessage(msg string) string {
+	lower := strings.ToLower(msg)
+	switch {
+	case strings.Contains(lower, "http_client"):
+		return "http_clients"
+	case strings.Contains(lower, "dns"):
+		return "dns"
+	case strings.Contains(lower, "route") || strings.Contains(lower, "rule_set") || strings.Contains(lower, "rule["):
+		return "route"
+	case strings.Contains(lower, "endpoint"):
+		return "endpoints"
+	case strings.Contains(lower, "outbound"):
+		return "outbounds"
+	case strings.Contains(lower, "service"):
+		return "services"
+	case strings.Contains(lower, "inbound"):
+		return "inbounds"
+	default:
+		return "root"
+	}
+}
+
+func scanDeprecatedKeys(v any, path string, res *SingboxTemplateValidationResult, seen map[string]bool) {
+	switch node := v.(type) {
+	case map[string]any:
+		for k, val := range node {
+			childPath := k
+			if path != "" {
+				childPath = path + "." + k
+			}
+			if k == "download_detour" && !seen[childPath] {
+				seen[childPath] = true
+				res.add(SingboxTemplateDiagnostic{
+					Level:      "error",
+					Section:    inferSingboxSectionFromMessage(childPath),
+					Field:      childPath,
+					Message:    "检测到已弃用字段 download_detour，sing-box 1.14 请改用 http_clients 与 route.default_http_client",
+					Deprecated: true,
+				})
+			}
+			scanDeprecatedKeys(val, childPath, res, seen)
+		}
+	case []any:
+		for i, item := range node {
+			scanDeprecatedKeys(item, fmt.Sprintf("%s[%d]", path, i), res, seen)
+		}
+	}
+}
+
+// validateSingboxTemplateDetailed performs full sing-box v1.14.12 schema and structural validation
+// and returns structured diagnostics per section/field for UI highlighting.
+func validateSingboxTemplateDetailed(content string) *SingboxTemplateValidationResult {
+	res := &SingboxTemplateValidationResult{
+		Valid:       true,
+		Diagnostics: []SingboxTemplateDiagnostic{},
+	}
+
 	root, err := parseSingboxTemplate(content)
 	if err != nil {
-		return err
+		res.add(SingboxTemplateDiagnostic{
+			Level:   "error",
+			Section: "root",
+			Message: err.Error(),
+		})
+		return res
 	}
+
 	if _, ok := root.vals["outbounds"]; !ok {
-		return errors.New("缺少 outbounds:sing-box 模板要是一份完整配置,分组(selector / urltest)写在 outbounds 里")
+		res.add(SingboxTemplateDiagnostic{
+			Level:   "error",
+			Section: "outbounds",
+			Field:   "outbounds",
+			Message: "缺少 outbounds:sing-box 模板要是一份完整配置,分组(selector / urltest)写在 outbounds 里",
+		})
 	}
-	seen := make(map[string]string)
+
+	seenTags := make(map[string]string)
 	for _, key := range []string{"outbounds", "endpoints"} {
 		list, err := root.objectList(key)
 		if err != nil {
-			return err
+			res.add(SingboxTemplateDiagnostic{
+				Level:   "error",
+				Section: key,
+				Field:   key,
+				Message: err.Error(),
+			})
+			continue
 		}
 		for i, ob := range list {
+			itemField := fmt.Sprintf("%s[%d]", key, i)
+			if ob.str("type") == "" {
+				res.add(SingboxTemplateDiagnostic{
+					Level:   "error",
+					Section: key,
+					Field:   itemField + ".type",
+					Message: fmt.Sprintf("%s 第 %d 项缺少 type", key, i+1),
+				})
+			}
 			tag := ob.str("tag")
 			if tag == "" {
-				return fmt.Errorf("%s 第 %d 项缺少 tag", key, i+1)
+				res.add(SingboxTemplateDiagnostic{
+					Level:   "error",
+					Section: key,
+					Field:   itemField + ".tag",
+					Message: fmt.Sprintf("%s 第 %d 项缺少 tag", key, i+1),
+				})
+			} else if isSingboxPlaceholder(tag) {
+				res.add(SingboxTemplateDiagnostic{
+					Level:   "error",
+					Section: key,
+					Field:   itemField + ".tag",
+					Message: fmt.Sprintf("%s 第 %d 项的 tag 不能是占位符 %s", key, i+1, tag),
+				})
+			} else if prev, dup := seenTags[tag]; dup {
+				res.add(SingboxTemplateDiagnostic{
+					Level:   "error",
+					Section: key,
+					Field:   itemField + ".tag",
+					Message: fmt.Sprintf("tag %q 重复(%s 与 %s 里各有一个)", tag, prev, key),
+				})
+			} else {
+				seenTags[tag] = key
 			}
-			if isSingboxPlaceholder(tag) {
-				return fmt.Errorf("%s 第 %d 项的 tag 不能是占位符 %s", key, i+1, tag)
-			}
-			if prev, dup := seen[tag]; dup {
-				return fmt.Errorf("tag %q 重复(%s 与 %s 里各有一个)", tag, prev, key)
-			}
-			seen[tag] = key
+
 			if raw, has := ob.vals["outbounds"]; has {
 				var members []string
 				if err := json.Unmarshal(raw, &members); err != nil {
-					return fmt.Errorf("分组 %q 的 outbounds 必须是字符串数组", tag)
+					res.add(SingboxTemplateDiagnostic{
+						Level:   "error",
+						Section: key,
+						Field:   itemField + ".outbounds",
+						Message: fmt.Sprintf("分组 %q 的 outbounds 必须是字符串数组", tag),
+					})
+				}
+			}
+			if raw, has := ob.vals["filter"]; has && string(bytes.TrimSpace(raw)) != "null" {
+				var filters []map[string]any
+				if err := json.Unmarshal(raw, &filters); err != nil {
+					res.add(SingboxTemplateDiagnostic{
+						Level:   "error",
+						Section: key,
+						Field:   itemField + ".filter",
+						Message: fmt.Sprintf("分组 %q 的 filter 必须是对象数组", tag),
+					})
 				}
 			}
 		}
 	}
-	return nil
+
+	// Validate http_clients
+	httpClientTags := make(map[string]bool)
+	if _, has := root.vals["http_clients"]; has {
+		clients, err := root.objectList("http_clients")
+		if err != nil {
+			res.add(SingboxTemplateDiagnostic{
+				Level:   "error",
+				Section: "http_clients",
+				Field:   "http_clients",
+				Message: err.Error(),
+			})
+		} else {
+			for i, client := range clients {
+				itemField := fmt.Sprintf("http_clients[%d]", i)
+				tag := client.str("tag")
+				if tag == "" {
+					res.add(SingboxTemplateDiagnostic{
+						Level:   "error",
+						Section: "http_clients",
+						Field:   itemField + ".tag",
+						Message: fmt.Sprintf("http_clients 第 %d 项缺少 tag", i+1),
+					})
+				} else if httpClientTags[tag] {
+					res.add(SingboxTemplateDiagnostic{
+						Level:   "error",
+						Section: "http_clients",
+						Field:   itemField + ".tag",
+						Message: fmt.Sprintf("http_clients 的 tag %q 重复", tag),
+					})
+				} else {
+					httpClientTags[tag] = true
+				}
+				if engine := client.str("engine"); engine != "" && engine != "go" && engine != "apple" {
+					res.add(SingboxTemplateDiagnostic{
+						Level:   "error",
+						Section: "http_clients",
+						Field:   itemField + ".engine",
+						Message: fmt.Sprintf("http_clients[%d] 不支持的 engine %q（仅支持 go 或 apple）", i, engine),
+					})
+				}
+				if rawVer, ok := client.vals["version"]; ok {
+					var ver int
+					if err := json.Unmarshal(rawVer, &ver); err != nil || ver < 0 || ver > 3 {
+						res.add(SingboxTemplateDiagnostic{
+							Level:   "error",
+							Section: "http_clients",
+							Field:   itemField + ".version",
+							Message: fmt.Sprintf("http_clients[%d] 的 version 必须为 0-3 之间的整数", i),
+						})
+					}
+				}
+			}
+		}
+	}
+
+	// Validate dns (sing-box 1.14 typed dns.servers)
+	if rawDNS, has := root.vals["dns"]; has && string(bytes.TrimSpace(rawDNS)) != "null" {
+		dnsObj, err := parseSBObject(rawDNS)
+		if err != nil {
+			res.add(SingboxTemplateDiagnostic{
+				Level:   "error",
+				Section: "dns",
+				Field:   "dns",
+				Message: "dns 必须是对象",
+			})
+		} else {
+			if _, hasServers := dnsObj.vals["servers"]; hasServers {
+				servers, err := dnsObj.objectList("servers")
+				if err != nil {
+					res.add(SingboxTemplateDiagnostic{
+						Level:   "error",
+						Section: "dns",
+						Field:   "dns.servers",
+						Message: "dns." + err.Error(),
+					})
+				} else {
+					for i, srv := range servers {
+						itemField := fmt.Sprintf("dns.servers[%d]", i)
+						if srv.str("type") == "" {
+							isLegacyAddress := srv.str("address") != ""
+							msg := fmt.Sprintf("dns.servers 第 %d 项缺少 type（sing-box 1.14 要求使用 typed DNS 服务器格式，如 https/tls/udp/local）", i+1)
+							if isLegacyAddress {
+								msg = fmt.Sprintf("dns.servers 第 %d 项使用了已弃用的 legacy address 格式，请改用 sing-box 1.14 的 type + server 格式", i+1)
+							}
+							res.add(SingboxTemplateDiagnostic{
+								Level:      "error",
+								Section:    "dns",
+								Field:      itemField + ".type",
+								Message:    msg,
+								Deprecated: isLegacyAddress,
+							})
+						}
+					}
+				}
+			}
+			if _, hasRules := dnsObj.vals["rules"]; hasRules {
+				if _, err := dnsObj.objectList("rules"); err != nil {
+					res.add(SingboxTemplateDiagnostic{
+						Level:   "error",
+						Section: "dns",
+						Field:   "dns.rules",
+						Message: "dns." + err.Error(),
+					})
+				}
+			}
+		}
+	}
+
+	// Validate route (rules, rule_set, default_http_client, deprecated download_detour)
+	seenDeprecated := make(map[string]bool)
+	if rawRoute, has := root.vals["route"]; has && string(bytes.TrimSpace(rawRoute)) != "null" {
+		routeObj, err := parseSBObject(rawRoute)
+		if err != nil {
+			res.add(SingboxTemplateDiagnostic{
+				Level:   "error",
+				Section: "route",
+				Field:   "route",
+				Message: "route 必须是对象",
+			})
+		} else {
+			if defClient := routeObj.str("default_http_client"); defClient != "" && !httpClientTags[defClient] {
+				res.add(SingboxTemplateDiagnostic{
+					Level:   "error",
+					Section: "route",
+					Field:   "route.default_http_client",
+					Message: fmt.Sprintf("route.default_http_client 引用的 HTTP 客户端 %q 未在 http_clients 中定义", defClient),
+				})
+			}
+			if _, hasRules := routeObj.vals["rules"]; hasRules {
+				if _, err := routeObj.objectList("rules"); err != nil {
+					res.add(SingboxTemplateDiagnostic{
+						Level:   "error",
+						Section: "route",
+						Field:   "route.rules",
+						Message: "route." + err.Error(),
+					})
+				}
+			}
+			if _, hasRuleSet := routeObj.vals["rule_set"]; hasRuleSet {
+				ruleSets, err := routeObj.objectList("rule_set")
+				if err != nil {
+					res.add(SingboxTemplateDiagnostic{
+						Level:   "error",
+						Section: "route",
+						Field:   "route.rule_set",
+						Message: "route." + err.Error(),
+					})
+				} else {
+					for i, rs := range ruleSets {
+						itemField := fmt.Sprintf("route.rule_set[%d]", i)
+						if _, hasDep := rs.vals["download_detour"]; hasDep {
+							depField := itemField + ".download_detour"
+							seenDeprecated[depField] = true
+							res.add(SingboxTemplateDiagnostic{
+								Level:      "error",
+								Section:    "route",
+								Field:      depField,
+								Message:    fmt.Sprintf("rule_set[%d] 使用了已弃用的 download_detour，sing-box 1.14 请改用 http_clients 与 route.default_http_client", i),
+								Deprecated: true,
+							})
+						}
+						if hcTag := rs.str("http_client"); hcTag != "" && !httpClientTags[hcTag] {
+							res.add(SingboxTemplateDiagnostic{
+								Level:   "error",
+								Section: "route",
+								Field:   itemField + ".http_client",
+								Message: fmt.Sprintf("rule_set[%d] 引用的 http_client %q 未在 http_clients 中定义", i, hcTag),
+							})
+						}
+					}
+				}
+			}
+		}
+	}
+
+	// Validate services
+	if _, has := root.vals["services"]; has {
+		services, err := root.objectList("services")
+		if err != nil {
+			res.add(SingboxTemplateDiagnostic{
+				Level:   "error",
+				Section: "services",
+				Field:   "services",
+				Message: err.Error(),
+			})
+		} else {
+			for i, svc := range services {
+				if svc.str("type") == "" {
+					res.add(SingboxTemplateDiagnostic{
+						Level:   "error",
+						Section: "services",
+						Field:   fmt.Sprintf("services[%d].type", i),
+						Message: fmt.Sprintf("services 第 %d 项缺少 type", i+1),
+					})
+				}
+			}
+		}
+	}
+
+	// Scan for any other deprecated download_detour usages anywhere in the template
+	var genericDoc any
+	if err := json.Unmarshal(root.raw(), &genericDoc); err == nil {
+		scanDeprecatedKeys(genericDoc, "", res, seenDeprecated)
+	}
+
+	// Strict sing-box v1.14.12 schema check via option.Options (stripping template-only filter/include_all keys)
+	if res.ErrorCount == 0 {
+		stripped, err := parseSBObject(root.raw())
+		if err == nil {
+			if obs, err := stripped.objectList("outbounds"); err == nil {
+				for _, ob := range obs {
+					ob.del("filter")
+					ob.del("include_all")
+				}
+				_ = stripped.set("outbounds", obs)
+			}
+			ctx := singbox.Context(context.Background())
+			if _, err := sbjson.UnmarshalExtendedContext[option.Options](ctx, stripped.raw()); err != nil {
+				res.add(SingboxTemplateDiagnostic{
+					Level:   "error",
+					Section: inferSingboxSectionFromMessage(err.Error()),
+					Message: fmt.Sprintf("sing-box 1.14 schema 校验失败: %v", err),
+				})
+			}
+		}
+	}
+
+	// Dry-run runtime validation with a probe direct node injected
+	if res.ErrorCount == 0 {
+		probeNode := []singboxNodeInput{
+			{
+				Tag:          "__mmw_validation_probe__",
+				ResourceKind: singbox.ResourceKindOutbound,
+				Data: map[string]any{
+					"type": "direct",
+					"tag":  "__mmw_validation_probe__",
+				},
+				Selectable: true,
+			},
+		}
+		if synthesized, err := injectSingboxNodesIntoTemplate(content, probeNode, nil); err != nil {
+			res.add(SingboxTemplateDiagnostic{
+				Level:   "error",
+				Section: inferSingboxSectionFromMessage(err.Error()),
+				Message: err.Error(),
+			})
+		} else {
+			vRes := validator.ValidateSingboxConfig([]byte(synthesized))
+			if !vRes.Valid {
+				for _, issue := range vRes.Issues {
+					if issue.Level == validator.ErrorLevel {
+						res.add(SingboxTemplateDiagnostic{
+							Level:   "error",
+							Section: inferSingboxSectionFromMessage(issue.Message),
+							Field:   issue.Field,
+							Message: issue.Message,
+						})
+					}
+				}
+			}
+		}
+	}
+
+	return res
+}
+
+// validateSingboxTemplate 保存模板前的检查，返回第一条错误信息。
+func validateSingboxTemplate(content string) error {
+	res := validateSingboxTemplateDetailed(content)
+	if res.Valid {
+		return nil
+	}
+	for _, d := range res.Diagnostics {
+		if d.Level == "error" {
+			return errors.New(d.Message)
+		}
+	}
+	return errors.New("sing-box 模板校验失败")
 }
 
 var singboxPlaceholderRe = regexp.MustCompile(`^\{[^{}]*\}$`)
@@ -542,15 +972,9 @@ func pruneSingboxDanglingRefs(root *sbObject, alive map[string]bool) error {
 // singboxUnloadableReason 这个出站会不会让官方 sing-box 拒绝加载**整份**配置;不会返回 ""。
 //
 // 套了模板的订阅是要直接当配置跑的,sing-box 解析配置时任何一个出站不合格都是整份拒载 ——
-// 一个坏节点就让用户所有节点都用不了。所以这里把已知会触发拒载的挑出来不发:
-//   - snell:sing-box 的客户端现在还不支持(用户确认)。内核 1.14 的源码里有 snell 出站,
-//     1.13 及以下没有、遇到就报 unknown outbound type;等客户端跟上了再放开。
-//     转换器照样会产出它,那是给不套模板的那条路用的,所以只在套模板时不发。
+// 一个坏节点就让用户所有节点都用不了。sing-box v1.14 已原生支持 snell 出站，不再过滤 snell。
 //   - REALITY 公钥不是 32 字节:节点数据不全(公钥为空)时 sing-box 报 invalid public_key。
 func singboxUnloadableReason(item map[string]any) string {
-	if typ, _ := item["type"].(string); typ == "snell" {
-		return "sing-box 客户端还不支持 snell"
-	}
 	tls, _ := item["tls"].(map[string]any)
 	reality, _ := tls["reality"].(map[string]any)
 	if enabled, _ := reality["enabled"].(bool); enabled {
