@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   Link,
@@ -87,28 +87,49 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
-import { SubscriptionConfigDialog } from '@/components/subscription/subscription-config-dialog'
-import { SubscriptionDeleteDialog } from '@/components/subscription/subscription-delete-dialog'
 import {
   type SubscriptionStatusFilter,
   getNextRadioIndex,
   getSubscriptionStatus,
   matchesSubscriptionFilter,
 } from '@/components/subscription/subscription-discovery'
-import {
-  type AdminSubscribeFile,
-  SubscriptionFormDialog,
-} from '@/components/subscription/subscription-form-dialog'
-import {
-  type ImportDialogTab,
-  SubscriptionImportDialog,
-} from '@/components/subscription/subscription-import-dialog'
-import { SubscriptionReorderDialog } from '@/components/subscription/subscription-reorder-dialog'
+import type { AdminSubscribeFile } from '@/components/subscription/subscription-form-dialog'
+import type { ImportDialogTab } from '@/components/subscription/subscription-import-dialog'
 import {
   needsTokenFallback,
   resolveSubscriptionLink,
 } from '@/components/subscription/subscription-url'
-import { SubscriptionUsersDialog } from '@/components/subscription/subscription-users-dialog'
+
+const SubscriptionConfigDialog = lazy(() =>
+  import('@/components/subscription/subscription-config-dialog').then((m) => ({
+    default: m.SubscriptionConfigDialog,
+  }))
+)
+const SubscriptionDeleteDialog = lazy(() =>
+  import('@/components/subscription/subscription-delete-dialog').then((m) => ({
+    default: m.SubscriptionDeleteDialog,
+  }))
+)
+const SubscriptionFormDialog = lazy(() =>
+  import('@/components/subscription/subscription-form-dialog').then((m) => ({
+    default: m.SubscriptionFormDialog,
+  }))
+)
+const SubscriptionImportDialog = lazy(() =>
+  import('@/components/subscription/subscription-import-dialog').then((m) => ({
+    default: m.SubscriptionImportDialog,
+  }))
+)
+const SubscriptionReorderDialog = lazy(() =>
+  import('@/components/subscription/subscription-reorder-dialog').then((m) => ({
+    default: m.SubscriptionReorderDialog,
+  }))
+)
+const SubscriptionUsersDialog = lazy(() =>
+  import('@/components/subscription/subscription-users-dialog').then((m) => ({
+    default: m.SubscriptionUsersDialog,
+  }))
+)
 
 export const Route = createFileRoute('/subscription/')({
   validateSearch: (
@@ -1406,67 +1427,79 @@ function SubscriptionPage() {
       </AlertDialog>
 
       {isAdmin ? (
-        <>
-          <SubscriptionFormDialog
-            open={effectiveFormDialogOpen}
-            onOpenChange={(open) => {
-              setFormDialogOpen(open)
-              if (!open) {
-                setEditingFile(null)
-                if (isCreateFromSearch) {
-                  void navigate({
-                    to: '/subscription',
-                    search: {},
-                    replace: true,
-                  })
+        <Suspense fallback={null}>
+          {effectiveFormDialogOpen ? (
+            <SubscriptionFormDialog
+              open={effectiveFormDialogOpen}
+              onOpenChange={(open) => {
+                setFormDialogOpen(open)
+                if (!open) {
+                  setEditingFile(null)
+                  if (isCreateFromSearch) {
+                    void navigate({
+                      to: '/subscription',
+                      search: {},
+                      replace: true,
+                    })
+                  }
                 }
+              }}
+              editingFile={editingFile}
+            />
+          ) : null}
+
+          {importDialogState.open ? (
+            <SubscriptionImportDialog
+              open={importDialogState.open}
+              initialTab={importDialogState.tab}
+              onOpenChange={(open) =>
+                setImportDialogState((prev) => ({ ...prev, open }))
               }
-            }}
-            editingFile={editingFile}
-          />
+              existingFiles={adminFiles}
+            />
+          ) : null}
 
-          <SubscriptionImportDialog
-            open={importDialogState.open}
-            initialTab={importDialogState.tab}
-            onOpenChange={(open) =>
-              setImportDialogState((prev) => ({ ...prev, open }))
-            }
-            existingFiles={adminFiles}
-          />
+          {reorderDialogOpen ? (
+            <SubscriptionReorderDialog
+              open={reorderDialogOpen}
+              onOpenChange={setReorderDialogOpen}
+              files={adminFiles}
+            />
+          ) : null}
 
-          <SubscriptionReorderDialog
-            open={reorderDialogOpen}
-            onOpenChange={setReorderDialogOpen}
-            files={adminFiles}
-          />
+          {usersTarget ? (
+            <SubscriptionUsersDialog
+              file={usersTarget}
+              onOpenChange={(open) => {
+                if (!open) {
+                  setUsersTarget(null)
+                }
+              }}
+            />
+          ) : null}
 
-          <SubscriptionUsersDialog
-            file={usersTarget}
-            onOpenChange={(open) => {
-              if (!open) {
-                setUsersTarget(null)
-              }
-            }}
-          />
+          {configTarget ? (
+            <SubscriptionConfigDialog
+              file={configTarget}
+              onOpenChange={(open) => {
+                if (!open) {
+                  setConfigTarget(null)
+                }
+              }}
+            />
+          ) : null}
 
-          <SubscriptionConfigDialog
-            file={configTarget}
-            onOpenChange={(open) => {
-              if (!open) {
-                setConfigTarget(null)
-              }
-            }}
-          />
-
-          <SubscriptionDeleteDialog
-            file={deletingFile}
-            onOpenChange={(open) => {
-              if (!open) {
-                setDeletingFile(null)
-              }
-            }}
-          />
-        </>
+          {deletingFile ? (
+            <SubscriptionDeleteDialog
+              file={deletingFile}
+              onOpenChange={(open) => {
+                if (!open) {
+                  setDeletingFile(null)
+                }
+              }}
+            />
+          ) : null}
+        </Suspense>
       ) : null}
     </div>
   )
