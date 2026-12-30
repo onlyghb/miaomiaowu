@@ -6,21 +6,17 @@ set -euo pipefail
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
 
-STAGED_GO_FILES=()
-STAGED_FRONTEND_FILES=()
-STAGED_ESLINT_FILES=()
+STAGED_GO_ALL_FILES=()
+STAGED_FRONTEND_ALL_FILES=()
 
 while IFS= read -r -d '' file; do
   if [[ "$file" == *.go ]]; then
-    STAGED_GO_FILES+=("$file")
+    STAGED_GO_ALL_FILES+=("$file")
   elif [[ "$file" == miaomiaowu/* ]]; then
     rel_path="${file#miaomiaowu/}"
-    STAGED_FRONTEND_FILES+=("$rel_path")
-    if [[ "$rel_path" == *.ts || "$rel_path" == *.tsx ]]; then
-      STAGED_ESLINT_FILES+=("$rel_path")
-    fi
+    STAGED_FRONTEND_ALL_FILES+=("$rel_path")
   fi
-done < <(git diff --cached --name-only --diff-filter=ACMR -z)
+done < <(git diff --cached --name-only --no-renames --diff-filter=ACMRD -z)
 
 STATUS=0
 
@@ -30,83 +26,127 @@ if [ -f "$REPO_ROOT/scripts/check-no-binaries.sh" ]; then
   fi
 fi
 
-if [ ${#STAGED_GO_FILES[@]} -eq 0 ] && [ ${#STAGED_FRONTEND_FILES[@]} -eq 0 ]; then
+if [ ${#STAGED_GO_ALL_FILES[@]} -eq 0 ] && [ ${#STAGED_FRONTEND_ALL_FILES[@]} -eq 0 ]; then
   exit "$STATUS"
 fi
 
-CREATED_DIST_DIR=0
-CREATED_DIST_PLACEHOLDER=0
-
+STAGE_DIR=""
 cleanup() {
-  if [ "$CREATED_DIST_PLACEHOLDER" -eq 1 ]; then
-    rm -f "$REPO_ROOT/internal/web/dist/.pre-commit-placeholder"
-  fi
-  if [ "$CREATED_DIST_DIR" -eq 1 ]; then
-    rmdir "$REPO_ROOT/internal/web/dist" 2>/dev/null || true
+  if [ -n "$STAGE_DIR" ] && [ -d "$STAGE_DIR" ]; then
+    rm -rf "$STAGE_DIR"
   fi
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
-if [ ${#STAGED_GO_FILES[@]} -gt 0 ]; then
+STAGE_DIR="$(mktemp -d)"
+git checkout-index --all --prefix="$STAGE_DIR/"
+
+STAGED_GO_FILES=()
+for f in "${STAGED_GO_ALL_FILES[@]}"; do
+  if [ -f "$STAGE_DIR/$f" ]; then
+    STAGED_GO_FILES+=("$f")
+  fi
+done
+
+STAGED_FRONTEND_FILES=()
+STAGED_ESLINT_FILES=()
+for rel_path in "${STAGED_FRONTEND_ALL_FILES[@]}"; do
+  if [ -f "$STAGE_DIR/miaomiaowu/$rel_path" ]; then
+    STAGED_FRONTEND_FILES+=("$rel_path")
+    if [[ "$rel_path" == *.ts || "$rel_path" == *.tsx ]]; then
+      STAGED_ESLINT_FILES+=("$rel_path")
+    fi
+  fi
+done
+
+if [ ${#STAGED_GO_ALL_FILES[@]} -gt 0 ]; then
   if ! command -v gofmt >/dev/null 2>&1 || ! command -v go >/dev/null 2>&1; then
     echo "❌ Go toolchain (gofmt/go) is required to commit .go files."
     exit 1
   fi
 
-  UNFORMATTED_GO="$(gofmt -l "${STAGED_GO_FILES[@]}")"
-  if [ -n "$UNFORMATTED_GO" ]; then
-    echo "❌ Unformatted Go files detected:"
-    echo "$UNFORMATTED_GO"
-    echo "   Fix with: gofmt -w ${STAGED_GO_FILES[*]}"
-    STATUS=1
+  if [ ${#STAGED_GO_FILES[@]} -gt 0 ]; then
+    UNFORMATTED_GO="$(cd "$STAGE_DIR" && gofmt -l "${STAGED_GO_FILES[@]}")"
+    if [ -n "$UNFORMATTED_GO" ]; then
+      echo "❌ Unformatted Go files detected:"
+      echo "$UNFORMATTED_GO"
+      echo "   Fix with: gofmt -w ${STAGED_GO_FILES[*]}"
+      STATUS=1
+    fi
   fi
 
-  mapfile -t GO_PKGS < <(
-    for f in "${STAGED_GO_FILES[@]}"; do
-      dir="$(dirname "$f")"
-      if [ "$dir" = "." ]; then
-        echo "."
-      else
-        echo "./$dir"
+  GO_PKGS=()
+  while IFS= read -r dir; do
+    if [ "$dir" = "." ]; then
+      if compgen -G "$STAGE_DIR/*.go" >/dev/null; then
+        GO_PKGS+=(".")
       fi
+    elif [ -d "$STAGE_DIR/$dir" ] && compgen -G "$STAGE_DIR/$dir/*.go" >/dev/null; then
+      GO_PKGS+=("./$dir")
+    fi
+  done < <(
+    for f in "${STAGED_GO_ALL_FILES[@]}"; do
+      dirname "$f"
     done | sort -u
   )
 
-  # internal/web/handler.go uses //go:embed dist/*, which fails go vet if
-  # internal/web/dist is missing or empty. Create a temporary placeholder and
-  # remove it on exit.
-  if [ ! -d "$REPO_ROOT/internal/web/dist" ]; then
-    mkdir -p "$REPO_ROOT/internal/web/dist"
-    CREATED_DIST_DIR=1
-  fi
-  if [ -z "$(ls -A "$REPO_ROOT/internal/web/dist" 2>/dev/null)" ]; then
-    touch "$REPO_ROOT/internal/web/dist/.pre-commit-placeholder"
-    CREATED_DIST_PLACEHOLDER=1
-  fi
+  if [ ${#GO_PKGS[@]} -gt 0 ]; then
+    # internal/web/handler.go uses //go:embed dist/*, which fails go vet if
+    # internal/web/dist is missing or empty. Create a placeholder inside the
+    # staged snapshot without touching the working tree.
+    mkdir -p "$STAGE_DIR/internal/web/dist"
+    if [ -z "$(ls -A "$STAGE_DIR/internal/web/dist" 2>/dev/null)" ]; then
+      touch "$STAGE_DIR/internal/web/dist/.pre-commit-placeholder"
+    fi
 
-  if ! go vet "${GO_PKGS[@]}"; then
-    echo "❌ go vet failed on staged Go packages: ${GO_PKGS[*]}"
-    STATUS=1
+    if ! (cd "$STAGE_DIR" && go vet "${GO_PKGS[@]}"); then
+      echo "❌ go vet failed on staged Go packages: ${GO_PKGS[*]}"
+      STATUS=1
+    fi
   fi
 fi
 
-if [ ${#STAGED_FRONTEND_FILES[@]} -gt 0 ]; then
+if [ ${#STAGED_FRONTEND_ALL_FILES[@]} -gt 0 ] && [ -d "$STAGE_DIR/miaomiaowu" ]; then
   if [ ! -d "$REPO_ROOT/miaomiaowu/node_modules" ]; then
     echo "❌ Frontend dependencies not installed. Run: cd miaomiaowu && npm ci"
     exit 1
   fi
 
+  ln -s "$REPO_ROOT/miaomiaowu/node_modules" "$STAGE_DIR/miaomiaowu/node_modules"
+
   if [ ${#STAGED_ESLINT_FILES[@]} -gt 0 ]; then
-    if ! (cd "$REPO_ROOT/miaomiaowu" && npx eslint --no-warn-ignored "${STAGED_ESLINT_FILES[@]}"); then
+    if ! (cd "$STAGE_DIR/miaomiaowu" && npx eslint --no-warn-ignored "${STAGED_ESLINT_FILES[@]}"); then
       echo "❌ ESLint failed on staged frontend files."
       echo "   Inspect with: cd miaomiaowu && npm run lint"
       STATUS=1
     fi
   fi
 
-  if ! (cd "$REPO_ROOT/miaomiaowu" && npx prettier --check --ignore-unknown "${STAGED_FRONTEND_FILES[@]}"); then
-    echo "❌ Prettier format check failed on staged frontend files."
-    echo "   Fix with: cd miaomiaowu && npm run format"
+  if [ ${#STAGED_FRONTEND_FILES[@]} -gt 0 ]; then
+    if ! (cd "$STAGE_DIR/miaomiaowu" && npx prettier --check --ignore-unknown "${STAGED_FRONTEND_FILES[@]}"); then
+      echo "❌ Prettier format check failed on staged frontend files."
+      echo "   Fix with: cd miaomiaowu && npm run format"
+      STATUS=1
+    fi
+  fi
+
+  if ! (cd "$STAGE_DIR/miaomiaowu" && npx tsc --noEmit -p tsconfig.app.json); then
+    echo "❌ TypeScript typecheck (tsconfig.app.json) failed on staged frontend files."
+    echo "   Inspect with: cd miaomiaowu && npx tsc --noEmit -p tsconfig.app.json"
+    STATUS=1
+  fi
+
+  if ! (cd "$STAGE_DIR/miaomiaowu" && npx tsc --noEmit -p tsconfig.node.json); then
+    echo "❌ TypeScript typecheck (tsconfig.node.json) failed on staged frontend files."
+    echo "   Inspect with: cd miaomiaowu && npx tsc --noEmit -p tsconfig.node.json"
+    STATUS=1
+  fi
+
+  if ! (cd "$STAGE_DIR/miaomiaowu" && npx knip); then
+    echo "❌ Knip unused-code check failed on staged frontend files."
+    echo "   Inspect with: cd miaomiaowu && npm run knip"
     STATUS=1
   fi
 fi
