@@ -223,8 +223,8 @@ func (r *TrafficRepository) CreateSubscribeFile(ctx context.Context, file Subscr
 		if file.RawOutput {
 			rawOutputInt = 1
 		}
-		res, err := r.db.ExecContext(ctx, `INSERT INTO subscribe_files (name, description, url, type, filename, file_short_code, auto_sync_custom_rules, template_filename, selected_tags, selected_node_ids, selected_custom_rule_ids, selected_override_script_ids, expire_at, raw_output, traffic_limit, stats_server_ids, all_nodes) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			file.Name, file.Description, file.URL, file.Type, file.Filename, newFileShortCode, file.TemplateFilename, selectedTagsJSON, selectedNodeIDsJSON, selectedRuleIDsJSON, selectedScriptIDsJSON, expireAt, rawOutputInt, file.TrafficLimit, file.StatsServerIDs, file.AllNodes)
+		res, err := r.db.ExecContext(ctx, `INSERT INTO subscribe_files (name, description, url, type, filename, file_short_code, custom_short_code, auto_sync_custom_rules, template_filename, selected_tags, selected_node_ids, selected_custom_rule_ids, selected_override_script_ids, expire_at, raw_output, traffic_limit, stats_server_ids, all_nodes) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			file.Name, file.Description, file.URL, file.Type, file.Filename, newFileShortCode, file.CustomShortCode, file.TemplateFilename, selectedTagsJSON, selectedNodeIDsJSON, selectedRuleIDsJSON, selectedScriptIDsJSON, expireAt, rawOutputInt, file.TrafficLimit, file.StatsServerIDs, file.AllNodes)
 		if err != nil {
 			if strings.Contains(strings.ToLower(err.Error()), "unique") && strings.Contains(strings.ToLower(err.Error()), "file_short_code") {
 				// File short code collision, retry
