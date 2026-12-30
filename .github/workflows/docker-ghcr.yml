@@ -2,13 +2,8 @@ name: Docker GHCR
 
 on:
   push:
-    branches:
-      - main
     tags:
       - "v*"
-    paths-ignore:
-      - "**/*.md"
-      - ".gitignore"
   workflow_dispatch:
     inputs:
       platforms:
@@ -54,7 +49,7 @@ jobs:
           printf 'IMAGE_NAME=%s\n' "${IMAGE_NAME}" >> "$GITHUB_ENV"
           printf 'Image: %s\n' "${IMAGE_NAME}"
 
-      # main 分支推送也构建 arm64,否则 latest 标签会被覆盖成仅 amd64 (GitHub issue #122)
+      # v* 标签发布固定构建双架构；手动触发按 inputs.platforms 构建（默认同样为双架构，避免 latest 被覆盖为单架构）
       - name: Set platforms
         id: platforms
         env:
@@ -88,6 +83,8 @@ jobs:
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ env.IMAGE_NAME }}
+          flavor: |
+            latest=auto
           tags: |
             type=ref,event=branch
             type=ref,event=tag
