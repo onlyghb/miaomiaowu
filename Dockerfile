@@ -1,3 +1,5 @@
+# syntax=docker/dockerfile:1
+
 # Build stage for frontend
 # 前端产物与目标架构无关,固定在构建机原生架构上跑,避免 arm64 下走 QEMU 模拟
 FROM --platform=$BUILDPLATFORM node:20-slim AS frontend-builder
@@ -9,7 +11,7 @@ COPY miaomiaowu/package*.json ./miaomiaowu/
 
 # Install dependencies
 WORKDIR /app/miaomiaowu
-RUN npm ci
+RUN --mount=type=cache,id=npm-cache,target=/root/.npm npm ci
 
 # Copy frontend source
 COPY miaomiaowu/ ./
@@ -41,7 +43,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY go.mod go.sum ./
 
 # Download dependencies
-RUN go mod download
+RUN --mount=type=cache,id=go-mod,target=/go/pkg/mod go mod download
 
 # Copy source code
 COPY . .
@@ -52,7 +54,9 @@ COPY --from=frontend-builder /app/internal/web/dist ./internal/web/dist
 # Build backend with optimizations
 # SQLite 用的是纯 Go 实现 (modernc.org/sqlite),无需 CGO,和 Release 二进制保持一致
 # Use TARGETOS and TARGETARCH for multi-platform builds
-RUN set -e; \
+RUN --mount=type=cache,id=go-mod,target=/go/pkg/mod \
+    --mount=type=cache,id=go-build-${TARGETOS}-${TARGETARCH},target=/root/.cache/go-build \
+    set -e; \
     COMMIT="${APP_COMMIT:-$(git rev-parse HEAD 2>/dev/null || true)}"; \
     BUILD_TIME="${APP_BUILD_TIME:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"; \
     UPDATE_REPO="${APP_UPDATE_REPO:-onlyghb/miaomiaowu}"; \
