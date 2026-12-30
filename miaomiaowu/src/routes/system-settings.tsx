@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, redirect } from '@tanstack/react-router'
 import { CircleHelp, Settings } from 'lucide-react'
@@ -60,6 +60,117 @@ const SETTINGS_TABS = [
   { value: 'appearance', label: '外观' },
 ] as const
 
+type MatchRule =
+  | 'node_name'
+  | 'server_port'
+  | 'type_server_port'
+  | 'type_server_port_cred'
+
+type SyncScope = 'saved_only' | 'all'
+
+type NotifyEventKey =
+  | 'notify_subscribe_fetch'
+  | 'notify_login'
+  | 'notify_ip_ban'
+  | 'notify_silent_mode'
+  | 'notify_expiry'
+  | 'notify_node_probe_offline'
+  | 'notify_node_probe_online'
+
+type SecurityNumberFieldKey =
+  | 'login_rate_max_attempts'
+  | 'login_rate_window'
+  | 'login_rate_lock_duration'
+  | 'brute_force_max_failures'
+  | 'brute_force_window'
+  | 'brute_force_block_duration'
+  | 'sub_rate_limit_max'
+  | 'sub_rate_limit_window'
+
+interface RadioOption<T extends string> {
+  value: T
+  id: string
+  label: string
+}
+
+interface SecurityNumberField {
+  key: SecurityNumberFieldKey
+  label: string
+  fallback: number
+}
+
+const NOTIFY_EVENT_OPTIONS: ReadonlyArray<{
+  key: NotifyEventKey
+  id: string
+  label: string
+}> = [
+  {
+    key: 'notify_subscribe_fetch',
+    id: 'notify-subscribe-fetch',
+    label: '订阅获取通知',
+  },
+  { key: 'notify_login', id: 'notify-login', label: '登录通知' },
+  { key: 'notify_ip_ban', id: 'notify-ip-ban', label: 'IP 封禁通知' },
+  {
+    key: 'notify_silent_mode',
+    id: 'notify-silent-mode',
+    label: '静默模式通知',
+  },
+  { key: 'notify_expiry', id: 'notify-expiry', label: '订阅到期通知' },
+  // 节点探测上下线:探测判定节点连不上/恢复时推送
+  {
+    key: 'notify_node_probe_offline',
+    id: 'notify-node-probe-offline',
+    label: '节点探测离线',
+  },
+  {
+    key: 'notify_node_probe_online',
+    id: 'notify-node-probe-online',
+    label: '节点探测恢复',
+  },
+]
+
+const MATCH_RULE_OPTIONS: ReadonlyArray<RadioOption<MatchRule>> = [
+  { value: 'node_name', id: 'match-node-name', label: '节点名称' },
+  { value: 'server_port', id: 'match-server-port', label: '服务器:端口' },
+  {
+    value: 'type_server_port',
+    id: 'match-type-server-port',
+    label: '类型:服务器:端口',
+  },
+  {
+    value: 'type_server_port_cred',
+    id: 'match-type-server-port-cred',
+    label: '类型:服务器:端口:凭据',
+  },
+]
+
+const SYNC_SCOPE_OPTIONS: ReadonlyArray<RadioOption<SyncScope>> = [
+  { value: 'saved_only', id: 'sync-saved-only', label: '仅同步已保存节点' },
+  { value: 'all', id: 'sync-all', label: '同步所有节点' },
+]
+
+const LOGIN_RATE_FIELDS: ReadonlyArray<SecurityNumberField> = [
+  { key: 'login_rate_max_attempts', label: '最大尝试次数', fallback: 5 },
+  { key: 'login_rate_window', label: '时间窗口 (分钟)', fallback: 60 },
+  { key: 'login_rate_lock_duration', label: '锁定时长 (分钟)', fallback: 60 },
+]
+
+const BRUTE_FORCE_FIELDS: ReadonlyArray<SecurityNumberField> = [
+  { key: 'brute_force_max_failures', label: '最大失败次数', fallback: 5 },
+  { key: 'brute_force_window', label: '统计窗口 (分钟)', fallback: 1440 },
+  {
+    key: 'brute_force_block_duration',
+    label: '封禁时长 (分钟)',
+    fallback: 1440,
+  },
+]
+
+const SUB_RATE_LIMIT_FIELDS: ReadonlyArray<SecurityNumberField> = [
+  { key: 'sub_rate_limit_max', label: '最大请求次数', fallback: 30 },
+  { key: 'sub_rate_limit_window', label: '时间窗口 (分钟)', fallback: 120 },
+]
+
 interface NotifyConfig {
   notify_enabled: boolean
   telegram_bot_token: string
@@ -75,8 +186,8 @@ interface NotifyConfig {
 
 interface UserConfig {
   force_sync_external: boolean
-  match_rule: string
-  sync_scope: string
+  match_rule: MatchRule
+  sync_scope: SyncScope
   keep_node_name: boolean
   cache_expire_minutes: number
   enable_short_link: boolean
@@ -125,6 +236,104 @@ const DEFAULT_NOTIFY_CONFIG: NotifyConfig = {
   notify_expiry: true,
   notify_node_probe_offline: false,
   notify_node_probe_online: false,
+}
+
+function SettingTooltipLabel({
+  htmlFor,
+  label,
+  labelClassName,
+  tooltip,
+  side = 'right',
+  leading,
+}: {
+  htmlFor: string
+  label: string
+  labelClassName?: string
+  tooltip: ReactNode
+  side?: 'right' | 'top'
+  leading?: ReactNode
+}) {
+  return (
+    <div className='flex items-center gap-2'>
+      {leading}
+      <Label htmlFor={htmlFor} className={labelClassName}>
+        {label}
+      </Label>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <CircleHelp className='text-muted-foreground h-4 w-4 cursor-help' />
+        </TooltipTrigger>
+        <TooltipContent side={side} className='max-w-xs'>
+          <p>{tooltip}</p>
+        </TooltipContent>
+      </Tooltip>
+    </div>
+  )
+}
+
+function RadioOptionList<T extends string>({
+  value,
+  options,
+  disabled,
+  onValueChange,
+}: {
+  value: T
+  options: ReadonlyArray<RadioOption<T>>
+  disabled: boolean
+  onValueChange: (value: T) => void
+}) {
+  return (
+    <RadioGroup
+      value={value}
+      onValueChange={(nextValue) => onValueChange(nextValue as T)}
+      disabled={disabled}
+      className='flex flex-wrap gap-4'
+    >
+      {options.map((option) => (
+        <div key={option.value} className='flex items-center space-x-2'>
+          <RadioGroupItem value={option.value} id={option.id} />
+          <Label htmlFor={option.id} className='cursor-pointer font-normal'>
+            {option.label}
+          </Label>
+        </div>
+      ))}
+    </RadioGroup>
+  )
+}
+
+function SecurityNumberFieldGrid({
+  fields,
+  gridClassName,
+  config,
+  disabled,
+  onPatch,
+}: {
+  fields: ReadonlyArray<SecurityNumberField>
+  gridClassName: 'sm:grid-cols-2' | 'sm:grid-cols-3'
+  config: UserConfig
+  disabled: boolean
+  onPatch: (patch: Partial<UserConfig>) => void
+}) {
+  return (
+    <div className={`grid grid-cols-1 gap-3 ${gridClassName}`}>
+      {fields.map((field) => (
+        <div key={field.key} className='space-y-1'>
+          <Label className='text-xs'>{field.label}</Label>
+          <Input
+            type='number'
+            min={1}
+            value={config[field.key]}
+            onChange={(e) =>
+              onPatch({
+                [field.key]: Number(e.target.value) || field.fallback,
+              })
+            }
+            disabled={disabled}
+          />
+        </div>
+      ))}
+    </div>
+  )
 }
 
 function SystemSettingsPage() {
@@ -248,39 +457,6 @@ function SystemSettingsPage() {
     ...configDraft,
   }
 
-  const forceSyncExternal = resolvedConfig.force_sync_external
-  const matchRule = resolvedConfig.match_rule as
-    | 'node_name'
-    | 'server_port'
-    | 'type_server_port'
-    | 'type_server_port_cred'
-  const syncScope = resolvedConfig.sync_scope as 'saved_only' | 'all'
-  const keepNodeName = resolvedConfig.keep_node_name
-  const cacheExpireMinutes = resolvedConfig.cache_expire_minutes
-  const enableShortLink = resolvedConfig.enable_short_link
-  const clientCompatibilityMode = resolvedConfig.client_compatibility_mode
-  const silentMode = resolvedConfig.silent_mode
-  const silentModeTimeout = resolvedConfig.silent_mode_timeout
-  const nodeNameFilter = resolvedConfig.node_name_filter
-  const appendSubInfo = resolvedConfig.append_sub_info
-  const enableSubInfoNodes = resolvedConfig.enable_sub_info_nodes
-  const subInfoV2RayOnly = resolvedConfig.sub_info_v2ray_only
-  const subInfoExpirePrefix = resolvedConfig.sub_info_expire_prefix
-  const subInfoTrafficPrefix = resolvedConfig.sub_info_traffic_prefix
-  const enableSubTrafficHeader = resolvedConfig.enable_sub_traffic_header
-  const loginRateMaxAttempts = resolvedConfig.login_rate_max_attempts
-  const loginRateWindow = resolvedConfig.login_rate_window
-  const loginRateLockDuration = resolvedConfig.login_rate_lock_duration
-  const bruteForceEnabled = resolvedConfig.brute_force_enabled
-  const bruteForceMaxFailures = resolvedConfig.brute_force_max_failures
-  const bruteForceWindow = resolvedConfig.brute_force_window
-  const bruteForceBlockDuration = resolvedConfig.brute_force_block_duration
-  const subRateLimitEnabled = resolvedConfig.sub_rate_limit_enabled
-  const subRateLimitMax = resolvedConfig.sub_rate_limit_max
-  const subRateLimitWindow = resolvedConfig.sub_rate_limit_window
-  const skipLocalIP = resolvedConfig.skip_local_ip
-  const blockUnknownSubUA = resolvedConfig.block_unknown_subscription_ua
-
   const patchConfigDraft = (patch: Partial<UserConfig>) => {
     setConfigDraft((prev) => ({ ...prev, ...patch }))
   }
@@ -291,7 +467,7 @@ function SystemSettingsPage() {
     },
     onSuccess: async (_data, variables) => {
       // 当短链接开关状态改变时，刷新订阅列表以更新链接显示
-      if (variables.enable_short_link !== enableShortLink) {
+      if (variables.enable_short_link !== resolvedConfig.enable_short_link) {
         queryClient.invalidateQueries({ queryKey: ['user-subscriptions'] })
       }
       queryClient.setQueryData(['user-config'], variables)
@@ -304,6 +480,8 @@ function SystemSettingsPage() {
       toast.error('更新设置失败')
     },
   })
+
+  const isConfigBusy = loadingConfig || updateConfigMutation.isPending
 
   // 通用的更新配置方法
   const updateConfig = (updates: Partial<UserConfig>) => {
@@ -374,56 +552,42 @@ function SystemSettingsPage() {
               </CardHeader>
               <CardContent className='space-y-4'>
                 <div className='flex items-center justify-between'>
-                  <div className='flex items-center gap-2'>
-                    <Label htmlFor='append-sub-info' className='cursor-pointer'>
-                      节点名称追加订阅信息
-                    </Label>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <CircleHelp className='text-muted-foreground h-4 w-4 cursor-help' />
-                      </TooltipTrigger>
-                      <TooltipContent side='right' className='max-w-xs'>
-                        <p>
-                          开启后，同步外部订阅时在节点名称后追加剩余流量和剩余天数，例如：节点名
-                          398.22GB📊 26Days⏳
-                        </p>
-                      </TooltipContent>
-                    </Tooltip>
-                  </div>
+                  <SettingTooltipLabel
+                    htmlFor='append-sub-info'
+                    label='节点名称追加订阅信息'
+                    labelClassName='cursor-pointer'
+                    side='right'
+                    tooltip='开启后，同步外部订阅时在节点名称后追加剩余流量和剩余天数，例如：节点名 398.22GB📊 26Days⏳'
+                  />
                   <Switch
                     id='append-sub-info'
-                    checked={appendSubInfo}
+                    checked={resolvedConfig.append_sub_info}
                     onCheckedChange={(checked) =>
                       updateConfig({ append_sub_info: checked })
                     }
-                    disabled={loadingConfig || updateConfigMutation.isPending}
+                    disabled={isConfigBusy}
                   />
                 </div>
 
                 <div className='space-y-2 border-t pt-3'>
-                  <div className='flex items-center gap-2'>
-                    <Label htmlFor='node-name-filter'>节点名称过滤</Label>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <CircleHelp className='text-muted-foreground h-4 w-4 cursor-help' />
-                      </TooltipTrigger>
-                      <TooltipContent side='right' className='max-w-xs'>
-                        <p>
-                          使用正则表达式过滤节点名称，匹配的节点将被排除。留空则不过滤。
-                        </p>
-                      </TooltipContent>
-                    </Tooltip>
-                  </div>
+                  <SettingTooltipLabel
+                    htmlFor='node-name-filter'
+                    label='节点名称过滤'
+                    side='right'
+                    tooltip='使用正则表达式过滤节点名称，匹配的节点将被排除。留空则不过滤。'
+                  />
                   <Input
                     id='node-name-filter'
-                    value={nodeNameFilter}
+                    value={resolvedConfig.node_name_filter}
                     onChange={(e) =>
                       patchConfigDraft({ node_name_filter: e.target.value })
                     }
                     onBlur={() =>
-                      updateConfig({ node_name_filter: nodeNameFilter })
+                      updateConfig({
+                        node_name_filter: resolvedConfig.node_name_filter,
+                      })
                     }
-                    disabled={loadingConfig || updateConfigMutation.isPending}
+                    disabled={isConfigBusy}
                     placeholder='剩余|流量|到期|订阅|时间|重置'
                   />
                   <p className='text-muted-foreground text-xs'>
@@ -432,196 +596,82 @@ function SystemSettingsPage() {
                 </div>
 
                 <div className='flex items-center justify-between border-t pt-3'>
-                  <div className='flex items-center gap-2'>
-                    <Label
-                      htmlFor='force-sync-external'
-                      className='cursor-pointer'
-                    >
-                      外部订阅同步设置
-                    </Label>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <CircleHelp className='text-muted-foreground h-4 w-4 cursor-help' />
-                      </TooltipTrigger>
-                      <TooltipContent side='right' className='max-w-xs'>
-                        <p>
-                          开启后，从订阅链接获取订阅时将重新获取外部订阅链接的最新节点
-                        </p>
-                      </TooltipContent>
-                    </Tooltip>
-                  </div>
+                  <SettingTooltipLabel
+                    htmlFor='force-sync-external'
+                    label='外部订阅同步设置'
+                    labelClassName='cursor-pointer'
+                    side='right'
+                    tooltip='开启后，从订阅链接获取订阅时将重新获取外部订阅链接的最新节点'
+                  />
                   <Switch
                     id='force-sync-external'
-                    checked={forceSyncExternal}
+                    checked={resolvedConfig.force_sync_external}
                     onCheckedChange={(checked) =>
                       updateConfig({ force_sync_external: checked })
                     }
-                    disabled={loadingConfig || updateConfigMutation.isPending}
+                    disabled={isConfigBusy}
                   />
                 </div>
 
-                {forceSyncExternal && (
+                {resolvedConfig.force_sync_external && (
                   <div className='bg-muted/30 -mx-6 space-y-4 rounded-b-lg border-t px-6 py-4 pt-3'>
                     <div className='space-y-2'>
                       <Label>匹配规则</Label>
-                      <RadioGroup
-                        value={matchRule}
-                        onValueChange={(
-                          value:
-                            | 'node_name'
-                            | 'server_port'
-                            | 'type_server_port'
-                            | 'type_server_port_cred'
-                        ) => {
+                      <RadioOptionList
+                        value={resolvedConfig.match_rule}
+                        options={MATCH_RULE_OPTIONS}
+                        disabled={isConfigBusy}
+                        onValueChange={(value) => {
                           patchConfigDraft({ match_rule: value })
                           updateConfig({ match_rule: value })
                         }}
-                        disabled={
-                          loadingConfig || updateConfigMutation.isPending
-                        }
-                        className='flex flex-wrap gap-4'
-                      >
-                        <div className='flex items-center space-x-2'>
-                          <RadioGroupItem
-                            value='node_name'
-                            id='match-node-name'
-                          />
-                          <Label
-                            htmlFor='match-node-name'
-                            className='cursor-pointer font-normal'
-                          >
-                            节点名称
-                          </Label>
-                        </div>
-                        <div className='flex items-center space-x-2'>
-                          <RadioGroupItem
-                            value='server_port'
-                            id='match-server-port'
-                          />
-                          <Label
-                            htmlFor='match-server-port'
-                            className='cursor-pointer font-normal'
-                          >
-                            服务器:端口
-                          </Label>
-                        </div>
-                        <div className='flex items-center space-x-2'>
-                          <RadioGroupItem
-                            value='type_server_port'
-                            id='match-type-server-port'
-                          />
-                          <Label
-                            htmlFor='match-type-server-port'
-                            className='cursor-pointer font-normal'
-                          >
-                            类型:服务器:端口
-                          </Label>
-                        </div>
-                        <div className='flex items-center space-x-2'>
-                          <RadioGroupItem
-                            value='type_server_port_cred'
-                            id='match-type-server-port-cred'
-                          />
-                          <Label
-                            htmlFor='match-type-server-port-cred'
-                            className='cursor-pointer font-normal'
-                          >
-                            类型:服务器:端口:凭据
-                          </Label>
-                        </div>
-                      </RadioGroup>
-                    </div>
-
-                    <div className='border-border/50 space-y-2 border-t pt-3'>
-                      <Label>同步范围</Label>
-                      <RadioGroup
-                        value={syncScope}
-                        onValueChange={(value: 'saved_only' | 'all') => {
-                          patchConfigDraft({ sync_scope: value })
-                          updateConfig({ sync_scope: value })
-                        }}
-                        disabled={
-                          loadingConfig || updateConfigMutation.isPending
-                        }
-                        className='flex flex-wrap gap-4'
-                      >
-                        <div className='flex items-center space-x-2'>
-                          <RadioGroupItem
-                            value='saved_only'
-                            id='sync-saved-only'
-                          />
-                          <Label
-                            htmlFor='sync-saved-only'
-                            className='cursor-pointer font-normal'
-                          >
-                            仅同步已保存节点
-                          </Label>
-                        </div>
-                        <div className='flex items-center space-x-2'>
-                          <RadioGroupItem value='all' id='sync-all' />
-                          <Label
-                            htmlFor='sync-all'
-                            className='cursor-pointer font-normal'
-                          >
-                            同步所有节点
-                          </Label>
-                        </div>
-                      </RadioGroup>
-                    </div>
-
-                    <div className='border-border/50 flex items-center justify-between border-t pt-3'>
-                      <div className='flex items-center gap-2'>
-                        <Label
-                          htmlFor='keep-node-name'
-                          className='cursor-pointer'
-                        >
-                          保留当前节点名称
-                        </Label>
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <CircleHelp className='text-muted-foreground h-4 w-4 cursor-help' />
-                          </TooltipTrigger>
-                          <TooltipContent side='right' className='max-w-xs'>
-                            <p>
-                              开启后，同步时保留数据库中的节点名称，不使用外部订阅的节点名称
-                            </p>
-                          </TooltipContent>
-                        </Tooltip>
-                      </div>
-                      <Switch
-                        id='keep-node-name'
-                        checked={keepNodeName}
-                        onCheckedChange={(checked) => {
-                          patchConfigDraft({ keep_node_name: checked })
-                          updateConfig({ keep_node_name: checked })
-                        }}
-                        disabled={
-                          loadingConfig || updateConfigMutation.isPending
-                        }
                       />
                     </div>
 
                     <div className='border-border/50 space-y-2 border-t pt-3'>
-                      <div className='flex items-center gap-2'>
-                        <Label htmlFor='cache-expire-minutes'>
-                          缓存过期时间（分钟）
-                        </Label>
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <CircleHelp className='text-muted-foreground h-4 w-4 cursor-help' />
-                          </TooltipTrigger>
-                          <TooltipContent side='right' className='max-w-xs'>
-                            <p>
-                              设置为0表示每次获取订阅时都重新拉取。大于0时，只有超过设置的分钟数才会重新拉取
-                            </p>
-                          </TooltipContent>
-                        </Tooltip>
-                      </div>
+                      <Label>同步范围</Label>
+                      <RadioOptionList
+                        value={resolvedConfig.sync_scope}
+                        options={SYNC_SCOPE_OPTIONS}
+                        disabled={isConfigBusy}
+                        onValueChange={(value) => {
+                          patchConfigDraft({ sync_scope: value })
+                          updateConfig({ sync_scope: value })
+                        }}
+                      />
+                    </div>
+
+                    <div className='border-border/50 flex items-center justify-between border-t pt-3'>
+                      <SettingTooltipLabel
+                        htmlFor='keep-node-name'
+                        label='保留当前节点名称'
+                        labelClassName='cursor-pointer'
+                        side='right'
+                        tooltip='开启后，同步时保留数据库中的节点名称，不使用外部订阅的节点名称'
+                      />
+                      <Switch
+                        id='keep-node-name'
+                        checked={resolvedConfig.keep_node_name}
+                        onCheckedChange={(checked) => {
+                          patchConfigDraft({ keep_node_name: checked })
+                          updateConfig({ keep_node_name: checked })
+                        }}
+                        disabled={isConfigBusy}
+                      />
+                    </div>
+
+                    <div className='border-border/50 space-y-2 border-t pt-3'>
+                      <SettingTooltipLabel
+                        htmlFor='cache-expire-minutes'
+                        label='缓存过期时间（分钟）'
+                        side='right'
+                        tooltip='设置为0表示每次获取订阅时都重新拉取。大于0时，只有超过设置的分钟数才会重新拉取'
+                      />
                       <Input
                         id='cache-expire-minutes'
                         type='number'
                         min='0'
-                        value={cacheExpireMinutes}
+                        value={resolvedConfig.cache_expire_minutes}
                         onChange={(e) =>
                           patchConfigDraft({
                             cache_expire_minutes: parseInt(e.target.value) || 0,
@@ -629,12 +679,11 @@ function SystemSettingsPage() {
                         }
                         onBlur={() =>
                           updateConfig({
-                            cache_expire_minutes: cacheExpireMinutes,
+                            cache_expire_minutes:
+                              resolvedConfig.cache_expire_minutes,
                           })
                         }
-                        disabled={
-                          loadingConfig || updateConfigMutation.isPending
-                        }
+                        disabled={isConfigBusy}
                         placeholder='0'
                         className='w-32'
                       />
@@ -662,291 +711,155 @@ function SystemSettingsPage() {
                 <div className='grid grid-cols-1 gap-4 sm:grid-cols-2'>
                   {/* 短链接 */}
                   <div className='flex items-center justify-between rounded-lg border p-3'>
-                    <div className='flex items-center gap-2'>
-                      <Label
-                        htmlFor='enable-short-link'
-                        className='cursor-pointer'
-                      >
-                        启用短链接
-                      </Label>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <CircleHelp className='text-muted-foreground h-4 w-4 cursor-help' />
-                        </TooltipTrigger>
-                        <TooltipContent side='top' className='max-w-xs'>
-                          <p>
-                            开启后，订阅链接页面将显示6位字符的短链接。可在个人设置页面重置短链接。
-                          </p>
-                        </TooltipContent>
-                      </Tooltip>
-                    </div>
+                    <SettingTooltipLabel
+                      htmlFor='enable-short-link'
+                      label='启用短链接'
+                      labelClassName='cursor-pointer'
+                      side='top'
+                      tooltip='开启后，订阅链接页面将显示6位字符的短链接。可在个人设置页面重置短链接。'
+                    />
                     <Switch
                       id='enable-short-link'
-                      checked={enableShortLink}
+                      checked={resolvedConfig.enable_short_link}
                       onCheckedChange={(checked) =>
                         updateConfig({ enable_short_link: checked })
                       }
-                      disabled={loadingConfig || updateConfigMutation.isPending}
+                      disabled={isConfigBusy}
                     />
                   </div>
 
                   {/* 客户端兼容模式 */}
                   <div className='flex items-center justify-between rounded-lg border p-3'>
-                    <div className='flex items-center gap-2'>
-                      <Label
-                        htmlFor='client-compatibility-mode'
-                        className='cursor-pointer'
-                      >
-                        客户端兼容模式
-                      </Label>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <CircleHelp className='text-muted-foreground h-4 w-4 cursor-help' />
-                        </TooltipTrigger>
-                        <TooltipContent side='top' className='max-w-xs'>
-                          <p>
-                            自动过滤不兼容的节点（如
-                            WireGuard），仅记录日志不报错。
-                          </p>
-                        </TooltipContent>
-                      </Tooltip>
-                    </div>
+                    <SettingTooltipLabel
+                      htmlFor='client-compatibility-mode'
+                      label='客户端兼容模式'
+                      labelClassName='cursor-pointer'
+                      side='top'
+                      tooltip='自动过滤不兼容的节点（如 WireGuard），仅记录日志不报错。'
+                    />
                     <Switch
                       id='client-compatibility-mode'
-                      checked={clientCompatibilityMode}
+                      checked={resolvedConfig.client_compatibility_mode}
                       onCheckedChange={(checked) =>
                         updateConfig({ client_compatibility_mode: checked })
                       }
-                      disabled={loadingConfig || updateConfigMutation.isPending}
+                      disabled={isConfigBusy}
                     />
                   </div>
 
                   {/* 通知推送 */}
                   <div className='flex items-center justify-between rounded-lg border p-3'>
-                    <div className='flex items-center gap-2'>
-                      <Popover>
-                        <PopoverTrigger asChild>
-                          <Button
-                            variant='outline'
-                            size='icon'
-                            className='h-7 w-7'
-                          >
-                            <Settings className='h-3.5 w-3.5' />
-                          </Button>
-                        </PopoverTrigger>
-                        <PopoverContent
-                          className='w-80'
-                          side='bottom'
-                          align='start'
-                        >
-                          <div className='space-y-4'>
-                            <div className='space-y-2'>
-                              <Label htmlFor='telegram-bot-token'>
-                                Bot Token
-                              </Label>
-                              <Input
-                                id='telegram-bot-token'
-                                value={notifyConfig.telegram_bot_token}
-                                onChange={(e) =>
-                                  setNotifyDraft((prev) => ({
-                                    ...prev,
-                                    telegram_bot_token: e.target.value,
-                                  }))
-                                }
-                                onBlur={() =>
-                                  saveNotifyConfig({
-                                    telegram_bot_token:
-                                      notifyConfig.telegram_bot_token,
-                                  })
-                                }
-                                placeholder='123456:ABC-DEF...'
-                              />
-                            </div>
-                            <div className='space-y-2'>
-                              <Label htmlFor='telegram-chat-id'>Chat ID</Label>
-                              <Input
-                                id='telegram-chat-id'
-                                value={notifyConfig.telegram_chat_id}
-                                onChange={(e) =>
-                                  setNotifyDraft((prev) => ({
-                                    ...prev,
-                                    telegram_chat_id: e.target.value,
-                                  }))
-                                }
-                                onBlur={() =>
-                                  saveNotifyConfig({
-                                    telegram_chat_id:
-                                      notifyConfig.telegram_chat_id,
-                                  })
-                                }
-                                placeholder='-1001234567890'
-                              />
-                            </div>
+                    <SettingTooltipLabel
+                      htmlFor='notify-enabled'
+                      label='通知推送'
+                      labelClassName='cursor-pointer'
+                      side='top'
+                      tooltip='开启后，系统会通过 Telegram 及下方「推送渠道」里的邮件、Server酱等渠道发送关键事件通知。点击配置按钮设置 Bot Token 和通知类型。'
+                      leading={
+                        <Popover>
+                          <PopoverTrigger asChild>
                             <Button
                               variant='outline'
-                              size='sm'
-                              className='w-full'
-                              onClick={() => testNotifyMutation.mutate()}
-                              disabled={
-                                testNotifyMutation.isPending ||
-                                !notifyConfig.telegram_bot_token ||
-                                !notifyConfig.telegram_chat_id
-                              }
+                              size='icon'
+                              className='h-7 w-7'
                             >
-                              {testNotifyMutation.isPending
-                                ? '发送中...'
-                                : '发送测试通知'}
+                              <Settings className='h-3.5 w-3.5' />
                             </Button>
-                            <div className='space-y-2 border-t pt-3'>
-                              <div className='flex items-center gap-2'>
-                                <Checkbox
-                                  id='notify-subscribe-fetch'
-                                  checked={notifyConfig.notify_subscribe_fetch}
-                                  onCheckedChange={(checked) =>
+                          </PopoverTrigger>
+                          <PopoverContent
+                            className='w-80'
+                            side='bottom'
+                            align='start'
+                          >
+                            <div className='space-y-4'>
+                              <div className='space-y-2'>
+                                <Label htmlFor='telegram-bot-token'>
+                                  Bot Token
+                                </Label>
+                                <Input
+                                  id='telegram-bot-token'
+                                  value={notifyConfig.telegram_bot_token}
+                                  onChange={(e) =>
+                                    setNotifyDraft((prev) => ({
+                                      ...prev,
+                                      telegram_bot_token: e.target.value,
+                                    }))
+                                  }
+                                  onBlur={() =>
                                     saveNotifyConfig({
-                                      notify_subscribe_fetch: checked === true,
+                                      telegram_bot_token:
+                                        notifyConfig.telegram_bot_token,
                                     })
                                   }
+                                  placeholder='123456:ABC-DEF...'
                                 />
-                                <Label
-                                  htmlFor='notify-subscribe-fetch'
-                                  className='cursor-pointer text-sm'
-                                >
-                                  订阅获取通知
-                                </Label>
                               </div>
-                              <div className='flex items-center gap-2'>
-                                <Checkbox
-                                  id='notify-login'
-                                  checked={notifyConfig.notify_login}
-                                  onCheckedChange={(checked) =>
+                              <div className='space-y-2'>
+                                <Label htmlFor='telegram-chat-id'>
+                                  Chat ID
+                                </Label>
+                                <Input
+                                  id='telegram-chat-id'
+                                  value={notifyConfig.telegram_chat_id}
+                                  onChange={(e) =>
+                                    setNotifyDraft((prev) => ({
+                                      ...prev,
+                                      telegram_chat_id: e.target.value,
+                                    }))
+                                  }
+                                  onBlur={() =>
                                     saveNotifyConfig({
-                                      notify_login: checked === true,
+                                      telegram_chat_id:
+                                        notifyConfig.telegram_chat_id,
                                     })
                                   }
+                                  placeholder='-1001234567890'
                                 />
-                                <Label
-                                  htmlFor='notify-login'
-                                  className='cursor-pointer text-sm'
-                                >
-                                  登录通知
-                                </Label>
                               </div>
-                              <div className='flex items-center gap-2'>
-                                <Checkbox
-                                  id='notify-ip-ban'
-                                  checked={notifyConfig.notify_ip_ban}
-                                  onCheckedChange={(checked) =>
-                                    saveNotifyConfig({
-                                      notify_ip_ban: checked === true,
-                                    })
-                                  }
-                                />
-                                <Label
-                                  htmlFor='notify-ip-ban'
-                                  className='cursor-pointer text-sm'
-                                >
-                                  IP 封禁通知
-                                </Label>
-                              </div>
-                              <div className='flex items-center gap-2'>
-                                <Checkbox
-                                  id='notify-silent-mode'
-                                  checked={notifyConfig.notify_silent_mode}
-                                  onCheckedChange={(checked) =>
-                                    saveNotifyConfig({
-                                      notify_silent_mode: checked === true,
-                                    })
-                                  }
-                                />
-                                <Label
-                                  htmlFor='notify-silent-mode'
-                                  className='cursor-pointer text-sm'
-                                >
-                                  静默模式通知
-                                </Label>
-                              </div>
-                              <div className='flex items-center gap-2'>
-                                <Checkbox
-                                  id='notify-expiry'
-                                  checked={notifyConfig.notify_expiry}
-                                  onCheckedChange={(checked) =>
-                                    saveNotifyConfig({
-                                      notify_expiry: checked === true,
-                                    })
-                                  }
-                                />
-                                <Label
-                                  htmlFor='notify-expiry'
-                                  className='cursor-pointer text-sm'
-                                >
-                                  订阅到期通知
-                                </Label>
-                              </div>
-                              {/* 节点探测上下线:探测判定节点连不上/恢复时推送 */}
-                              <div className='flex items-center gap-2'>
-                                <Checkbox
-                                  id='notify-node-probe-offline'
-                                  checked={
-                                    notifyConfig.notify_node_probe_offline
-                                  }
-                                  onCheckedChange={(checked) =>
-                                    saveNotifyConfig({
-                                      notify_node_probe_offline:
-                                        checked === true,
-                                    })
-                                  }
-                                />
-                                <Label
-                                  htmlFor='notify-node-probe-offline'
-                                  className='cursor-pointer text-sm'
-                                >
-                                  节点探测离线
-                                </Label>
-                              </div>
-                              <div className='flex items-center gap-2'>
-                                <Checkbox
-                                  id='notify-node-probe-online'
-                                  checked={
-                                    notifyConfig.notify_node_probe_online
-                                  }
-                                  onCheckedChange={(checked) =>
-                                    saveNotifyConfig({
-                                      notify_node_probe_online:
-                                        checked === true,
-                                    })
-                                  }
-                                />
-                                <Label
-                                  htmlFor='notify-node-probe-online'
-                                  className='cursor-pointer text-sm'
-                                >
-                                  节点探测恢复
-                                </Label>
+                              <Button
+                                variant='outline'
+                                size='sm'
+                                className='w-full'
+                                onClick={() => testNotifyMutation.mutate()}
+                                disabled={
+                                  testNotifyMutation.isPending ||
+                                  !notifyConfig.telegram_bot_token ||
+                                  !notifyConfig.telegram_chat_id
+                                }
+                              >
+                                {testNotifyMutation.isPending
+                                  ? '发送中...'
+                                  : '发送测试通知'}
+                              </Button>
+                              <div className='space-y-2 border-t pt-3'>
+                                {NOTIFY_EVENT_OPTIONS.map((item) => (
+                                  <div
+                                    key={item.key}
+                                    className='flex items-center gap-2'
+                                  >
+                                    <Checkbox
+                                      id={item.id}
+                                      checked={notifyConfig[item.key]}
+                                      onCheckedChange={(checked) =>
+                                        saveNotifyConfig({
+                                          [item.key]: checked === true,
+                                        })
+                                      }
+                                    />
+                                    <Label
+                                      htmlFor={item.id}
+                                      className='cursor-pointer text-sm'
+                                    >
+                                      {item.label}
+                                    </Label>
+                                  </div>
+                                ))}
                               </div>
                             </div>
-                          </div>
-                        </PopoverContent>
-                      </Popover>
-                      <Label
-                        htmlFor='notify-enabled'
-                        className='cursor-pointer'
-                      >
-                        通知推送
-                      </Label>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <CircleHelp className='text-muted-foreground h-4 w-4 cursor-help' />
-                        </TooltipTrigger>
-                        <TooltipContent side='top' className='max-w-xs'>
-                          <p>
-                            开启后，系统会通过 Telegram
-                            及下方「推送渠道」里的邮件、Server酱等渠道发送关键事件通知。点击配置按钮设置
-                            Bot Token 和通知类型。
-                          </p>
-                        </TooltipContent>
-                      </Tooltip>
-                    </div>
+                          </PopoverContent>
+                        </Popover>
+                      }
+                    />
                     <Switch
                       id='notify-enabled'
                       checked={notifyConfig.notify_enabled}
@@ -959,95 +872,74 @@ function SystemSettingsPage() {
 
                   {/* 静默模式 */}
                   <div className='flex items-center justify-between rounded-lg border border-orange-200 bg-orange-50 p-3 dark:border-orange-900 dark:bg-orange-950'>
-                    <div className='flex items-center gap-2'>
-                      <Label htmlFor='silent-mode' className='cursor-pointer'>
-                        静默模式
-                      </Label>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <CircleHelp className='text-muted-foreground h-4 w-4 cursor-help' />
-                        </TooltipTrigger>
-                        <TooltipContent side='top' className='max-w-xs'>
-                          <p>
-                            开启后服务响应返回 404，获取一次订阅后恢复访问{' '}
-                            {silentModeTimeout} 分钟。
-                          </p>
-                        </TooltipContent>
-                      </Tooltip>
-                    </div>
+                    <SettingTooltipLabel
+                      htmlFor='silent-mode'
+                      label='静默模式'
+                      labelClassName='cursor-pointer'
+                      side='top'
+                      tooltip={
+                        <>
+                          开启后服务响应返回 404，获取一次订阅后恢复访问{' '}
+                          {resolvedConfig.silent_mode_timeout} 分钟。
+                        </>
+                      }
+                    />
                     <Switch
                       id='silent-mode'
-                      checked={silentMode}
+                      checked={resolvedConfig.silent_mode}
                       onCheckedChange={(checked) =>
                         updateConfig({ silent_mode: checked })
                       }
-                      disabled={loadingConfig || updateConfigMutation.isPending}
+                      disabled={isConfigBusy}
                     />
                   </div>
 
                   {/* 订阅响应头流量信息 */}
                   <div className='flex items-center justify-between rounded-lg border p-3'>
-                    <div className='flex items-center gap-2'>
-                      <Label
-                        htmlFor='enable-sub-traffic-header'
-                        className='cursor-pointer'
-                      >
-                        订阅响应头流量信息
-                      </Label>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <CircleHelp className='text-muted-foreground h-4 w-4 cursor-help' />
-                        </TooltipTrigger>
-                        <TooltipContent side='top' className='max-w-xs'>
-                          <p>
-                            开启后，获取订阅时读取探针和外部订阅流量数据，并在响应头中写入
-                            subscription-userinfo
-                            信息。关闭后跳过流量读取，不写入流量响应头。
-                          </p>
-                        </TooltipContent>
-                      </Tooltip>
-                    </div>
+                    <SettingTooltipLabel
+                      htmlFor='enable-sub-traffic-header'
+                      label='订阅响应头流量信息'
+                      labelClassName='cursor-pointer'
+                      side='top'
+                      tooltip='开启后，获取订阅时读取探针和外部订阅流量数据，并在响应头中写入 subscription-userinfo 信息。关闭后跳过流量读取，不写入流量响应头。'
+                    />
                     <Switch
                       id='enable-sub-traffic-header'
-                      checked={enableSubTrafficHeader}
+                      checked={resolvedConfig.enable_sub_traffic_header}
                       onCheckedChange={(checked) =>
                         updateConfig({ enable_sub_traffic_header: checked })
                       }
-                      disabled={loadingConfig || updateConfigMutation.isPending}
+                      disabled={isConfigBusy}
                     />
                   </div>
                 </div>
 
                 {/* 静默模式超时设置 */}
-                {silentMode && (
+                {resolvedConfig.silent_mode && (
                   <div className='mt-4 space-y-2 rounded-lg border border-orange-200 bg-orange-50 p-3 dark:border-orange-900 dark:bg-orange-950'>
-                    <div className='flex items-center gap-2'>
-                      <Label htmlFor='silent-mode-timeout'>
-                        恢复访问时长（分钟）
-                      </Label>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <CircleHelp className='text-muted-foreground h-4 w-4 cursor-help' />
-                        </TooltipTrigger>
-                        <TooltipContent side='top' className='max-w-xs'>
-                          <p>用户获取订阅后，服务器恢复访问的时长。</p>
-                        </TooltipContent>
-                      </Tooltip>
-                    </div>
+                    <SettingTooltipLabel
+                      htmlFor='silent-mode-timeout'
+                      label='恢复访问时长（分钟）'
+                      side='top'
+                      tooltip='用户获取订阅后，服务器恢复访问的时长。'
+                    />
                     <Input
                       id='silent-mode-timeout'
                       type='number'
                       min={1}
                       max={1440}
-                      value={silentModeTimeout}
-                      disabled={loadingConfig || updateConfigMutation.isPending}
+                      value={resolvedConfig.silent_mode_timeout}
+                      disabled={isConfigBusy}
                       onChange={(e) =>
                         patchConfigDraft({
                           silent_mode_timeout: parseInt(e.target.value) || 15,
                         })
                       }
                       onBlur={() =>
-                        updateConfig({ silent_mode_timeout: silentModeTimeout })
+                        updateConfig({
+                          silent_mode_timeout:
+                            resolvedConfig.silent_mode_timeout,
+                        })
                       }
                       className='max-w-32'
                     />
@@ -1057,34 +949,23 @@ function SystemSettingsPage() {
                 {/* 订阅信息节点 */}
                 <div className='mt-4 space-y-3 rounded-lg border p-4'>
                   <div className='flex items-center justify-between'>
-                    <div className='flex items-center gap-2'>
-                      <Label
-                        htmlFor='enable-sub-info-nodes'
-                        className='cursor-pointer font-medium'
-                      >
-                        订阅信息节点
-                      </Label>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <CircleHelp className='text-muted-foreground h-4 w-4 cursor-help' />
-                        </TooltipTrigger>
-                        <TooltipContent side='top' className='max-w-xs'>
-                          <p>
-                            开启后，订阅输出时在节点列表顶部添加过期时间和剩余流量信息节点。
-                          </p>
-                        </TooltipContent>
-                      </Tooltip>
-                    </div>
+                    <SettingTooltipLabel
+                      htmlFor='enable-sub-info-nodes'
+                      label='订阅信息节点'
+                      labelClassName='cursor-pointer font-medium'
+                      side='top'
+                      tooltip='开启后，订阅输出时在节点列表顶部添加过期时间和剩余流量信息节点。'
+                    />
                     <Switch
                       id='enable-sub-info-nodes'
-                      checked={enableSubInfoNodes}
+                      checked={resolvedConfig.enable_sub_info_nodes}
                       onCheckedChange={(checked) =>
                         updateConfig({ enable_sub_info_nodes: checked })
                       }
-                      disabled={loadingConfig || updateConfigMutation.isPending}
+                      disabled={isConfigBusy}
                     />
                   </div>
-                  {enableSubInfoNodes && (
+                  {resolvedConfig.enable_sub_info_nodes && (
                     <div className='flex items-start justify-between gap-4 border-t pt-3'>
                       <div className='flex-1 space-y-1'>
                         <Label htmlFor='sub-info-v2ray-only'>
@@ -1097,17 +978,15 @@ function SystemSettingsPage() {
                       </div>
                       <Switch
                         id='sub-info-v2ray-only'
-                        checked={subInfoV2RayOnly}
+                        checked={resolvedConfig.sub_info_v2ray_only}
                         onCheckedChange={(checked) =>
                           updateConfig({ sub_info_v2ray_only: checked })
                         }
-                        disabled={
-                          loadingConfig || updateConfigMutation.isPending
-                        }
+                        disabled={isConfigBusy}
                       />
                     </div>
                   )}
-                  {enableSubInfoNodes && (
+                  {resolvedConfig.enable_sub_info_nodes && (
                     <div className='grid grid-cols-2 gap-3 border-t pt-3'>
                       <div className='space-y-2'>
                         <Label htmlFor='sub-info-expire-prefix'>
@@ -1115,7 +994,7 @@ function SystemSettingsPage() {
                         </Label>
                         <Input
                           id='sub-info-expire-prefix'
-                          value={subInfoExpirePrefix}
+                          value={resolvedConfig.sub_info_expire_prefix}
                           onChange={(e) =>
                             patchConfigDraft({
                               sub_info_expire_prefix: e.target.value,
@@ -1123,12 +1002,11 @@ function SystemSettingsPage() {
                           }
                           onBlur={() =>
                             updateConfig({
-                              sub_info_expire_prefix: subInfoExpirePrefix,
+                              sub_info_expire_prefix:
+                                resolvedConfig.sub_info_expire_prefix,
                             })
                           }
-                          disabled={
-                            loadingConfig || updateConfigMutation.isPending
-                          }
+                          disabled={isConfigBusy}
                           placeholder='📅过期时间'
                         />
                       </div>
@@ -1138,7 +1016,7 @@ function SystemSettingsPage() {
                         </Label>
                         <Input
                           id='sub-info-traffic-prefix'
-                          value={subInfoTrafficPrefix}
+                          value={resolvedConfig.sub_info_traffic_prefix}
                           onChange={(e) =>
                             patchConfigDraft({
                               sub_info_traffic_prefix: e.target.value,
@@ -1146,12 +1024,11 @@ function SystemSettingsPage() {
                           }
                           onBlur={() =>
                             updateConfig({
-                              sub_info_traffic_prefix: subInfoTrafficPrefix,
+                              sub_info_traffic_prefix:
+                                resolvedConfig.sub_info_traffic_prefix,
                             })
                           }
-                          disabled={
-                            loadingConfig || updateConfigMutation.isPending
-                          }
+                          disabled={isConfigBusy}
                           placeholder='⌛剩余流量'
                         />
                       </div>
@@ -1191,12 +1068,12 @@ function SystemSettingsPage() {
                     </p>
                   </div>
                   <Switch
-                    checked={skipLocalIP}
+                    checked={resolvedConfig.skip_local_ip}
                     onCheckedChange={(v) => {
                       patchConfigDraft({ skip_local_ip: v })
                       updateConfig({ skip_local_ip: v })
                     }}
-                    disabled={loadingConfig || updateConfigMutation.isPending}
+                    disabled={isConfigBusy}
                   />
                 </div>
 
@@ -1210,12 +1087,12 @@ function SystemSettingsPage() {
                     </p>
                   </div>
                   <Switch
-                    checked={blockUnknownSubUA}
+                    checked={resolvedConfig.block_unknown_subscription_ua}
                     onCheckedChange={(v) => {
                       patchConfigDraft({ block_unknown_subscription_ua: v })
                       updateConfig({ block_unknown_subscription_ua: v })
                     }}
-                    disabled={loadingConfig || updateConfigMutation.isPending}
+                    disabled={isConfigBusy}
                   />
                 </div>
 
@@ -1235,58 +1112,13 @@ function SystemSettingsPage() {
                   <p className='text-muted-foreground text-xs'>
                     限制登录失败次数，防止暴力破解密码
                   </p>
-                  <div className='grid grid-cols-1 gap-3 sm:grid-cols-3'>
-                    <div className='space-y-1'>
-                      <Label className='text-xs'>最大尝试次数</Label>
-                      <Input
-                        type='number'
-                        min={1}
-                        value={loginRateMaxAttempts}
-                        onChange={(e) =>
-                          patchConfigDraft({
-                            login_rate_max_attempts:
-                              Number(e.target.value) || 5,
-                          })
-                        }
-                        disabled={
-                          loadingConfig || updateConfigMutation.isPending
-                        }
-                      />
-                    </div>
-                    <div className='space-y-1'>
-                      <Label className='text-xs'>时间窗口 (分钟)</Label>
-                      <Input
-                        type='number'
-                        min={1}
-                        value={loginRateWindow}
-                        onChange={(e) =>
-                          patchConfigDraft({
-                            login_rate_window: Number(e.target.value) || 60,
-                          })
-                        }
-                        disabled={
-                          loadingConfig || updateConfigMutation.isPending
-                        }
-                      />
-                    </div>
-                    <div className='space-y-1'>
-                      <Label className='text-xs'>锁定时长 (分钟)</Label>
-                      <Input
-                        type='number'
-                        min={1}
-                        value={loginRateLockDuration}
-                        onChange={(e) =>
-                          patchConfigDraft({
-                            login_rate_lock_duration:
-                              Number(e.target.value) || 60,
-                          })
-                        }
-                        disabled={
-                          loadingConfig || updateConfigMutation.isPending
-                        }
-                      />
-                    </div>
-                  </div>
+                  <SecurityNumberFieldGrid
+                    fields={LOGIN_RATE_FIELDS}
+                    gridClassName='sm:grid-cols-3'
+                    config={resolvedConfig}
+                    disabled={isConfigBusy}
+                    onPatch={patchConfigDraft}
+                  />
                 </div>
 
                 <hr className='border-border/50' />
@@ -1301,68 +1133,22 @@ function SystemSettingsPage() {
                       </p>
                     </div>
                     <Switch
-                      checked={bruteForceEnabled}
+                      checked={resolvedConfig.brute_force_enabled}
                       onCheckedChange={(v) => {
                         patchConfigDraft({ brute_force_enabled: v })
                         updateConfig({ brute_force_enabled: v })
                       }}
-                      disabled={loadingConfig || updateConfigMutation.isPending}
+                      disabled={isConfigBusy}
                     />
                   </div>
-                  {bruteForceEnabled && (
-                    <div className='grid grid-cols-1 gap-3 sm:grid-cols-3'>
-                      <div className='space-y-1'>
-                        <Label className='text-xs'>最大失败次数</Label>
-                        <Input
-                          type='number'
-                          min={1}
-                          value={bruteForceMaxFailures}
-                          onChange={(e) =>
-                            patchConfigDraft({
-                              brute_force_max_failures:
-                                Number(e.target.value) || 5,
-                            })
-                          }
-                          disabled={
-                            loadingConfig || updateConfigMutation.isPending
-                          }
-                        />
-                      </div>
-                      <div className='space-y-1'>
-                        <Label className='text-xs'>统计窗口 (分钟)</Label>
-                        <Input
-                          type='number'
-                          min={1}
-                          value={bruteForceWindow}
-                          onChange={(e) =>
-                            patchConfigDraft({
-                              brute_force_window:
-                                Number(e.target.value) || 1440,
-                            })
-                          }
-                          disabled={
-                            loadingConfig || updateConfigMutation.isPending
-                          }
-                        />
-                      </div>
-                      <div className='space-y-1'>
-                        <Label className='text-xs'>封禁时长 (分钟)</Label>
-                        <Input
-                          type='number'
-                          min={1}
-                          value={bruteForceBlockDuration}
-                          onChange={(e) =>
-                            patchConfigDraft({
-                              brute_force_block_duration:
-                                Number(e.target.value) || 1440,
-                            })
-                          }
-                          disabled={
-                            loadingConfig || updateConfigMutation.isPending
-                          }
-                        />
-                      </div>
-                    </div>
+                  {resolvedConfig.brute_force_enabled && (
+                    <SecurityNumberFieldGrid
+                      fields={BRUTE_FORCE_FIELDS}
+                      gridClassName='sm:grid-cols-3'
+                      config={resolvedConfig}
+                      disabled={isConfigBusy}
+                      onPatch={patchConfigDraft}
+                    />
                   )}
                 </div>
 
@@ -1378,50 +1164,22 @@ function SystemSettingsPage() {
                       </p>
                     </div>
                     <Switch
-                      checked={subRateLimitEnabled}
+                      checked={resolvedConfig.sub_rate_limit_enabled}
                       onCheckedChange={(v) => {
                         patchConfigDraft({ sub_rate_limit_enabled: v })
                         updateConfig({ sub_rate_limit_enabled: v })
                       }}
-                      disabled={loadingConfig || updateConfigMutation.isPending}
+                      disabled={isConfigBusy}
                     />
                   </div>
-                  {subRateLimitEnabled && (
-                    <div className='grid grid-cols-1 gap-3 sm:grid-cols-2'>
-                      <div className='space-y-1'>
-                        <Label className='text-xs'>最大请求次数</Label>
-                        <Input
-                          type='number'
-                          min={1}
-                          value={subRateLimitMax}
-                          onChange={(e) =>
-                            patchConfigDraft({
-                              sub_rate_limit_max: Number(e.target.value) || 30,
-                            })
-                          }
-                          disabled={
-                            loadingConfig || updateConfigMutation.isPending
-                          }
-                        />
-                      </div>
-                      <div className='space-y-1'>
-                        <Label className='text-xs'>时间窗口 (分钟)</Label>
-                        <Input
-                          type='number'
-                          min={1}
-                          value={subRateLimitWindow}
-                          onChange={(e) =>
-                            patchConfigDraft({
-                              sub_rate_limit_window:
-                                Number(e.target.value) || 120,
-                            })
-                          }
-                          disabled={
-                            loadingConfig || updateConfigMutation.isPending
-                          }
-                        />
-                      </div>
-                    </div>
+                  {resolvedConfig.sub_rate_limit_enabled && (
+                    <SecurityNumberFieldGrid
+                      fields={SUB_RATE_LIMIT_FIELDS}
+                      gridClassName='sm:grid-cols-2'
+                      config={resolvedConfig}
+                      disabled={isConfigBusy}
+                      onPatch={patchConfigDraft}
+                    />
                   )}
                 </div>
 
@@ -1429,21 +1187,28 @@ function SystemSettingsPage() {
                   className='w-full sm:w-auto'
                   onClick={() =>
                     updateConfig({
-                      login_rate_max_attempts: loginRateMaxAttempts,
-                      login_rate_window: loginRateWindow,
-                      login_rate_lock_duration: loginRateLockDuration,
-                      brute_force_enabled: bruteForceEnabled,
-                      brute_force_max_failures: bruteForceMaxFailures,
-                      brute_force_window: bruteForceWindow,
-                      brute_force_block_duration: bruteForceBlockDuration,
-                      sub_rate_limit_enabled: subRateLimitEnabled,
-                      sub_rate_limit_max: subRateLimitMax,
-                      sub_rate_limit_window: subRateLimitWindow,
-                      skip_local_ip: skipLocalIP,
-                      block_unknown_subscription_ua: blockUnknownSubUA,
+                      login_rate_max_attempts:
+                        resolvedConfig.login_rate_max_attempts,
+                      login_rate_window: resolvedConfig.login_rate_window,
+                      login_rate_lock_duration:
+                        resolvedConfig.login_rate_lock_duration,
+                      brute_force_enabled: resolvedConfig.brute_force_enabled,
+                      brute_force_max_failures:
+                        resolvedConfig.brute_force_max_failures,
+                      brute_force_window: resolvedConfig.brute_force_window,
+                      brute_force_block_duration:
+                        resolvedConfig.brute_force_block_duration,
+                      sub_rate_limit_enabled:
+                        resolvedConfig.sub_rate_limit_enabled,
+                      sub_rate_limit_max: resolvedConfig.sub_rate_limit_max,
+                      sub_rate_limit_window:
+                        resolvedConfig.sub_rate_limit_window,
+                      skip_local_ip: resolvedConfig.skip_local_ip,
+                      block_unknown_subscription_ua:
+                        resolvedConfig.block_unknown_subscription_ua,
                     })
                   }
-                  disabled={loadingConfig || updateConfigMutation.isPending}
+                  disabled={isConfigBusy}
                 >
                   保存安全配置
                 </Button>
