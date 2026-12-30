@@ -1,20 +1,27 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { Link, createFileRoute, redirect } from '@tanstack/react-router'
 import { Base64 } from 'js-base64'
 import {
   AlertCircle,
   AlertTriangle,
+  ArrowUpDown,
   Check,
+  ChevronDown,
   Copy,
   Download,
+  FileCode2,
   FileStack,
-  Loader2,
+  Globe,
+  Info,
+  MoreHorizontal,
   Pencil,
   Plus,
   QrCode,
   RefreshCw,
   Trash2,
+  Upload,
+  Users,
 } from 'lucide-react'
 import { QRCodeCanvas } from 'qrcode.react'
 import { toast } from 'sonner'
@@ -24,7 +31,6 @@ import singboxIcon from '@/assets/icons/sing-box_color.png'
 import uriIcon from '@/assets/icons/uri-color.svg'
 import { useAuthStore } from '@/stores/auth-store'
 import { api } from '@/lib/api'
-import { handleServerError } from '@/lib/handle-server-error'
 import { profileQueryFn } from '@/lib/profile'
 import { cn } from '@/lib/utils'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -54,16 +60,31 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { SubscriptionConfigDialog } from '@/components/subscription/subscription-config-dialog'
+import { SubscriptionDeleteDialog } from '@/components/subscription/subscription-delete-dialog'
 import {
   type AdminSubscribeFile,
   SubscriptionFormDialog,
 } from '@/components/subscription/subscription-form-dialog'
+import {
+  type ImportDialogTab,
+  SubscriptionImportDialog,
+} from '@/components/subscription/subscription-import-dialog'
+import { SubscriptionReorderDialog } from '@/components/subscription/subscription-reorder-dialog'
+import { SubscriptionUsersDialog } from '@/components/subscription/subscription-users-dialog'
 
 export const Route = createFileRoute('/subscription/')({
   beforeLoad: () => {
@@ -198,27 +219,27 @@ function selectElementText(element: HTMLElement | null) {
 function SubscriptionCardSkeleton() {
   return (
     <Card className='flex flex-col justify-between'>
-      <CardHeader>
-        <div className='flex items-start gap-3'>
-          <Skeleton className='size-12 shrink-0 rounded-xl' />
+      <CardHeader className='space-y-2.5'>
+        <div className='flex items-start justify-between gap-2'>
           <div className='min-w-0 flex-1 space-y-2'>
-            <Skeleton className='h-5 w-40' />
-            <Skeleton className='h-4 w-56' />
+            <Skeleton className='h-5 w-44' />
+            <Skeleton className='h-4 w-60' />
           </div>
+          <Skeleton className='size-8 shrink-0 rounded-md' />
+        </div>
+        <div className='flex flex-wrap items-center gap-1.5'>
+          <Skeleton className='h-5 w-16 rounded-full' />
+          <Skeleton className='h-5 w-16 rounded-full' />
+          <Skeleton className='h-4 w-24' />
         </div>
       </CardHeader>
       <CardContent className='space-y-4'>
-        <div className='flex items-center justify-end gap-2'>
-          <Skeleton className='h-5 w-16 rounded-full' />
-          <Skeleton className='h-4 w-28' />
-        </div>
         <div className='flex flex-wrap gap-1.5'>
           <Skeleton className='h-7 w-24 rounded-md' />
           <Skeleton className='h-7 w-20 rounded-md' />
           <Skeleton className='h-7 w-24 rounded-md' />
         </div>
         <Skeleton className='h-16 w-full rounded-lg' />
-        <Skeleton className='h-4 w-3/4' />
         <div className='grid grid-cols-2 gap-2'>
           <Skeleton className='h-8 w-full rounded-md' />
           <Skeleton className='h-8 w-full rounded-md' />
@@ -229,7 +250,6 @@ function SubscriptionCardSkeleton() {
 }
 
 function SubscriptionPage() {
-  const queryClient = useQueryClient()
   const { auth } = useAuthStore()
   const [qrTarget, setQrTarget] = useState<QrTarget | null>(null)
   const [expiredCopyTarget, setExpiredCopyTarget] =
@@ -244,6 +264,13 @@ function SubscriptionPage() {
     null
   )
   const [deletingFile, setDeletingFile] = useState<SubscribeFile | null>(null)
+  const [usersTarget, setUsersTarget] = useState<SubscribeFile | null>(null)
+  const [configTarget, setConfigTarget] = useState<SubscribeFile | null>(null)
+  const [reorderDialogOpen, setReorderDialogOpen] = useState(false)
+  const [importDialogState, setImportDialogState] = useState<{
+    open: boolean
+    tab: ImportDialogTab
+  }>({ open: false, tab: 'import' })
 
   const { data: profile } = useQuery({
     queryKey: ['profile'],
@@ -264,34 +291,26 @@ function SubscriptionPage() {
     staleTime: 60 * 1000,
   })
 
+  const adminFiles = useMemo(
+    () => adminFilesData?.files ?? [],
+    [adminFilesData?.files]
+  )
+
   const adminFilesById = useMemo(() => {
     const map = new Map<number, AdminSubscribeFile>()
-    for (const file of adminFilesData?.files ?? []) {
+    for (const file of adminFiles) {
       map.set(file.id, file)
     }
     return map
-  }, [adminFilesData?.files])
-
-  const deleteMutation = useMutation({
-    mutationFn: async (id: number) => {
-      await api.delete(`/api/admin/subscribe-files/${id}`)
-    },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['user-subscriptions'] })
-      void queryClient.invalidateQueries({
-        queryKey: ['admin-subscribe-files'],
-      })
-      toast.success('订阅已删除')
-      setDeletingFile(null)
-    },
-    onError: (error) => {
-      handleServerError(error)
-    },
-  })
+  }, [adminFiles])
 
   const handleOpenCreate = () => {
     setEditingFile(null)
     setFormDialogOpen(true)
+  }
+
+  const handleOpenImport = (tab: ImportDialogTab) => {
+    setImportDialogState({ open: true, tab })
   }
 
   const handleOpenEdit = (file: SubscribeFile) => {
@@ -438,13 +457,11 @@ function SubscriptionPage() {
     <div className='bg-background min-h-svh'>
       <main className='mx-auto w-full max-w-5xl px-4 py-8 pt-24 sm:px-6'>
         <div className='flex flex-wrap items-start justify-between gap-4'>
-          <section className='space-y-2'>
+          <section className='space-y-1.5'>
             <h1 className='text-3xl font-semibold tracking-tight'>订阅中心</h1>
             <p className='text-muted-foreground text-sm'>
-              以 sing-box 1.14+ 为主，同时兼容 Clash / Mihomo、Shadowrocket、
-              v2rayN 通用 URI
-              等多客户端；默认「自动识别」一条通用，无法识别时默认下发 sing-box
-              配置。
+              复制或扫码导入订阅链接，默认「自动识别」兼容
+              sing-box、Clash、Shadowrocket 等主流客户端。
             </p>
           </section>
           {isAdmin && (
@@ -461,6 +478,47 @@ function SubscriptionPage() {
                   sing-box 模板
                 </Link>
               </Button>
+              {adminFiles.length > 1 ? (
+                <Button
+                  type='button'
+                  variant='outline'
+                  size='sm'
+                  className='h-9 shrink-0'
+                  disabled={isAdminFilesPending}
+                  onClick={() => setReorderDialogOpen(true)}
+                >
+                  <ArrowUpDown className='mr-1.5 size-4' />
+                  排序
+                </Button>
+              ) : null}
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    type='button'
+                    variant='outline'
+                    size='sm'
+                    className='h-9 shrink-0'
+                  >
+                    <Upload className='mr-1.5 size-4' />
+                    导入
+                    <ChevronDown className='ml-1 size-3.5 opacity-70' />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align='end' className='w-44'>
+                  <DropdownMenuItem onClick={() => handleOpenImport('import')}>
+                    <Globe className='mr-2 size-4' />
+                    远程导入
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => handleOpenImport('upload')}>
+                    <Upload className='mr-2 size-4' />
+                    上传文件
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => handleOpenImport('config')}>
+                    <FileCode2 className='mr-2 size-4' />
+                    从配置创建
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
               <Button
                 type='button'
                 size='sm'
@@ -568,98 +626,80 @@ function SubscriptionPage() {
                     isExpired && 'opacity-75'
                   )}
                 >
-                  <CardHeader>
-                    <div className='flex items-start gap-3 overflow-hidden'>
-                      <button
-                        type='button'
-                        disabled={isQrDisabled}
-                        onClick={() => {
-                          if (!isQrDisabled) {
-                            setQrTarget({
-                              url: subscribeURL,
-                              name: file.name,
-                              formatLabel,
-                            })
-                          }
-                        }}
-                        className={cn(
-                          'flex size-12 shrink-0 items-center justify-center rounded-xl transition-all',
-                          isQrDisabled
-                            ? 'bg-muted text-muted-foreground cursor-not-allowed'
-                            : 'bg-primary/10 text-primary hover:bg-primary/20 cursor-pointer hover:scale-110 active:scale-95'
-                        )}
-                        title={
-                          isExpired
-                            ? '订阅已过期，无法展示二维码'
-                            : isUrlBlocked
-                              ? '短链接未就绪'
-                              : '点击显示二维码'
-                        }
-                      >
-                        <QrCode className='size-6' />
-                      </button>
+                  <CardHeader className='space-y-2.5'>
+                    <div className='flex items-start justify-between gap-2 overflow-hidden'>
                       <div className='min-w-0 flex-1 space-y-1 text-left'>
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <CardTitle className='truncate text-lg'>
-                              {file.name}
-                            </CardTitle>
-                          </TooltipTrigger>
-                          <TooltipContent>{file.name}</TooltipContent>
-                        </Tooltip>
-                        <CardDescription>
-                          {file.description || '—'}
-                        </CardDescription>
+                        <div className='flex items-center gap-2'>
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <CardTitle className='truncate text-lg'>
+                                {file.name}
+                              </CardTitle>
+                            </TooltipTrigger>
+                            <TooltipContent>{file.name}</TooltipContent>
+                          </Tooltip>
+                          {file.latest_version ? (
+                            <Badge
+                              variant='secondary'
+                              className='shrink-0 px-1.5 py-0 text-[11px]'
+                            >
+                              v{file.latest_version}
+                            </Badge>
+                          ) : null}
+                        </div>
+                        {file.description ? (
+                          <CardDescription className='line-clamp-2'>
+                            {file.description}
+                          </CardDescription>
+                        ) : null}
                       </div>
                       {isAdmin ? (
-                        <div className='flex shrink-0 items-center gap-1'>
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Button
-                                type='button'
-                                variant='ghost'
-                                size='icon'
-                                className='size-8'
-                                aria-label={`编辑订阅 ${file.name}`}
-                                disabled={isAdminFilesPending}
-                                onClick={() => handleOpenEdit(file)}
-                              >
-                                <Pencil className='size-4' />
-                              </Button>
-                            </TooltipTrigger>
-                            <TooltipContent>编辑订阅</TooltipContent>
-                          </Tooltip>
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Button
-                                type='button'
-                                variant='ghost'
-                                size='icon'
-                                className='text-muted-foreground hover:text-destructive size-8'
-                                aria-label={`删除订阅 ${file.name}`}
-                                onClick={() => setDeletingFile(file)}
-                              >
-                                <Trash2 className='size-4' />
-                              </Button>
-                            </TooltipTrigger>
-                            <TooltipContent>删除订阅</TooltipContent>
-                          </Tooltip>
-                        </div>
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button
+                              type='button'
+                              variant='ghost'
+                              size='icon'
+                              className='size-8 shrink-0'
+                              aria-label={`更多操作 ${file.name}`}
+                            >
+                              <MoreHorizontal className='size-4' />
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align='end' className='w-44'>
+                            <DropdownMenuItem
+                              disabled={isAdminFilesPending}
+                              onClick={() => handleOpenEdit(file)}
+                            >
+                              <Pencil className='mr-2 size-4' />
+                              编辑订阅
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              onClick={() => setConfigTarget(file)}
+                            >
+                              <FileCode2 className='mr-2 size-4' />
+                              查看/编辑配置
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              onClick={() => setUsersTarget(file)}
+                            >
+                              <Users className='mr-2 size-4' />
+                              分配用户
+                            </DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              variant='destructive'
+                              onClick={() => setDeletingFile(file)}
+                            >
+                              <Trash2 className='mr-2 size-4' />
+                              删除订阅
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
                       ) : null}
                     </div>
-                  </CardHeader>
-                  <CardContent className='space-y-4'>
-                    <div className='flex flex-wrap items-center justify-end gap-2'>
-                      {scopeBadgeLabel ? (
-                        <Badge variant='secondary' className='text-xs'>
-                          {scopeBadgeLabel}
-                        </Badge>
-                      ) : null}
-                      {adminDetail?.template_filename ? (
-                        <Badge variant='outline' className='text-xs'>
-                          模板: {adminDetail.template_filename}
-                        </Badge>
-                      ) : null}
+
+                    <div className='flex flex-wrap items-center gap-1.5'>
                       {file.expire_at ? (
                         isExpired ? (
                           <Badge variant='destructive'>已过期</Badge>
@@ -677,18 +717,29 @@ function SubscriptionPage() {
                           永久有效
                         </Badge>
                       )}
-                      {updatedLabel ? (
-                        <p className='text-muted-foreground text-xs'>
-                          {updatedLabel}
-                        </p>
-                      ) : null}
-                      {file.latest_version ? (
+                      {scopeBadgeLabel ? (
                         <Badge variant='secondary' className='text-xs'>
-                          v{file.latest_version}
+                          {scopeBadgeLabel}
                         </Badge>
                       ) : null}
+                      {adminDetail?.template_filename ? (
+                        <Badge variant='outline' className='text-xs'>
+                          模板: {adminDetail.template_filename}
+                        </Badge>
+                      ) : null}
+                      {file.raw_output ? (
+                        <Badge variant='outline' className='text-xs'>
+                          原始输出
+                        </Badge>
+                      ) : null}
+                      {updatedLabel ? (
+                        <span className='text-muted-foreground ml-auto text-xs'>
+                          {updatedLabel}
+                        </span>
+                      ) : null}
                     </div>
-
+                  </CardHeader>
+                  <CardContent className='space-y-4'>
                     {isExpired ? (
                       <Alert
                         variant='destructive'
@@ -703,7 +754,7 @@ function SubscriptionPage() {
 
                     {format ? (
                       <div
-                        className='flex flex-wrap gap-1.5'
+                        className='flex flex-wrap items-center gap-1.5'
                         role='radiogroup'
                         aria-label='订阅格式'
                       >
@@ -739,6 +790,20 @@ function SubscriptionPage() {
                             </button>
                           )
                         })}
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <button
+                              type='button'
+                              aria-label={`${format.label}格式说明`}
+                              className='text-muted-foreground hover:text-foreground inline-flex size-6 cursor-pointer items-center justify-center rounded-md transition-colors'
+                            >
+                              <Info className='size-3.5' />
+                            </button>
+                          </TooltipTrigger>
+                          <TooltipContent className='max-w-xs leading-relaxed'>
+                            {format.hint}
+                          </TooltipContent>
+                        </Tooltip>
                       </div>
                     ) : null}
 
@@ -783,12 +848,6 @@ function SubscriptionPage() {
                         </code>
                       </div>
                     )}
-
-                    {format ? (
-                      <p className='text-muted-foreground text-xs leading-relaxed'>
-                        {format.hint}
-                      </p>
-                    ) : null}
 
                     <div className='grid grid-cols-2 gap-2'>
                       <Button
@@ -1006,47 +1065,47 @@ function SubscriptionPage() {
             editingFile={editingFile}
           />
 
-          <AlertDialog
-            open={Boolean(deletingFile)}
+          <SubscriptionImportDialog
+            open={importDialogState.open}
+            initialTab={importDialogState.tab}
+            onOpenChange={(open) =>
+              setImportDialogState((prev) => ({ ...prev, open }))
+            }
+            existingFiles={adminFiles}
+          />
+
+          <SubscriptionReorderDialog
+            open={reorderDialogOpen}
+            onOpenChange={setReorderDialogOpen}
+            files={adminFiles}
+          />
+
+          <SubscriptionUsersDialog
+            file={usersTarget}
             onOpenChange={(open) => {
-              if (!open && !deleteMutation.isPending) {
+              if (!open) {
+                setUsersTarget(null)
+              }
+            }}
+          />
+
+          <SubscriptionConfigDialog
+            file={configTarget}
+            onOpenChange={(open) => {
+              if (!open) {
+                setConfigTarget(null)
+              }
+            }}
+          />
+
+          <SubscriptionDeleteDialog
+            file={deletingFile}
+            onOpenChange={(open) => {
+              if (!open) {
                 setDeletingFile(null)
               }
             }}
-          >
-            <AlertDialogContent>
-              <AlertDialogHeader>
-                <AlertDialogTitle>确认删除订阅？</AlertDialogTitle>
-                <AlertDialogDescription>
-                  确定要删除订阅「{deletingFile?.name}
-                  」吗？删除后订阅文件将被移除，已分配给用户的订阅链接将失效，此操作不可撤销。
-                </AlertDialogDescription>
-              </AlertDialogHeader>
-              <AlertDialogFooter>
-                <AlertDialogCancel disabled={deleteMutation.isPending}>
-                  取消
-                </AlertDialogCancel>
-                <AlertDialogAction
-                  disabled={deleteMutation.isPending}
-                  className='bg-destructive text-destructive-foreground hover:bg-destructive/90'
-                  onClick={(event) => {
-                    event.preventDefault()
-                    if (!deletingFile) return
-                    deleteMutation.mutate(deletingFile.id)
-                  }}
-                >
-                  {deleteMutation.isPending ? (
-                    <>
-                      <Loader2 className='mr-2 size-4 animate-spin' />
-                      删除中...
-                    </>
-                  ) : (
-                    '确认删除'
-                  )}
-                </AlertDialogAction>
-              </AlertDialogFooter>
-            </AlertDialogContent>
-          </AlertDialog>
+          />
         </>
       ) : null}
     </div>
