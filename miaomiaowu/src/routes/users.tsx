@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, redirect } from '@tanstack/react-router'
 import { Pencil } from 'lucide-react'
@@ -86,8 +86,7 @@ type CreateState = {
 
 type SubscriptionManageState = {
   username: string
-  selectedIds: number[]
-  initialized: boolean
+  selectedIds: number[] | null
 }
 
 type SubscribeFile = {
@@ -425,46 +424,30 @@ function UsersPage() {
     onError: handleServerError,
   })
 
+  const selectedSubscriptionIds =
+    subscriptionManageState?.selectedIds ??
+    userSubscriptionsQuery.data?.subscription_ids ??
+    []
+
   const toggleSubscriptionSelection = (id: number, nextState?: boolean) => {
     setSubscriptionManageState((prev) => {
       if (!prev) return prev
-      const alreadySelected = prev.selectedIds.includes(id)
+      const currentIds =
+        prev.selectedIds ?? userSubscriptionsQuery.data?.subscription_ids ?? []
+      const alreadySelected = currentIds.includes(id)
       const shouldSelect =
         typeof nextState === 'boolean' ? nextState : !alreadySelected
       if (shouldSelect === alreadySelected) {
-        if (!prev.initialized) {
-          return { ...prev, initialized: true }
-        }
         return prev
       }
       const selectedIds = shouldSelect
-        ? [...prev.selectedIds, id]
-        : prev.selectedIds.filter((existingId) => existingId !== id)
-      return { ...prev, selectedIds, initialized: true }
+        ? [...currentIds, id]
+        : currentIds.filter((existingId) => existingId !== id)
+      return { ...prev, selectedIds }
     })
   }
 
   const users = useMemo(() => usersQuery.data?.users ?? [], [usersQuery.data])
-
-  useEffect(() => {
-    if (!subscriptionManageState || subscriptionManageState.initialized) return
-    if (!userSubscriptionsQuery.isSuccess) return
-    const serverIds = userSubscriptionsQuery.data?.subscription_ids ?? []
-    setSubscriptionManageState((prev) => {
-      if (
-        !prev ||
-        prev.initialized ||
-        prev.username !== subscriptionManageState.username
-      ) {
-        return prev
-      }
-      return { ...prev, selectedIds: serverIds, initialized: true }
-    })
-  }, [
-    subscriptionManageState,
-    userSubscriptionsQuery.isSuccess,
-    userSubscriptionsQuery.data,
-  ])
 
   if (profileLoading) {
     return (
@@ -764,8 +747,7 @@ function UsersPage() {
                             onClick={() =>
                               setSubscriptionManageState({
                                 username: user.username,
-                                selectedIds: [],
-                                initialized: false,
+                                selectedIds: null,
                               })
                             }
                           >
@@ -902,8 +884,7 @@ function UsersPage() {
                         onClick={() =>
                           setSubscriptionManageState({
                             username: user.username,
-                            selectedIds: [],
-                            initialized: false,
+                            selectedIds: null,
                           })
                         }
                       >
@@ -1147,16 +1128,6 @@ function UsersPage() {
         onOpenChange={(open) => {
           if (!open) {
             setSubscriptionManageState(null)
-          } else if (subscriptionManageState && userSubscriptionsQuery.data) {
-            setSubscriptionManageState((prev) => {
-              if (!prev) return prev
-              return {
-                ...prev,
-                selectedIds:
-                  userSubscriptionsQuery.data?.subscription_ids ?? [],
-                initialized: true,
-              }
-            })
           }
         }}
       >
@@ -1183,9 +1154,7 @@ function UsersPage() {
                 subscriptionsQuery.data.length > 0 ? (
                 <div className='max-h-80 space-y-2 overflow-y-auto rounded-md border p-3'>
                   {subscriptionsQuery.data.map((sub) => {
-                    const isChecked =
-                      subscriptionManageState?.selectedIds.includes(sub.id) ??
-                      false
+                    const isChecked = selectedSubscriptionIds.includes(sub.id)
                     return (
                       <div
                         key={sub.id}
@@ -1264,7 +1233,7 @@ function UsersPage() {
                 if (subscriptionManageState) {
                   updateSubscriptionsMutation.mutate({
                     username: subscriptionManageState.username,
-                    subscription_ids: subscriptionManageState.selectedIds,
+                    subscription_ids: selectedSubscriptionIds,
                   })
                 }
               }}

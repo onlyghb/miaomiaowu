@@ -1,27 +1,21 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useSyncExternalStore } from 'react'
 
 export function useMediaQuery(query: string): boolean {
-  const [matches, setMatches] = useState<boolean>(() =>
-    typeof window !== 'undefined' ? window.matchMedia(query).matches : false
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => {
+      if (typeof window === 'undefined') return () => {}
+      const media = window.matchMedia(query)
+      media.addEventListener('change', onStoreChange)
+      return () => media.removeEventListener('change', onStoreChange)
+    },
+    [query]
   )
 
-  useEffect(() => {
-    const media = window.matchMedia(query)
+  const getSnapshot = useCallback(
+    () =>
+      typeof window !== 'undefined' ? window.matchMedia(query).matches : false,
+    [query]
+  )
 
-    // 同步当前查询匹配状态
-    setMatches(media.matches)
-
-    // 创建监听器
-    const listener = (e: MediaQueryListEvent) => {
-      setMatches(e.matches)
-    }
-
-    // 添加监听器
-    media.addEventListener('change', listener)
-
-    // 清理
-    return () => media.removeEventListener('change', listener)
-  }, [query])
-
-  return matches
+  return useSyncExternalStore(subscribe, getSnapshot, () => false)
 }

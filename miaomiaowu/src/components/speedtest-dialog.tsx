@@ -246,21 +246,19 @@ export function SpeedTestDialog({
   })
   const testers = testersData?.testers || []
 
+  const effectiveSource: number | 'master' =
+    source !== 'master' &&
+    testers.length > 0 &&
+    !testers.some((t: any) => t.id === source)
+      ? 'master'
+      : source
+
   useEffect(() => {
-    localStorage.setItem('mmw-speedtest-source', String(source))
-  }, [source])
+    localStorage.setItem('mmw-speedtest-source', String(effectiveSource))
+  }, [effectiveSource])
   useEffect(() => {
     localStorage.setItem('mmw-speedtest-threads', String(threads))
   }, [threads])
-  useEffect(() => {
-    if (
-      source !== 'master' &&
-      testers.length > 0 &&
-      !testers.some((t: any) => t.id === source)
-    ) {
-      setSource('master')
-    }
-  }, [testers, source])
 
   const { data: latestMap } = useLatestSpeedResults(open)
 
@@ -289,7 +287,7 @@ export function SpeedTestDialog({
     if (nodeIds.length === 0) return
     try {
       const body: any = { threads }
-      if (source !== 'master') body.tester_id = source
+      if (effectiveSource !== 'master') body.tester_id = effectiveSource
       if (latencyOnly) body.latency_only = true
       await Promise.all(
         nodeIds.map((id) =>
@@ -388,7 +386,7 @@ export function SpeedTestDialog({
               <span className='text-muted-foreground text-sm'>测速来源:</span>
               <Button
                 size='sm'
-                variant={source === 'master' ? 'default' : 'outline'}
+                variant={effectiveSource === 'master' ? 'default' : 'outline'}
                 onClick={() => setSource('master')}
               >
                 主控本机
@@ -397,7 +395,7 @@ export function SpeedTestDialog({
                 <Button
                   key={x.id}
                   size='sm'
-                  variant={source === x.id ? 'default' : 'outline'}
+                  variant={effectiveSource === x.id ? 'default' : 'outline'}
                   onClick={() => {
                     if (x.online) {
                       setSource(x.id)

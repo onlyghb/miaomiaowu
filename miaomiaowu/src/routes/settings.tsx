@@ -168,12 +168,9 @@ function SettingsPage() {
     staleTime: 5 * 60 * 1000,
   })
 
-  const [shortCodeInput, setShortCodeInput] = useState('')
-  useEffect(() => {
-    if (shortCodeData?.custom_short_code !== undefined) {
-      setShortCodeInput(shortCodeData.custom_short_code)
-    }
-  }, [shortCodeData])
+  const [shortCodeDraft, setShortCodeDraft] = useState<string | null>(null)
+  const shortCodeInput =
+    shortCodeDraft ?? shortCodeData?.custom_short_code ?? ''
 
   const updateShortCodeMutation = useMutation({
     mutationFn: async (code: string) => {
@@ -182,9 +179,12 @@ function SettingsPage() {
       })
       return response.data
     },
-    onSuccess: () => {
+    onSuccess: async () => {
       toast.success('自定义连接已更新')
-      queryClient.invalidateQueries({ queryKey: ['user-custom-short-code'] })
+      await queryClient.invalidateQueries({
+        queryKey: ['user-custom-short-code'],
+      })
+      setShortCodeDraft(null)
     },
     onError: (error) => {
       handleServerError(error)
@@ -392,7 +392,7 @@ function SettingsPage() {
                     id='custom_short_code'
                     placeholder='字母和数字'
                     value={shortCodeInput}
-                    onChange={(e) => setShortCodeInput(e.target.value)}
+                    onChange={(e) => setShortCodeDraft(e.target.value)}
                   />
                 </div>
                 <Button

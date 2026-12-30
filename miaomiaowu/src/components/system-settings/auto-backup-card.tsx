@@ -4,7 +4,7 @@
 // 保存时把占位符原样回传 = 不修改该项。所以这里**不要**把占位符当成真值去做校验。
 //
 // 从妙妙屋X 迁移而来,去掉了「包含数据库」(那是 PostgreSQL 部署用的,妙妙屋只有 SQLite,库本来就在 data/ 里)。
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CloudUpload, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -77,8 +77,7 @@ const empty: AutoBackupConfig = {
 
 export function AutoBackupCard() {
   const queryClient = useQueryClient()
-  const [cfg, setCfg] = useState<AutoBackupConfig>(empty)
-  const [dirty, setDirty] = useState(false)
+  const [draft, setDraft] = useState<AutoBackupConfig | null>(null)
 
   const { data } = useQuery({
     queryKey: ['auto-backup-config'],
@@ -90,28 +89,30 @@ export function AutoBackupCard() {
     staleTime: 60 * 1000,
   })
 
-  useEffect(() => {
-    // 只在没改过时回填,免得后台刷新冲掉正在编辑的内容。
-    if (data?.config && !dirty) setCfg({ ...empty, ...data.config })
-  }, [data, dirty])
+  const serverCfg: AutoBackupConfig = data?.config
+    ? { ...empty, ...data.config }
+    : empty
+  // 只在没改过时使用远端配置,免得后台刷新冲掉正在编辑的内容。
+  const cfg = draft ?? serverCfg
 
   const set = (patch: Partial<AutoBackupConfig>) => {
-    setCfg((p) => ({ ...p, ...patch }))
-    setDirty(true)
+    setDraft((p) => ({ ...(p ?? serverCfg), ...patch }))
   }
   const setSub = <K extends 'webdav' | 's3' | 'gdrive'>(
     key: K,
     patch: Partial<AutoBackupConfig[K]>
   ) => {
-    setCfg((p) => ({ ...p, [key]: { ...p[key], ...patch } }))
-    setDirty(true)
+    setDraft((p) => {
+      const base = p ?? serverCfg
+      return { ...base, [key]: { ...base[key], ...patch } }
+    })
   }
 
   const saveMutation = useMutation({
     mutationFn: async () => (await api.put('/api/admin/backup/auto', cfg)).data,
-    onSuccess: () => {
-      setDirty(false)
-      queryClient.invalidateQueries({ queryKey: ['auto-backup-config'] })
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['auto-backup-config'] })
+      setDraft(null)
       toast.success('自动备份设置已保存')
     },
     onError: (e: any) => toast.error(e?.response?.data?.error || '保存失败'),

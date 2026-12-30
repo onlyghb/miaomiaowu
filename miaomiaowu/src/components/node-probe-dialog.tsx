@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Activity, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -156,8 +156,8 @@ export function NodeProbePanel({ active = true }: { active?: boolean }) {
       remove_enabled?: boolean
       remove_minutes?: number
     }) => (await api.put('/api/admin/node-probe/settings', patch)).data,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['node-probe'] })
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['node-probe'] })
     },
     onError: (e: any) => {
       toast.error(e.response?.data?.error || '保存失败')
@@ -181,32 +181,42 @@ export function NodeProbePanel({ active = true }: { active?: boolean }) {
 
   // 数字输入用本地草稿 + 失焦提交:直接在 onChange 里提交会把「30」的输入过程
   // 变成 3 → 30 两次请求,中间那次还会真的把阈值改成 3 分钟。
-  const [resyncDraft, setResyncDraft] = useState('')
-  useEffect(() => {
-    if (status) setResyncDraft(String(status.resync_minutes ?? 0))
-  }, [status])
+  const [resyncDraft, setResyncDraft] = useState<string | null>(null)
+  const resyncValue =
+    resyncDraft ?? (status ? String(status.resync_minutes ?? 0) : '')
   const commitResync = () => {
+    if (resyncDraft === null) return
     const n = Number(resyncDraft)
     const safe =
       Number.isFinite(n) && n >= 0 ? Math.min(Math.floor(n), 1440) : 0
-    setResyncDraft(String(safe))
     if (safe !== (status?.resync_minutes ?? 0)) {
-      settingsMutation.mutate({ resync_minutes: safe })
+      setResyncDraft(String(safe))
+      settingsMutation.mutate(
+        { resync_minutes: safe },
+        { onSettled: () => setResyncDraft(null) }
+      )
+    } else {
+      setResyncDraft(null)
     }
   }
 
   // 「自动从订阅移除」的阈值,同样本地草稿 + 失焦提交
-  const [removeDraft, setRemoveDraft] = useState('')
-  useEffect(() => {
-    if (status) setRemoveDraft(String(status.remove_minutes ?? 0))
-  }, [status])
+  const [removeDraft, setRemoveDraft] = useState<string | null>(null)
+  const removeValue =
+    removeDraft ?? (status ? String(status.remove_minutes ?? 0) : '')
   const commitRemove = () => {
+    if (removeDraft === null) return
     const n = Number(removeDraft)
     const safe =
       Number.isFinite(n) && n >= 0 ? Math.min(Math.floor(n), 1440) : 0
-    setRemoveDraft(String(safe))
     if (safe !== (status?.remove_minutes ?? 0)) {
-      settingsMutation.mutate({ remove_minutes: safe })
+      setRemoveDraft(String(safe))
+      settingsMutation.mutate(
+        { remove_minutes: safe },
+        { onSettled: () => setRemoveDraft(null) }
+      )
+    } else {
+      setRemoveDraft(null)
     }
   }
 
@@ -291,7 +301,7 @@ export function NodeProbePanel({ active = true }: { active?: boolean }) {
                 min={0}
                 max={1440}
                 className='w-28'
-                value={resyncDraft}
+                value={resyncValue}
                 onChange={(e) => setResyncDraft(e.target.value)}
                 onBlur={commitResync}
                 disabled={settingsMutation.isPending}
@@ -333,7 +343,7 @@ export function NodeProbePanel({ active = true }: { active?: boolean }) {
                     min={0}
                     max={1440}
                     className='w-28'
-                    value={removeDraft}
+                    value={removeValue}
                     onChange={(e) => setRemoveDraft(e.target.value)}
                     onBlur={commitRemove}
                     disabled={settingsMutation.isPending}

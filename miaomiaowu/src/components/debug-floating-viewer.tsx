@@ -26,7 +26,7 @@ function formatElapsed(seconds: number): string {
 
 export function DebugFloatingViewer() {
   const [sheetOpen, setSheetOpen] = useState(false)
-  const [elapsed, setElapsed] = useState('')
+  const [now, setNow] = useState(() => Date.now())
   const logRef = useRef<HTMLPreElement>(null)
   const autoScrollRef = useRef(true)
   const { auth } = useAuthStore()
@@ -102,22 +102,32 @@ export function DebugFloatingViewer() {
   // 客户端每秒计时 + 5分钟自动关闭
   useEffect(() => {
     if (!debugStatus?.enabled || !debugStatus.started_at) {
-      setElapsed('')
       return
     }
     const startTime = new Date(debugStatus.started_at).getTime()
-    const tick = () => {
-      const seconds = Math.floor((Date.now() - startTime) / 1000)
-      setElapsed(formatElapsed(seconds))
+    const timer = setInterval(() => {
+      const currentNow = Date.now()
+      setNow(currentNow)
+      const seconds = Math.floor((currentNow - startTime) / 1000)
       if (seconds >= AUTO_CLOSE_SECONDS) {
-        disableMutation.mutate()
+        disableDebug()
         toast.info('Debug 已自动关闭（超过5分钟）')
       }
-    }
-    tick()
-    const timer = setInterval(tick, 1000)
+    }, 1000)
     return () => clearInterval(timer)
-  }, [debugStatus?.enabled, debugStatus?.started_at])
+  }, [debugStatus?.enabled, debugStatus?.started_at, disableDebug])
+
+  const elapsed =
+    debugStatus?.enabled && debugStatus.started_at
+      ? formatElapsed(
+          Math.max(
+            0,
+            Math.floor(
+              (now - new Date(debugStatus.started_at).getTime()) / 1000
+            )
+          )
+        )
+      : ''
 
   // 自动滚动到底部
   useEffect(() => {
