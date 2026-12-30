@@ -14,8 +14,6 @@ services:
       - "8080"
     volumes:
       - ./data:/app/data
-      - ./data/subscribes:/app/subscribes
-      - ./data/rule_templates:/app/rule_templates
     networks:
       - tunnel
     healthcheck:
@@ -38,5 +36,5 @@ services:
       - tunnel
 
 networks:
-  # Keep outbound connectivity for Tunnel, external subscriptions and probes.
+  # Keep outbound connectivity for Tunnel and external subscriptions.
   tunnel:
