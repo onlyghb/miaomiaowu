@@ -1,10 +1,15 @@
-import { type FormEvent, useMemo, useState } from 'react'
+import { type FormEvent, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Loader2, Search, X } from 'lucide-react'
+import { AlertCircle, Loader2, RefreshCw, Search, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { handleServerError } from '@/lib/handle-server-error'
 import { cn } from '@/lib/utils'
+import {
+  type DialogCloseGuardState,
+  useGuardedDialogClose,
+} from '@/hooks/use-guarded-dialog-close'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -26,6 +31,12 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
+import {
+  type SubscriptionNodeSelectionMode,
+  isSubscriptionFormDirty,
+  isSubscriptionFormSaveBlockedByLookupError,
+} from '@/components/subscription/subscription-dialog-guards'
+import { UnsavedChangesAlertDialog } from '@/components/subscription/unsaved-changes-alert-dialog'
 
 export type AdminSubscribeFile = {
   id: number
@@ -53,7 +64,7 @@ type AdminNodeSummary = {
   tags: string[]
 }
 
-type NodeSelectionMode = 'all' | 'tags' | 'nodes' | 'static'
+type NodeSelectionMode = SubscriptionNodeSelectionMode
 
 const NO_TEMPLATE_VALUE = '__none__'
 const SHORT_CODE_REGEX = /^[a-zA-Z0-9]+$/
@@ -91,56 +102,93 @@ export function SubscriptionFormDialog({
     ? `edit-${editingFile.id}-${editingFile.updated_at}`
     : 'create'
 
+  const {
+    confirmDiscardOpen,
+    setGuardState,
+    requestClose,
+    forceClose,
+    handleOpenChange,
+    handleCancelDiscard,
+    handleConfirmDiscard,
+  } = useGuardedDialogClose({
+    open,
+    onOpenChange,
+  })
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className='max-h-[90vh] overflow-y-auto sm:max-w-xl'>
-        {open ? (
-          <SubscriptionFormInner
-            key={formKey}
-            editingFile={editingFile}
-            onClose={() => onOpenChange(false)}
-          />
-        ) : null}
-      </DialogContent>
-    </Dialog>
+    <>
+      <Dialog open={open} onOpenChange={handleOpenChange}>
+        <DialogContent className='max-h-[90vh] overflow-y-auto sm:max-w-xl'>
+          {open ? (
+            <SubscriptionFormInner
+              key={formKey}
+              editingFile={editingFile}
+              onGuardStateChange={setGuardState}
+              onRequestClose={requestClose}
+              onForceClose={forceClose}
+            />
+          ) : null}
+        </DialogContent>
+      </Dialog>
+
+      <UnsavedChangesAlertDialog
+        open={confirmDiscardOpen}
+        onCancel={handleCancelDiscard}
+        onDiscard={handleConfirmDiscard}
+      />
+    </>
   )
 }
 
 function SubscriptionFormInner({
   editingFile,
-  onClose,
+  onGuardStateChange,
+  onRequestClose,
+  onForceClose,
 }: {
   editingFile: AdminSubscribeFile | null
-  onClose: () => void
+  onGuardStateChange: (state: DialogCloseGuardState) => void
+  onRequestClose: () => void
+  onForceClose: () => void
 }) {
   const queryClient = useQueryClient()
   const isEdit = Boolean(editingFile)
   const initialMode = getInitialSelectionMode(editingFile)
+  const initialName = editingFile?.name ?? ''
+  const initialDescription = editingFile?.description ?? ''
+  const initialFilename = editingFile?.filename ?? ''
+  const initialSelectedTags = editingFile?.selected_tags ?? []
+  const initialSelectedNodeIds = editingFile?.selected_node_ids ?? []
+  const initialTemplateFilename =
+    editingFile?.template_filename || NO_TEMPLATE_VALUE
+  const initialExpireAtLocal = toDateTimeLocalValue(editingFile?.expire_at)
+  const initialCustomShortCode = editingFile?.custom_short_code ?? ''
 
-  const [name, setName] = useState(editingFile?.name ?? '')
-  const [description, setDescription] = useState(editingFile?.description ?? '')
-  const [filename, setFilename] = useState(editingFile?.filename ?? '')
+  const [name, setName] = useState(initialName)
+  const [description, setDescription] = useState(initialDescription)
+  const [filename, setFilename] = useState(initialFilename)
   const [selectionMode, setSelectionMode] =
     useState<NodeSelectionMode>(initialMode)
-  const [selectedTags, setSelectedTags] = useState<string[]>(
-    editingFile?.selected_tags ?? []
-  )
+  const [selectedTags, setSelectedTags] =
+    useState<string[]>(initialSelectedTags)
   const [selectedNodeIds, setSelectedNodeIds] = useState<number[]>(
-    editingFile?.selected_node_ids ?? []
+    initialSelectedNodeIds
   )
   const [nodeSearch, setNodeSearch] = useState('')
   const [templateFilename, setTemplateFilename] = useState(
-    editingFile?.template_filename || NO_TEMPLATE_VALUE
+    initialTemplateFilename
   )
-  const [expireAtLocal, setExpireAtLocal] = useState(
-    toDateTimeLocalValue(editingFile?.expire_at)
-  )
-  const [customShortCode, setCustomShortCode] = useState(
-    editingFile?.custom_short_code ?? ''
-  )
+  const [expireAtLocal, setExpireAtLocal] = useState(initialExpireAtLocal)
+  const [customShortCode, setCustomShortCode] = useState(initialCustomShortCode)
   const [formError, setFormError] = useState<string | null>(null)
 
-  const { data: nodesData, isPending: isNodesPending } = useQuery({
+  const {
+    data: nodesData,
+    isPending: isNodesPending,
+    isError: isNodesError,
+    isFetching: isNodesFetching,
+    refetch: refetchNodes,
+  } = useQuery({
     queryKey: ['nodes'],
     queryFn: async () => {
       const response = await api.get('/api/admin/nodes')
@@ -149,7 +197,13 @@ function SubscriptionFormInner({
     staleTime: 30 * 1000,
   })
 
-  const { data: templatesData, isPending: isTemplatesPending } = useQuery({
+  const {
+    data: templatesData,
+    isPending: isTemplatesPending,
+    isError: isTemplatesError,
+    isFetching: isTemplatesFetching,
+    refetch: refetchTemplates,
+  } = useQuery({
     queryKey: ['rule-templates'],
     queryFn: async () => {
       const response = await api.get('/api/admin/rule-templates')
@@ -293,12 +347,52 @@ function SubscriptionFormInner({
         queryKey: ['admin-subscribe-files'],
       })
       toast.success(isEdit ? '订阅已更新' : '订阅创建成功')
-      onClose()
+      onForceClose()
     },
     onError: (error) => {
       handleServerError(error)
     },
   })
+
+  const isDirty = isSubscriptionFormDirty(
+    {
+      name,
+      description,
+      filename,
+      selectionMode,
+      selectedTags,
+      selectedNodeIds,
+      templateFilename,
+      expireAtLocal,
+      customShortCode,
+    },
+    {
+      name: initialName,
+      description: initialDescription,
+      filename: initialFilename,
+      selectionMode: initialMode,
+      selectedTags: initialSelectedTags,
+      selectedNodeIds: initialSelectedNodeIds,
+      templateFilename: initialTemplateFilename,
+      expireAtLocal: initialExpireAtLocal,
+      customShortCode: initialCustomShortCode,
+    }
+  )
+
+  const isSaveBlockedByLookupError = isSubscriptionFormSaveBlockedByLookupError(
+    {
+      selectionMode,
+      isNodesError,
+      isTemplatesError,
+    }
+  )
+
+  useEffect(() => {
+    onGuardStateChange({ isDirty, isPending: saveMutation.isPending })
+    return () => {
+      onGuardStateChange({ isDirty: false, isPending: false })
+    }
+  }, [isDirty, saveMutation.isPending, onGuardStateChange])
 
   const toggleTag = (tag: string) => {
     setFormError(null)
@@ -329,6 +423,9 @@ function SubscriptionFormInner({
     event.preventDefault()
     setFormError(null)
 
+    if (isSaveBlockedByLookupError) {
+      return
+    }
     if (!name.trim()) {
       setFormError('请输入订阅名称')
       return
@@ -498,6 +595,29 @@ function SubscriptionFormInner({
                 <p className='text-muted-foreground py-2 text-xs'>
                   正在加载标签...
                 </p>
+              ) : isNodesError ? (
+                <Alert variant='destructive' className='py-2.5'>
+                  <AlertCircle />
+                  <AlertDescription className='flex flex-wrap items-center justify-between gap-2 text-xs'>
+                    <span>无法加载节点标签，请重试后再保存。</span>
+                    <Button
+                      type='button'
+                      size='sm'
+                      variant='outline'
+                      className='h-7 px-2 text-xs'
+                      disabled={isNodesFetching}
+                      onClick={() => void refetchNodes()}
+                    >
+                      <RefreshCw
+                        className={cn(
+                          'mr-1.5 size-3.5',
+                          isNodesFetching && 'animate-spin'
+                        )}
+                      />
+                      重试
+                    </Button>
+                  </AlertDescription>
+                </Alert>
               ) : availableTags.length === 0 ? (
                 <p className='text-muted-foreground py-2 text-xs'>
                   暂无可用节点标签，请先在节点管理中为节点添加标签或改用「全部节点」。
@@ -572,6 +692,29 @@ function SubscriptionFormInner({
                 <p className='text-muted-foreground py-3 text-center text-xs'>
                   正在加载节点列表...
                 </p>
+              ) : isNodesError ? (
+                <Alert variant='destructive' className='py-2.5'>
+                  <AlertCircle />
+                  <AlertDescription className='flex flex-wrap items-center justify-between gap-2 text-xs'>
+                    <span>无法加载节点列表，请重试后再保存。</span>
+                    <Button
+                      type='button'
+                      size='sm'
+                      variant='outline'
+                      className='h-7 px-2 text-xs'
+                      disabled={isNodesFetching}
+                      onClick={() => void refetchNodes()}
+                    >
+                      <RefreshCw
+                        className={cn(
+                          'mr-1.5 size-3.5',
+                          isNodesFetching && 'animate-spin'
+                        )}
+                      />
+                      重试
+                    </Button>
+                  </AlertDescription>
+                </Alert>
               ) : filteredNodes.length === 0 ? (
                 <p className='text-muted-foreground py-3 text-center text-xs'>
                   {nodes.length === 0
@@ -628,10 +771,36 @@ function SubscriptionFormInner({
 
         <div className='space-y-1.5'>
           <Label htmlFor='sub-template'>sing-box 模板</Label>
+          {isTemplatesError ? (
+            <Alert variant='destructive' className='py-2.5'>
+              <AlertCircle />
+              <AlertDescription className='flex flex-wrap items-center justify-between gap-2 text-xs'>
+                <span>无法加载 sing-box 模板列表，请重试后再保存。</span>
+                <Button
+                  type='button'
+                  size='sm'
+                  variant='outline'
+                  className='h-7 px-2 text-xs'
+                  disabled={isTemplatesFetching}
+                  onClick={() => void refetchTemplates()}
+                >
+                  <RefreshCw
+                    className={cn(
+                      'mr-1.5 size-3.5',
+                      isTemplatesFetching && 'animate-spin'
+                    )}
+                  />
+                  重试
+                </Button>
+              </AlertDescription>
+            </Alert>
+          ) : null}
           <Select
             value={templateFilename}
             onValueChange={setTemplateFilename}
-            disabled={saveMutation.isPending || isTemplatesPending}
+            disabled={
+              saveMutation.isPending || isTemplatesPending || isTemplatesError
+            }
           >
             <SelectTrigger id='sub-template' className='w-full'>
               <SelectValue placeholder='选择 sing-box 模板（可选）' />
@@ -707,12 +876,15 @@ function SubscriptionFormInner({
         <Button
           type='button'
           variant='outline'
-          onClick={onClose}
+          onClick={onRequestClose}
           disabled={saveMutation.isPending}
         >
           取消
         </Button>
-        <Button type='submit' disabled={saveMutation.isPending}>
+        <Button
+          type='submit'
+          disabled={saveMutation.isPending || isSaveBlockedByLookupError}
+        >
           {saveMutation.isPending ? (
             <>
               <Loader2 className='mr-2 size-4 animate-spin' />

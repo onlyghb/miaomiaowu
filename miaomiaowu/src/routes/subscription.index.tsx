@@ -281,7 +281,13 @@ function SubscriptionPage() {
 
   const isAdmin = Boolean(profile?.is_admin)
 
-  const { data: adminFilesData, isPending: isAdminFilesPending } = useQuery({
+  const {
+    data: adminFilesData,
+    isPending: isAdminFilesPending,
+    isError: isAdminFilesError,
+    isFetching: isAdminFilesFetching,
+    refetch: refetchAdminFiles,
+  } = useQuery({
     queryKey: ['admin-subscribe-files'],
     queryFn: async () => {
       const response = await api.get('/api/admin/subscribe-files')
@@ -315,24 +321,8 @@ function SubscriptionPage() {
 
   const handleOpenEdit = (file: SubscribeFile) => {
     const adminDetail = adminFilesById.get(file.id)
-    setEditingFile(
-      adminDetail ?? {
-        id: file.id,
-        name: file.name,
-        description: file.description,
-        type: file.type,
-        filename: file.filename,
-        expire_at: file.expire_at ?? null,
-        template_filename: '',
-        selected_tags: [],
-        selected_node_ids: [],
-        all_nodes: false,
-        custom_short_code: file.custom_short_code ?? '',
-        raw_output: Boolean(file.raw_output),
-        created_at: file.created_at,
-        updated_at: file.updated_at,
-      }
-    )
+    if (!adminDetail) return
+    setEditingFile(adminDetail)
     setFormDialogOpen(true)
   }
 
@@ -532,6 +522,34 @@ function SubscriptionPage() {
           )}
         </div>
 
+        {isAdmin && isAdminFilesError ? (
+          <Alert variant='destructive' className='mt-6'>
+            <AlertCircle />
+            <AlertTitle>加载订阅管理信息失败</AlertTitle>
+            <AlertDescription className='w-full sm:flex sm:items-center sm:justify-between sm:gap-4'>
+              <span>
+                无法获取订阅的模板与节点配置详情，编辑功能已暂时禁用，请重试。
+              </span>
+              <Button
+                type='button'
+                size='sm'
+                variant='outline'
+                className='mt-2 shrink-0 sm:mt-0'
+                disabled={isAdminFilesFetching}
+                onClick={() => void refetchAdminFiles()}
+              >
+                <RefreshCw
+                  className={cn(
+                    'mr-2 size-4',
+                    isAdminFilesFetching && 'animate-spin'
+                  )}
+                />
+                重试
+              </Button>
+            </AlertDescription>
+          </Alert>
+        ) : null}
+
         <section className='mt-8 grid grid-cols-1 gap-6 md:grid-cols-2'>
           {isSubscriptionsPending ? (
             <>
@@ -668,7 +686,11 @@ function SubscriptionPage() {
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align='end' className='w-44'>
                             <DropdownMenuItem
-                              disabled={isAdminFilesPending}
+                              disabled={
+                                isAdminFilesPending ||
+                                isAdminFilesError ||
+                                !adminDetail
+                              }
                               onClick={() => handleOpenEdit(file)}
                             >
                               <Pencil className='mr-2 size-4' />
