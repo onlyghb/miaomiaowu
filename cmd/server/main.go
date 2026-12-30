@@ -235,8 +235,9 @@ func main() {
 	mux.Handle("/api/dns/resolve", auth.RequireToken(tokenStore, handler.NewDNSHandler()))
 	mux.Handle("/api/subscribe-files", auth.RequireToken(tokenStore, handler.NewSubscribeFilesListHandler(repo)))
 
-	// Create subscription handler for short links
+	// Create subscription handler (shared between /api/singbox/subscribe and short links)
 	subscriptionHandler := handler.NewSubscriptionHandlerConcrete(repo, subscribeDir)
+	mux.Handle("/api/singbox/subscribe", handler.NewSubscriptionEndpoint(tokenStore, repo, subscribeDir))
 
 	// Short link reset endpoint (authenticated)
 	// [安全] 该接口重置的是【全部】订阅短码(subscribe_files/subscription_links 是全局资源,

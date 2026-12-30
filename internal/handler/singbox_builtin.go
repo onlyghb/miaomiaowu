@@ -80,6 +80,18 @@ const builtinSingboxTemplate = `{
   "experimental": { "cache_file": { "enabled": true } }
 }`
 
+// buildSingboxConfigFromNodes 把一组规范的 sing-box 节点（outbounds / endpoints）直接注入内置 sing-box 模板，产出完整配置。
+func buildSingboxConfigFromNodes(nodes []singboxNodeInput, relayGroups []map[string]any) ([]byte, error) {
+	if len(nodes) == 0 {
+		return nil, fmt.Errorf("no valid nodes found")
+	}
+	out, err := injectSingboxNodesIntoTemplate(builtinSingboxTemplate, nodes, relayGroups)
+	if err != nil {
+		return nil, err
+	}
+	return []byte(out), nil
+}
+
 // buildSingboxConfigFromClash 把一份 Clash 配置(已解析成 map)里的节点放进内置 sing-box 模板,产出完整配置。
 //
 // 节点的 dialer-proxy 指向的代理组(中转组)要一起带上,变成 urltest 出站;否则节点的 detour 悬空,

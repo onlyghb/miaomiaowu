@@ -14,7 +14,7 @@ import (
 // (分钟级时序把 SQLite 的 WAL 顶到几十 GB,而主库才十几 MB)。
 
 // ProbeTargetNode 一个待探测节点的最小信息。
-// 刻意不返回整个 Node:探测只需要这几样,而 clash_config 可能很大,
+// 刻意不返回整个 Node:探测只需要这几样,而 singbox_config 可能很大,
 // 一轮探测几百个节点时没必要把无关字段全读进内存。
 type ProbeTargetNode struct {
 	ID       int64
@@ -22,8 +22,9 @@ type ProbeTargetNode struct {
 	Protocol string
 	// Username 节点归属用户。「掉线自动重新同步外部订阅」按用户维度同步
 	// (syncExternalSubscriptions 就是按 username 拉该用户的全部外部订阅)。
-	Username    string
-	ClashConfig string
+	Username      string
+	SingboxConfig string
+	ResourceKind  string
 }
 
 // ListProbeEnabledNodes 取所有勾选了探测的节点。
@@ -40,7 +41,7 @@ func (r *TrafficRepository) ListProbeEnabledNodes(ctx context.Context) ([]ProbeT
 		return nil, errors.New("traffic repository not initialized")
 	}
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT id, node_name, protocol, username, clash_config
+		SELECT id, node_name, protocol, username, singbox_config, COALESCE(resource_kind, 'outbound')
 		FROM nodes
 		WHERE COALESCE(probe_enabled, 0) = 1
 		  AND enabled = 1
@@ -53,7 +54,7 @@ func (r *TrafficRepository) ListProbeEnabledNodes(ctx context.Context) ([]ProbeT
 	var out []ProbeTargetNode
 	for rows.Next() {
 		var n ProbeTargetNode
-		if err := rows.Scan(&n.ID, &n.NodeName, &n.Protocol, &n.Username, &n.ClashConfig); err != nil {
+		if err := rows.Scan(&n.ID, &n.NodeName, &n.Protocol, &n.Username, &n.SingboxConfig, &n.ResourceKind); err != nil {
 			return nil, fmt.Errorf("scan probe target: %w", err)
 		}
 		out = append(out, n)
@@ -68,7 +69,7 @@ func (r *TrafficRepository) ListAllEnabledProbeTargets(ctx context.Context) ([]P
 		return nil, errors.New("traffic repository not initialized")
 	}
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT id, node_name, protocol, username, clash_config
+		SELECT id, node_name, protocol, username, singbox_config, COALESCE(resource_kind, 'outbound')
 		FROM nodes
 		WHERE enabled = 1
 		ORDER BY id ASC`)
@@ -80,7 +81,7 @@ func (r *TrafficRepository) ListAllEnabledProbeTargets(ctx context.Context) ([]P
 	var out []ProbeTargetNode
 	for rows.Next() {
 		var n ProbeTargetNode
-		if err := rows.Scan(&n.ID, &n.NodeName, &n.Protocol, &n.Username, &n.ClashConfig); err != nil {
+		if err := rows.Scan(&n.ID, &n.NodeName, &n.Protocol, &n.Username, &n.SingboxConfig, &n.ResourceKind); err != nil {
 			return nil, fmt.Errorf("scan probe target: %w", err)
 		}
 		out = append(out, n)

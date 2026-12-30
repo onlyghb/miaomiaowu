@@ -269,9 +269,9 @@ export function SpeedTestDialog({
       let server = '',
         port = 0
       try {
-        const c = JSON.parse(n.clash_config || '{}')
+        const c = JSON.parse(n.singbox_config || '{}')
         server = c.server || ''
-        port = Number(c.port) || 0
+        port = Number(c.server_port ?? c.port) || 0
       } catch {
         /* ignore */
       }

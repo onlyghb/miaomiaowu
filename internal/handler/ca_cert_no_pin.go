@@ -204,36 +204,53 @@ func (idx *certTrustIndex) publicCA(server string, port int, sni string) bool {
 	return false
 }
 
-// pinnedCertFingerprint 节点记录的证书指纹:tls-fingerprint(Sub-Store 内部字段),或 mihomo 的 fingerprint
-// (只认 64 位十六进制的证书指纹)。
+// pinnedCertFingerprint 节点记录的证书指纹:sing-box tls.certificate_sha256,
+// tls-fingerprint(Sub-Store 内部字段),或 fingerprint(只认 64 位十六进制的证书指纹)。
 func pinnedCertFingerprint(m map[string]any) string {
+	if tlsMap, ok := m["tls"].(map[string]any); ok {
+		if fp := normalizedCertFingerprint(stringValue(tlsMap["certificate_sha256"])); fp != "" {
+			return fp
+		}
+	}
 	if fp := normalizedCertFingerprint(stringValue(m["tls-fingerprint"])); fp != "" {
 		return fp
 	}
 	return normalizedCertFingerprint(stringValue(m["fingerprint"]))
 }
 
-// unpinProxy 证书公共 CA 签发的节点:去掉证书指纹、skip-cert-verify 改成 false。改了返回 true。
+// unpinProxy 证书公共 CA 签发的节点:去掉证书指纹、insecure/skip-cert-verify 改成 false。改了返回 true。
 // REALITY 不走证书校验,不动;既没钉证书也没跳过校验的,没什么可改。
 func (idx *certTrustIndex) unpinProxy(m map[string]any) bool {
 	if idx == nil || m == nil || isRealityProxy(m) {
 		return false
 	}
 	fp := pinnedCertFingerprint(m)
-	skip := isTruthySkipCert(m["skip-cert-verify"])
+	tlsMap, hasTLSMap := m["tls"].(map[string]any)
+	skip := isTruthySkipCert(m["skip-cert-verify"]) || (hasTLSMap && isTruthySkipCert(tlsMap["insecure"]))
 	_, hasTLSFP := m["tls-fingerprint"]
-	if fp == "" && !skip && !hasTLSFP {
+	hasSingboxFP := hasTLSMap && stringValue(tlsMap["certificate_sha256"]) != ""
+	if fp == "" && !skip && !hasTLSFP && !hasSingboxFP {
 		return false
 	}
-	if !idx.publicCA(stringValue(m["server"]), intValue(m["port"]), proxySNI(m)) {
+	port := intValue(m["server_port"])
+	if port == 0 {
+		port = intValue(m["port"])
+	}
+	if !idx.publicCA(stringValue(m["server"]), port, proxySNI(m)) {
 		return false
 	}
 	delete(m, "tls-fingerprint")
 	if normalizedCertFingerprint(stringValue(m["fingerprint"])) != "" {
 		delete(m, "fingerprint")
 	}
-	if skip {
+	if isTruthySkipCert(m["skip-cert-verify"]) {
 		m["skip-cert-verify"] = false
+	}
+	if hasTLSMap {
+		delete(tlsMap, "certificate_sha256")
+		if isTruthySkipCert(tlsMap["insecure"]) {
+			tlsMap["insecure"] = false
+		}
 	}
 	return true
 }
@@ -332,6 +349,13 @@ func (idx *certTrustIndex) unpinYAMLNode(item *yaml.Node) bool {
 // ---- 节点字段读取(沿用妙妙屋X 指纹补全任务里的写法) ----
 
 func isRealityProxy(cfg map[string]any) bool {
+	if tlsMap, ok := cfg["tls"].(map[string]any); ok {
+		if reality, ok := tlsMap["reality"].(map[string]any); ok {
+			if enabled, ok := reality["enabled"].(bool); ok && enabled {
+				return true
+			}
+		}
+	}
 	if v, ok := cfg["reality-opts"].(map[string]any); ok && v != nil {
 		return true
 	}
@@ -339,6 +363,11 @@ func isRealityProxy(cfg map[string]any) bool {
 }
 
 func proxySNI(cfg map[string]any) string {
+	if tlsMap, ok := cfg["tls"].(map[string]any); ok {
+		if value := strings.TrimSpace(stringValue(tlsMap["server_name"])); value != "" {
+			return value
+		}
+	}
 	for _, key := range []string{"sni", "servername", "server-name"} {
 		if value := strings.TrimSpace(stringValue(cfg[key])); value != "" {
 			return value

@@ -114,12 +114,9 @@ func normalizeProxyList(items []any) {
 	}
 }
 
-// normalizeClashConfigJSON 对节点的 ClashConfig JSON 字符串做规范化后回写。
-//
-// 用于节点手动创建/编辑入口：前端可能提交 `"ws-opts": null` 或 `"ws-opts": ""`，
-// 若原样入库，后续生成订阅时就会产出 mihomo 无法解析的 `ws-opts: ""`。
+// normalizeNodeConfigJSON 对节点的配置 JSON 字符串做规范化后回写。
 // 解析失败时返回原字符串，由调用方原有的校验逻辑负责报错。
-func normalizeClashConfigJSON(raw string) string {
+func normalizeNodeConfigJSON(raw string) string {
 	if raw == "" {
 		return raw
 	}

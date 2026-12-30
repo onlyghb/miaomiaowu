@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"miaomiaowu/internal/auth"
+	"miaomiaowu/internal/singbox"
 	"miaomiaowu/internal/storage"
 
 	"gopkg.in/yaml.v3"
@@ -501,8 +502,11 @@ func syncSingleExternalSubscriptionWithSelection(ctx context.Context, client *ht
 			continue
 		}
 
-		proxyName, ok := proxyMap["name"].(string)
-		if !ok || proxyName == "" {
+		proxyName, _ := proxyMap["name"].(string)
+		if proxyName == "" {
+			proxyName, _ = proxyMap["tag"].(string)
+		}
+		if proxyName == "" {
 			continue
 		}
 
@@ -518,31 +522,55 @@ func syncSingleExternalSubscriptionWithSelection(ctx context.Context, client *ht
 			proxyMap["name"] = proxyName
 		}
 
-		// Marshal proxy to JSON for storage
-		clashConfigBytes, err := json.Marshal(proxyMap)
-		if err != nil {
-			continue
+		// Convert proxy to canonical sing-box JSON (outbound or endpoint) for storage
+		var sbConfigJSON string
+		var resourceKind string
+		var protocol string
+		if singbox.LooksLikeSingboxConfig(proxyMap) {
+			proxyMap["tag"] = proxyName
+			delete(proxyMap, "name")
+			rawBytes, marshalErr := json.Marshal(proxyMap)
+			if marshalErr != nil {
+				continue
+			}
+			validated, valErr := singbox.ValidateNodeJSON(string(rawBytes), "")
+			if valErr != nil {
+				logger.Warn("[外部订阅同步] 节点 sing-box 配置校验失败，跳过", "node_name", proxyName, "error", valErr)
+				continue
+			}
+			sbConfigJSON = string(rawBytes)
+			resourceKind = validated.ResourceKind
+			protocol = validated.Protocol
+		} else {
+			sbMap, kind, convErr := singbox.ConvertClashProxyToSingbox(proxyMap)
+			if convErr != nil {
+				logger.Warn("[外部订阅同步] 节点转换为 sing-box 配置失败，跳过", "node_name", proxyName, "error", convErr)
+				continue
+			}
+			sbMap["tag"] = proxyName
+			rawBytes, marshalErr := json.Marshal(sbMap)
+			if marshalErr != nil {
+				continue
+			}
+			sbConfigJSON = string(rawBytes)
+			resourceKind = kind
+			protocol, _ = sbMap["type"].(string)
 		}
-
-		// Use clash config as parsed config as well
-		parsedConfigBytes := clashConfigBytes
-
-		// Determine protocol type
-		protocol := "unknown"
-		if proxyType, ok := proxyMap["type"].(string); ok {
-			protocol = proxyType
+		if protocol == "" {
+			protocol = "unknown"
 		}
 
 		node := storage.Node{
-			Username:     username,
-			RawURL:       sub.URL, // Save external subscription URL for tracking
-			NodeName:     proxyName,
-			Protocol:     protocol,
-			ParsedConfig: string(parsedConfigBytes),
-			ClashConfig:  string(clashConfigBytes),
-			Enabled:      true,
-			Tag:          sub.Name, // Use external subscription name as tag
-			Tags:         []string{sub.Name},
+			Username:      username,
+			RawURL:        sub.URL, // Save external subscription URL for tracking
+			NodeName:      proxyName,
+			Protocol:      protocol,
+			ParsedConfig:  sbConfigJSON,
+			SingboxConfig: sbConfigJSON,
+			ResourceKind:  resourceKind,
+			Enabled:       true,
+			Tag:           sub.Name, // Use external subscription name as tag
+			Tags:          []string{sub.Name},
 		}
 
 		nodesToUpdate = append(nodesToUpdate, node)
@@ -616,15 +644,18 @@ func syncSingleExternalSubscriptionWithSelection(ctx context.Context, client *ht
 		}
 		var nameMatchDuplicateIDs []int64
 
-		// Parse new node's clash config for matching
-		var newNodeClashConfig map[string]any
-		if err := json.Unmarshal([]byte(node.ClashConfig), &newNodeClashConfig); err != nil {
+		// Parse new node's sing-box config for matching
+		var newNodeConfig map[string]any
+		if err := json.Unmarshal([]byte(node.SingboxConfig), &newNodeConfig); err != nil {
 			continue
 		}
 
-		newServer, _ := newNodeClashConfig["server"].(string)
-		newPort := newNodeClashConfig["port"]
-		newType, _ := newNodeClashConfig["type"].(string)
+		newServer, newPortInt := singbox.ExtractServerPort(newNodeConfig)
+		var newPort any
+		if newPortInt > 0 {
+			newPort = newPortInt
+		}
+		newType, _ := newNodeConfig["type"].(string)
 
 		// Match based on rule
 		switch matchRule {
@@ -633,18 +664,17 @@ func syncSingleExternalSubscriptionWithSelection(ctx context.Context, client *ht
 			matchKey := fmt.Sprintf("%s:%s:%v", newType, newServer, newPort)
 			if newServer != "" && newPort != nil && newType != "" {
 				for i := range existingNodes {
-					var existingClashConfig map[string]any
-					if err := json.Unmarshal([]byte(existingNodes[i].ClashConfig), &existingClashConfig); err == nil {
+					var existingConfig map[string]any
+					if err := json.Unmarshal([]byte(existingNodes[i].SingboxConfig), &existingConfig); err == nil {
 						// 使用解析IP前的域名匹配
-						existingServer, _ := existingClashConfig["server"].(string)
+						existingServer, existingPortInt := singbox.ExtractServerPort(existingConfig)
 						if existingNodes[i].OriginalServer != "" {
 							existingServer = existingNodes[i].OriginalServer
 						}
-						existingPort := existingClashConfig["port"]
-						existingType, _ := existingClashConfig["type"].(string)
+						existingType, _ := existingConfig["type"].(string)
 
 						// Compare type:server:port
-						if existingType == newType && existingServer == newServer && fmt.Sprintf("%v", existingPort) == fmt.Sprintf("%v", newPort) {
+						if existingType == newType && existingServer == newServer && existingPortInt == newPortInt {
 							existingNode = &existingNodes[i]
 							logger.Info("[外部订阅同步] 节点 按 type:server:port 匹配成功 -> 已有节点", "node_name", node.NodeName, "param", matchKey, "node_name", existingNode.NodeName)
 							break
@@ -660,17 +690,13 @@ func syncSingleExternalSubscriptionWithSelection(ctx context.Context, client *ht
 			matchKey := fmt.Sprintf("%s:%v", newServer, newPort)
 			if newServer != "" && newPort != nil {
 				for i := range existingNodes {
-					var existingClashConfig map[string]any
-					if err := json.Unmarshal([]byte(existingNodes[i].ClashConfig), &existingClashConfig); err == nil {
-						// 优先使用原始域名匹配（IP 解析前的地址）
-						existingServer, _ := existingClashConfig["server"].(string)
+					var existingConfig map[string]any
+					if err := json.Unmarshal([]byte(existingNodes[i].SingboxConfig), &existingConfig); err == nil {
+						existingServer, existingPortInt := singbox.ExtractServerPort(existingConfig)
 						if existingNodes[i].OriginalServer != "" {
 							existingServer = existingNodes[i].OriginalServer
 						}
-						existingPort := existingClashConfig["port"]
-
-						// Compare server:port
-						if existingServer == newServer && fmt.Sprintf("%v", existingPort) == fmt.Sprintf("%v", newPort) {
+						if existingServer == newServer && existingPortInt == newPortInt {
 							existingNode = &existingNodes[i]
 							logger.Info("[外部订阅同步] 节点 按 server:port 匹配成功 -> 已有节点", "node_name", node.NodeName, "param", matchKey, "node_name", existingNode.NodeName)
 							break
@@ -685,22 +711,21 @@ func syncSingleExternalSubscriptionWithSelection(ctx context.Context, client *ht
 			// Match by type:server:port + 凭据(uuid/password/username 等)。
 			// 用于一个端口被上游分配给多个用户的场景(issue #113):仅靠 type:server:port
 			// 会把 a、b 两个用户的同端口节点混为一个,同步 a 时覆盖掉 b。带上凭据即可区分。
-			newCred := nodeCredentialKey(newNodeClashConfig)
+			newCred := nodeCredentialKey(newNodeConfig)
 			matchKey := fmt.Sprintf("%s:%s:%v#%s", newType, newServer, newPort, newCred)
 			if newServer != "" && newPort != nil && newType != "" {
 				for i := range existingNodes {
-					var existingClashConfig map[string]any
-					if err := json.Unmarshal([]byte(existingNodes[i].ClashConfig), &existingClashConfig); err == nil {
-						existingServer, _ := existingClashConfig["server"].(string)
+					var existingConfig map[string]any
+					if err := json.Unmarshal([]byte(existingNodes[i].SingboxConfig), &existingConfig); err == nil {
+						existingServer, existingPortInt := singbox.ExtractServerPort(existingConfig)
 						if existingNodes[i].OriginalServer != "" {
 							existingServer = existingNodes[i].OriginalServer
 						}
-						existingPort := existingClashConfig["port"]
-						existingType, _ := existingClashConfig["type"].(string)
-						existingCred := nodeCredentialKey(existingClashConfig)
+						existingType, _ := existingConfig["type"].(string)
+						existingCred := nodeCredentialKey(existingConfig)
 
 						if existingType == newType && existingServer == newServer &&
-							fmt.Sprintf("%v", existingPort) == fmt.Sprintf("%v", newPort) &&
+							existingPortInt == newPortInt &&
 							existingCred == newCred {
 							existingNode = &existingNodes[i]
 							logger.Info("[外部订阅同步] 节点 按 type:server:port:凭据 匹配成功 -> 已有节点", "node_name", node.NodeName, "param", matchKey, "matched_node", existingNode.NodeName)
@@ -730,7 +755,8 @@ func syncSingleExternalSubscriptionWithSelection(ctx context.Context, client *ht
 			existingNode.RawURL = node.RawURL
 			existingNode.Protocol = node.Protocol
 			existingNode.ParsedConfig = node.ParsedConfig
-			existingNode.ClashConfig = node.ClashConfig
+			existingNode.SingboxConfig = node.SingboxConfig
+			existingNode.ResourceKind = node.ResourceKind
 			existingNode.Enabled = node.Enabled
 			existingNode.Tag = node.Tag
 			existingNode.Tags = node.Tags
@@ -745,21 +771,9 @@ func syncSingleExternalSubscriptionWithSelection(ctx context.Context, client *ht
 				}
 			} else {
 				logger.Info("[外部订阅同步] 保留原节点名称 (外部订阅名称)", "value", oldNodeName, "node_name", node.NodeName)
-				// 更新 ClashConfig 和 ParsedConfig 中的 name 字段为保留的节点名称
-				var clashConfig map[string]any
-				if err := json.Unmarshal([]byte(existingNode.ClashConfig), &clashConfig); err == nil {
-					clashConfig["name"] = oldNodeName
-					if updatedClash, err := json.Marshal(clashConfig); err == nil {
-						existingNode.ClashConfig = string(updatedClash)
-					}
-				}
-				var parsedConfig map[string]any
-				if err := json.Unmarshal([]byte(existingNode.ParsedConfig), &parsedConfig); err == nil {
-					parsedConfig["name"] = oldNodeName
-					if updatedParsed, err := json.Marshal(parsedConfig); err == nil {
-						existingNode.ParsedConfig = string(updatedParsed)
-					}
-				}
+				// 更新 SingboxConfig 和 ParsedConfig 中的 tag 字段为保留的节点名称
+				existingNode.SingboxConfig = singbox.RewriteTag(existingNode.SingboxConfig, oldNodeName)
+				existingNode.ParsedConfig = singbox.RewriteTag(existingNode.ParsedConfig, oldNodeName)
 			}
 
 			_, err := repo.UpdateNode(ctx, *existingNode)
@@ -784,8 +798,8 @@ func syncSingleExternalSubscriptionWithSelection(ctx context.Context, client *ht
 					SubscriptionName: sub.Name, Name: node.NodeName,
 					Protocol: node.Protocol, node: node,
 				}
-				candidate.Server, _ = newNodeClashConfig["server"].(string)
-				candidate.Port = newNodeClashConfig["port"]
+				candidate.Server = newServer
+				candidate.Port = newPort
 				candidates = append(candidates, candidate)
 				continue
 			}

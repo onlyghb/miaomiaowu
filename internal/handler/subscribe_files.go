@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"miaomiaowu/internal/singbox"
 	"miaomiaowu/internal/storage"
 	"miaomiaowu/internal/validator"
 
@@ -904,78 +904,42 @@ func (h *subscribeFilesHandler) handleCreateFromConfig(w http.ResponseWriter, r 
 		return
 	}
 
-	// 验证YAML格式，使用Node API保持顺序和格式
-	var rootNode yaml.Node
-	if err := yaml.Unmarshal([]byte(req.Content), &rootNode); err != nil {
-		writeError(w, http.StatusBadRequest, errors.New("配置内容不是有效的YAML格式"))
-		return
-	}
-
-	// 只有在使用新模板系统时才进行配置校验
-	if shouldValidate {
-		// 校验配置内容
-		var configMap map[string]any
-		var tempBuf bytes.Buffer
-		tempEncoder := yaml.NewEncoder(&tempBuf)
-		tempEncoder.SetIndent(2)
-		if err := tempEncoder.Encode(&rootNode); err != nil {
-			writeError(w, http.StatusInternalServerError, errors.New("编码配置用于校验失败"))
-			return
-		}
-		if err := yaml.Unmarshal(tempBuf.Bytes(), &configMap); err != nil {
-			writeError(w, http.StatusInternalServerError, errors.New("解析配置用于校验失败"))
-			return
-		}
-
-		validationResult := validator.ValidateClashConfig(configMap)
-		if !validationResult.Valid {
-			logger.Info("[创建订阅文件] [配置校验] 校验失败", "filename", filename)
-			var errorMessages []string
-			for _, issue := range validationResult.Issues {
-				if issue.Level == validator.ErrorLevel {
-					errorMsg := issue.Message
-					if issue.Location != "" {
-						errorMsg = fmt.Sprintf("%s (位置: %s)", errorMsg, issue.Location)
+	var reserializedContent []byte
+	trimmedContent := strings.TrimSpace(req.Content)
+	if strings.HasPrefix(trimmedContent, "{") {
+		if shouldValidate {
+			validationResult := validator.ValidateSingboxConfig([]byte(req.Content))
+			if !validationResult.Valid {
+				logger.Info("[创建订阅文件] [配置校验] 校验失败", "filename", filename)
+				var errorMessages []string
+				for _, issue := range validationResult.Issues {
+					if issue.Level == validator.ErrorLevel {
+						errorMsg := issue.Message
+						if issue.Location != "" {
+							errorMsg = fmt.Sprintf("%s (位置: %s)", errorMsg, issue.Location)
+						}
+						errorMessages = append(errorMessages, errorMsg)
+						logger.Info("[创建订阅文件] [配置校验] 错误", "message", errorMsg)
 					}
-					errorMessages = append(errorMessages, errorMsg)
-					logger.Info("[创建订阅文件] [配置校验] 错误", "message", errorMsg)
 				}
+				writeError(w, http.StatusBadRequest, errors.New("配置校验失败: "+strings.Join(errorMessages, "; ")))
+				return
 			}
-			writeError(w, http.StatusBadRequest, errors.New("配置校验失败: "+strings.Join(errorMessages, "; ")))
+		}
+		reserializedContent = []byte(req.Content)
+	} else {
+		// 兼容旧 YAML 格式订阅文件
+		var rootNode yaml.Node
+		if err := yaml.Unmarshal([]byte(req.Content), &rootNode); err != nil {
+			writeError(w, http.StatusBadRequest, errors.New("配置内容不是有效的 JSON 或 YAML 格式"))
 			return
 		}
-
-		// 如果有自动修复，使用修复后的配置
-		if validationResult.FixedConfig != nil {
-			fixedYAML, err := yaml.Marshal(validationResult.FixedConfig)
-			if err != nil {
-				writeError(w, http.StatusInternalServerError, errors.New("序列化修复配置失败"))
-				return
-			}
-			if err := yaml.Unmarshal(fixedYAML, &rootNode); err != nil {
-				writeError(w, http.StatusInternalServerError, errors.New("解析修复配置失败"))
-				return
-			}
-
-			// 记录自动修复的警告
-			for _, issue := range validationResult.Issues {
-				if issue.Level == validator.WarningLevel && issue.AutoFixed {
-					logger.Info("[创建订阅文件] [配置校验] 警告(已修复)", "message", issue.Message, "location", issue.Location)
-				}
-			}
+		var err error
+		reserializedContent, err = MarshalYAMLWithIndent(&rootNode)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, errors.New("处理配置内容失败"))
+			return
 		}
-	} else {
-		logger.Info("[创建订阅文件] 使用旧模板系统，跳过配置校验", "filename", filename)
-	}
-
-	// 修复short-id字段，确保使用双引号
-	// fixShortIdStyleInNode(&rootNode)
-
-	// 重新序列化YAML，保持原有顺序和格式
-	reserializedContent, err := MarshalYAMLWithIndent(&rootNode)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, errors.New("处理YAML内容失败"))
-		return
 	}
 
 	// Fix emoji/backslash escapes
@@ -1106,48 +1070,41 @@ func (h *subscribeFilesHandler) handleUpdateContent(w http.ResponseWriter, r *ht
 		return
 	}
 
-	// 验证YAML格式，使用 Node API 保持顺序
-	var rootNode yaml.Node
-	if err := yaml.Unmarshal([]byte(req.Content), &rootNode); err != nil {
-		writeError(w, http.StatusBadRequest, errors.New("内容不是有效的YAML格式: "+err.Error()))
-		return
-	}
-
-	// 转换为 map 进行基本校验（只检查错误，不做修复）
-	var yamlCheck map[string]any
-	if err := yaml.Unmarshal([]byte(req.Content), &yamlCheck); err != nil {
-		writeError(w, http.StatusBadRequest, errors.New("内容不是有效的YAML格式: "+err.Error()))
-		return
-	}
-
-	// 校验配置内容
-	validationResult := validator.ValidateClashConfig(yamlCheck)
-	if !validationResult.Valid {
-		logger.Info("[更新订阅文件] [配置校验] 校验失败", "filename", filename)
-		var errorMessages []string
-		for _, issue := range validationResult.Issues {
-			if issue.Level == validator.ErrorLevel {
-				errorMsg := issue.Message
-				if issue.Location != "" {
-					errorMsg = fmt.Sprintf("%s (位置: %s)", errorMsg, issue.Location)
+	trimmedUpdate := strings.TrimSpace(req.Content)
+	if strings.HasPrefix(trimmedUpdate, "{") {
+		validationResult := validator.ValidateSingboxConfig([]byte(req.Content))
+		if !validationResult.Valid {
+			logger.Info("[更新订阅文件] [配置校验] 校验失败", "filename", filename)
+			var errorMessages []string
+			for _, issue := range validationResult.Issues {
+				if issue.Level == validator.ErrorLevel {
+					errorMsg := issue.Message
+					if issue.Location != "" {
+						errorMsg = fmt.Sprintf("%s (位置: %s)", errorMsg, issue.Location)
+					}
+					errorMessages = append(errorMessages, errorMsg)
+					logger.Info("[更新订阅文件] [配置校验] 错误", "message", errorMsg)
 				}
-				errorMessages = append(errorMessages, errorMsg)
-				logger.Info("[更新订阅文件] [配置校验] 错误", "message", errorMsg)
+			}
+			writeError(w, http.StatusBadRequest, errors.New("配置校验失败: "+strings.Join(errorMessages, "; ")))
+			return
+		}
+		for _, issue := range validationResult.Issues {
+			if issue.Level == validator.WarningLevel {
+				logger.Info("[更新订阅文件] [配置校验] 警告", "message", issue.Message, "location", issue.Location)
 			}
 		}
-		writeError(w, http.StatusBadRequest, errors.New("配置校验失败: "+strings.Join(errorMessages, "; ")))
-		return
-	}
-
-	// 直接保存前端发送的内容（已经过前端修复，保持字段顺序）
-	contentToSave := RemoveUnicodeEscapeQuotes(req.Content)
-
-	// 记录警告信息（如果有）
-	for _, issue := range validationResult.Issues {
-		if issue.Level == validator.WarningLevel {
-			logger.Info("[更新订阅文件] [配置校验] 警告(前端已修复)", "message", issue.Message, "location", issue.Location)
+	} else {
+		// 兼容旧 YAML 格式订阅文件
+		var rootNode yaml.Node
+		if err := yaml.Unmarshal([]byte(req.Content), &rootNode); err != nil {
+			writeError(w, http.StatusBadRequest, errors.New("内容不是有效的 JSON 或 YAML 格式: "+err.Error()))
+			return
 		}
 	}
+
+	// 直接保存前端发送的内容
+	contentToSave := RemoveUnicodeEscapeQuotes(req.Content)
 
 	// 保存文件
 	filePath := filepath.Join("subscribes", filename)
@@ -1335,8 +1292,7 @@ func buildAggregateConfigContent(ctx context.Context, repo *storage.TrafficRepos
 		selectedTagsMap[t] = true
 	}
 
-	var proxies []map[string]any
-	var proxyNames []string
+	var sbNodes []singboxNodeInput
 	for _, node := range nodes {
 		if !node.Enabled {
 			continue
@@ -1344,31 +1300,33 @@ func buildAggregateConfigContent(ctx context.Context, repo *storage.TrafficRepos
 		if !node.HasAnyTag(selectedTagsMap) {
 			continue
 		}
-		var proxyConfig map[string]any
-		if err := json.Unmarshal([]byte(node.ClashConfig), &proxyConfig); err != nil {
+		var cfg map[string]any
+		if err := json.Unmarshal([]byte(node.SingboxConfig), &cfg); err != nil {
 			continue
 		}
-		normalizeProxyFields(proxyConfig)
-		proxyConfig["name"] = node.NodeName
-		proxies = append(proxies, proxyConfig)
-		proxyNames = append(proxyNames, node.NodeName)
+		cfg["tag"] = node.NodeName
+		delete(cfg, "name")
+		typ, _ := cfg["type"].(string)
+		sbNodes = append(sbNodes, singboxNodeInput{
+			Tag:          node.NodeName,
+			ResourceKind: singbox.NormalizeResourceKind(node.ResourceKind, typ),
+			Data:         cfg,
+			Selectable:   true,
+		})
 	}
-
-	groupProxies := append([]string{}, proxyNames...)
-	groupProxies = append(groupProxies, "DIRECT")
-	cfg := map[string]any{
-		"proxies": proxies,
-		"proxy-groups": []map[string]any{
-			{
-				"name":    "PROXY",
-				"type":    "select",
-				"proxies": groupProxies,
-			},
-		},
+	if len(sbNodes) == 0 {
+		placeholder := noAvailableNodeProxy()
+		tag, _ := placeholder["tag"].(string)
+		sbNodes = append(sbNodes, singboxNodeInput{
+			Tag:          tag,
+			ResourceKind: singbox.ResourceKindOutbound,
+			Data:         placeholder,
+			Selectable:   true,
+		})
 	}
-	out, err := yaml.Marshal(cfg)
+	out, err := buildSingboxConfigFromNodes(sbNodes, nil)
 	if err != nil {
-		return nil, fmt.Errorf("序列化配置失败: %w", err)
+		return nil, fmt.Errorf("生成 sing-box 配置失败: %w", err)
 	}
 	return out, nil
 }

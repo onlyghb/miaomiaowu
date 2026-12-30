@@ -106,8 +106,8 @@ func refreshCertProbeTrust(ctx context.Context, repo *storage.TrafficRepository)
 		if !node.Enabled {
 			continue
 		}
-		cfg, ok := decodeProxyConfig(node.ClashConfig)
-		// 以 Clash 配置里的 type 为准(订阅就是按它输出的),没有才看节点表的 Protocol。
+		cfg, ok := decodeProxyConfig(node.SingboxConfig)
+		// 以 sing-box 配置里的 type 为准,没有才看节点表的 Protocol。
 		protocol := stringValue(cfg["type"])
 		if protocol == "" {
 			protocol = node.Protocol
@@ -117,7 +117,10 @@ func refreshCertProbeTrust(ctx context.Context, repo *storage.TrafficRepository)
 			continue
 		}
 		server := strings.TrimSpace(stringValue(cfg["server"]))
-		port := intValue(cfg["port"])
+		port := intValue(cfg["server_port"])
+		if port == 0 {
+			port = intValue(cfg["port"])
+		}
 		sni := proxySNI(cfg)
 		if sni == "" {
 			sni = server

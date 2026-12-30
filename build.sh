@@ -10,6 +10,7 @@ echo "========================================"
 BUILD_DIR="build"
 FRONTEND_DIR="miaomiaowu"
 OUTPUT_DIR="${BUILD_DIR}/release"
+SINGBOX_TAGS="with_gvisor,with_quic,with_wireguard,with_utls,with_tailscale"
 
 # 0. 同步版本号
 echo ""
@@ -40,19 +41,19 @@ echo "前端构建完成 ✓"
 # 2. 构建 Go 后端 (Linux amd64)
 echo ""
 echo "[2/4] 构建 Linux amd64 版本后端..."
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "${BUILD_DIR}/mmw-linux-amd64" ./cmd/server
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags "${SINGBOX_TAGS}" -trimpath -ldflags="-s -w" -o "${BUILD_DIR}/mmw-linux-amd64" ./cmd/server
 echo "Linux amd64 后端构建完成 ✓"
 
 # 3. 构建 Go 后端 (Linux arm64)
 echo ""
 echo "[3/4] 构建 Linux arm64 版本后端..."
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o "${BUILD_DIR}/mmw-linux-arm64" ./cmd/server
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags "${SINGBOX_TAGS}" -trimpath -ldflags="-s -w" -o "${BUILD_DIR}/mmw-linux-arm64" ./cmd/server
 echo "Linux arm64 后端构建完成 ✓"
 
 # 4. 构建 Go 后端 (Windows amd64)
 echo ""
 echo "[4/4] 构建 Windows amd64 版本后端..."
-CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "${BUILD_DIR}/mmw-windows-amd64.exe" ./cmd/server
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -tags "${SINGBOX_TAGS}" -trimpath -ldflags="-s -w" -o "${BUILD_DIR}/mmw-windows-amd64.exe" ./cmd/server
 echo "Windows amd64 后端构建完成 ✓"
 
 # 4. 准备发布文件

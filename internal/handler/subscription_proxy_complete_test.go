@@ -138,12 +138,12 @@ func newProxyCompleteTestRepo(t *testing.T) *storage.TrafficRepository {
 	return repo
 }
 
-func createProxyCompleteTestNode(t *testing.T, repo *storage.TrafficRepository, name, clashConfig string) {
+func createProxyCompleteTestNode(t *testing.T, repo *storage.TrafficRepository, name, singboxConfig string) {
 	t.Helper()
 	if _, err := repo.CreateNode(context.Background(), storage.Node{
-		Username: "admin", NodeName: name, Protocol: "ss", Enabled: true,
+		Username: "admin", NodeName: name, Protocol: "shadowsocks", Enabled: true,
 		Tag: "test", Tags: []string{"test"},
-		ClashConfig: clashConfig, ParsedConfig: "{}",
+		SingboxConfig: singboxConfig, ParsedConfig: "{}",
 	}); err != nil {
 		t.Fatalf("CreateNode %s: %v", name, err)
 	}
@@ -160,22 +160,19 @@ func TestGenerateFromSelectedTagsDropsIncompleteAndFallsBackToPlaceholder(t *tes
 	if err != nil {
 		t.Fatalf("generateFromSelectedTags: %v", err)
 	}
-	names, groups := parseProxiesAndGroups(t, out)
-	if !reflect.DeepEqual(names, []string{noAvailableNodeName}) {
-		t.Fatalf("全是残缺节点时应只剩占位节点,得到 %v", names)
-	}
-	if !reflect.DeepEqual(groups["PROXY"], []string{noAvailableNodeName, "DIRECT"}) {
-		t.Fatalf("PROXY 组 = %v", groups["PROXY"])
+	doc := parseSBTestDoc(t, string(out))
+	if sbFind(doc, noAvailableNodeName) == nil || sbFind(doc, "Broken") != nil {
+		t.Fatalf("全是残缺节点时应只剩占位节点,得到:\n%s", string(out))
 	}
 
-	createProxyCompleteTestNode(t, repo, "HK", `{"name":"HK","type":"ss","server":"1.2.3.4","port":443,"cipher":"aes-128-gcm","password":"a"}`)
+	createProxyCompleteTestNode(t, repo, "HK", `{"tag":"HK","type":"shadowsocks","server":"1.2.3.4","server_port":443,"method":"aes-128-gcm","password":"a"}`)
 	out, err = h.generateFromSelectedTags(context.Background(), "admin", file)
 	if err != nil {
 		t.Fatalf("generateFromSelectedTags: %v", err)
 	}
-	names, _ = parseProxiesAndGroups(t, out)
-	if !reflect.DeepEqual(names, []string{"HK"}) {
-		t.Fatalf("有完整节点时残缺节点不发、也不该有占位节点,得到 %v", names)
+	doc = parseSBTestDoc(t, string(out))
+	if sbFind(doc, "HK") == nil || sbFind(doc, "Broken") != nil || sbFind(doc, noAvailableNodeName) != nil {
+		t.Fatalf("有完整节点时残缺节点不发、也不该有占位节点,得到:\n%s", string(out))
 	}
 }
 
@@ -202,7 +199,7 @@ func TestGenerateFromTemplateDropsIncompleteAndFallsBackToPlaceholder(t *testing
 		t.Fatalf("全是残缺节点时应只剩占位节点:\n%s", out)
 	}
 
-	createProxyCompleteTestNode(t, repo, "HK", `{"name":"HK","type":"ss","server":"1.2.3.4","port":443,"cipher":"aes-128-gcm","password":"a"}`)
+	createProxyCompleteTestNode(t, repo, "HK", `{"tag":"HK","type":"shadowsocks","server":"1.2.3.4","server_port":443,"method":"aes-128-gcm","password":"a"}`)
 	out, err = h.generateFromTemplate(context.Background(), "admin", file)
 	if err != nil {
 		t.Fatalf("generateFromTemplate: %v", err)

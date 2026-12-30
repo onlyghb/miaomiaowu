@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"miaomiaowu/internal/singbox"
 )
 
 // scanNodeTags deserializes JSON tags and syncs Tag field.
@@ -106,7 +108,7 @@ func (r *TrafficRepository) ListNodes(ctx context.Context, username string) ([]N
 		return nil, errors.New("username is required")
 	}
 
-	rows, err := r.db.QueryContext(ctx, `SELECT id, username, raw_url, node_name, protocol, parsed_config, clash_config, enabled, COALESCE(tag, 'personal'), COALESCE(original_server, ''), COALESCE(tags, '[]'), chain_proxy_node_id, COALESCE(relay_group_name,''), COALESCE(relay_group_node_ids,'[]'), COALESCE(probe_enabled, 0), created_at, updated_at FROM nodes WHERE username = ? ORDER BY created_at DESC`, username)
+	rows, err := r.db.QueryContext(ctx, `SELECT id, username, raw_url, node_name, protocol, parsed_config, singbox_config, COALESCE(resource_kind, 'outbound'), enabled, COALESCE(tag, 'personal'), COALESCE(original_server, ''), COALESCE(tags, '[]'), chain_proxy_node_id, COALESCE(relay_group_name,''), COALESCE(relay_group_node_ids,'[]'), COALESCE(probe_enabled, 0), created_at, updated_at FROM nodes WHERE username = ? ORDER BY created_at DESC`, username)
 	if err != nil {
 		return nil, fmt.Errorf("list nodes: %w", err)
 	}
@@ -118,9 +120,10 @@ func (r *TrafficRepository) ListNodes(ctx context.Context, username string) ([]N
 		var enabled int
 		var probeEnabled int
 		var tagsJSON, relayGroupNodeIDsJSON string
-		if err := rows.Scan(&node.ID, &node.Username, &node.RawURL, &node.NodeName, &node.Protocol, &node.ParsedConfig, &node.ClashConfig, &enabled, &node.Tag, &node.OriginalServer, &tagsJSON, &node.ChainProxyNodeID, &node.RelayGroupName, &relayGroupNodeIDsJSON, &probeEnabled, &node.CreatedAt, &node.UpdatedAt); err != nil {
+		if err := rows.Scan(&node.ID, &node.Username, &node.RawURL, &node.NodeName, &node.Protocol, &node.ParsedConfig, &node.SingboxConfig, &node.ResourceKind, &enabled, &node.Tag, &node.OriginalServer, &tagsJSON, &node.ChainProxyNodeID, &node.RelayGroupName, &relayGroupNodeIDsJSON, &probeEnabled, &node.CreatedAt, &node.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("scan node: %w", err)
 		}
+		node.ResourceKind = singbox.NormalizeResourceKind(node.ResourceKind, node.Protocol)
 		node.Enabled = enabled != 0
 		node.ProbeEnabled = probeEnabled != 0
 		scanNodeTags(&node, tagsJSON)
@@ -154,13 +157,14 @@ func (r *TrafficRepository) GetNode(ctx context.Context, id int64, username stri
 	var enabled int
 	var probeEnabled int
 	var tagsJSON, relayGroupNodeIDsJSON string
-	row := r.db.QueryRowContext(ctx, `SELECT id, username, raw_url, node_name, protocol, parsed_config, clash_config, enabled, COALESCE(tag, 'personal'), COALESCE(original_server, ''), COALESCE(tags, '[]'), chain_proxy_node_id, COALESCE(relay_group_name,''), COALESCE(relay_group_node_ids,'[]'), COALESCE(probe_enabled, 0), created_at, updated_at FROM nodes WHERE id = ? AND username = ? LIMIT 1`, id, username)
-	if err := row.Scan(&node.ID, &node.Username, &node.RawURL, &node.NodeName, &node.Protocol, &node.ParsedConfig, &node.ClashConfig, &enabled, &node.Tag, &node.OriginalServer, &tagsJSON, &node.ChainProxyNodeID, &node.RelayGroupName, &relayGroupNodeIDsJSON, &probeEnabled, &node.CreatedAt, &node.UpdatedAt); err != nil {
+	row := r.db.QueryRowContext(ctx, `SELECT id, username, raw_url, node_name, protocol, parsed_config, singbox_config, COALESCE(resource_kind, 'outbound'), enabled, COALESCE(tag, 'personal'), COALESCE(original_server, ''), COALESCE(tags, '[]'), chain_proxy_node_id, COALESCE(relay_group_name,''), COALESCE(relay_group_node_ids,'[]'), COALESCE(probe_enabled, 0), created_at, updated_at FROM nodes WHERE id = ? AND username = ? LIMIT 1`, id, username)
+	if err := row.Scan(&node.ID, &node.Username, &node.RawURL, &node.NodeName, &node.Protocol, &node.ParsedConfig, &node.SingboxConfig, &node.ResourceKind, &enabled, &node.Tag, &node.OriginalServer, &tagsJSON, &node.ChainProxyNodeID, &node.RelayGroupName, &relayGroupNodeIDsJSON, &probeEnabled, &node.CreatedAt, &node.UpdatedAt); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return node, ErrNodeNotFound
 		}
 		return node, fmt.Errorf("get node: %w", err)
 	}
+	node.ResourceKind = singbox.NormalizeResourceKind(node.ResourceKind, node.Protocol)
 	node.Enabled = enabled != 0
 	node.ProbeEnabled = probeEnabled != 0
 	scanNodeTags(&node, tagsJSON)
@@ -184,15 +188,19 @@ func (r *TrafficRepository) CreateNode(ctx context.Context, node Node) (Node, er
 	if node.Username == "" {
 		return Node{}, errors.New("username is required")
 	}
-	// RawURL 可以为空（Clash 订阅节点），但 ClashConfig 必须存在
-	if node.RawURL == "" && node.ClashConfig == "" {
-		return Node{}, errors.New("raw URL or clash config is required")
+	// RawURL 可以为空（手动 JSON / 订阅节点），但 SingboxConfig 必须存在
+	if node.RawURL == "" && node.SingboxConfig == "" {
+		return Node{}, errors.New("raw URL or singbox config is required")
 	}
 	if node.NodeName == "" {
 		return Node{}, errors.New("node name is required")
 	}
 	if node.Protocol == "" {
 		return Node{}, errors.New("protocol is required")
+	}
+	node.ResourceKind = singbox.NormalizeResourceKind(node.ResourceKind, node.Protocol)
+	if node.SingboxConfig == "" {
+		node.SingboxConfig = "{}"
 	}
 	if node.Tag == "" {
 		node.Tag = "手动输入"
@@ -215,7 +223,7 @@ func (r *TrafficRepository) CreateNode(ctx context.Context, node Node) (Node, er
 	}
 	relayGroupNodeIDsJSON := serializeRelayGroupNodeIDs(node.RelayGroupNodeIDs)
 
-	res, err := r.db.ExecContext(ctx, `INSERT INTO nodes (username, raw_url, node_name, protocol, parsed_config, clash_config, enabled, tag, tags, original_server, chain_proxy_node_id, relay_group_name, relay_group_node_ids) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, node.Username, node.RawURL, node.NodeName, node.Protocol, node.ParsedConfig, node.ClashConfig, enabled, node.Tag, tagsJSON, node.OriginalServer, node.ChainProxyNodeID, node.RelayGroupName, relayGroupNodeIDsJSON)
+	res, err := r.db.ExecContext(ctx, `INSERT INTO nodes (username, raw_url, node_name, protocol, parsed_config, singbox_config, resource_kind, enabled, tag, tags, original_server, chain_proxy_node_id, relay_group_name, relay_group_node_ids) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, node.Username, node.RawURL, node.NodeName, node.Protocol, node.ParsedConfig, node.SingboxConfig, node.ResourceKind, enabled, node.Tag, tagsJSON, node.OriginalServer, node.ChainProxyNodeID, node.RelayGroupName, relayGroupNodeIDsJSON)
 	if err != nil {
 		return Node{}, fmt.Errorf("create node: %w", err)
 	}
@@ -247,15 +255,19 @@ func (r *TrafficRepository) UpdateNode(ctx context.Context, node Node) (Node, er
 	if node.Username == "" {
 		return Node{}, errors.New("username is required")
 	}
-	// RawURL 可以为空（Clash 订阅节点），但 ClashConfig 必须存在
-	if node.RawURL == "" && node.ClashConfig == "" {
-		return Node{}, errors.New("raw URL or clash config is required")
+	// RawURL 可以为空（手动 JSON / 订阅节点），但 SingboxConfig 必须存在
+	if node.RawURL == "" && node.SingboxConfig == "" {
+		return Node{}, errors.New("raw URL or singbox config is required")
 	}
 	if node.NodeName == "" {
 		return Node{}, errors.New("node name is required")
 	}
 	if node.Protocol == "" {
 		return Node{}, errors.New("protocol is required")
+	}
+	node.ResourceKind = singbox.NormalizeResourceKind(node.ResourceKind, node.Protocol)
+	if node.SingboxConfig == "" {
+		node.SingboxConfig = "{}"
 	}
 	if node.Tag == "" {
 		node.Tag = "手动输入"
@@ -278,7 +290,7 @@ func (r *TrafficRepository) UpdateNode(ctx context.Context, node Node) (Node, er
 	}
 	relayGroupNodeIDsJSON := serializeRelayGroupNodeIDs(node.RelayGroupNodeIDs)
 
-	res, err := r.db.ExecContext(ctx, `UPDATE nodes SET raw_url = ?, node_name = ?, protocol = ?, parsed_config = ?, clash_config = ?, enabled = ?, tag = ?, tags = ?, original_server = ?, chain_proxy_node_id = ?, relay_group_name = ?, relay_group_node_ids = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND username = ?`, node.RawURL, node.NodeName, node.Protocol, node.ParsedConfig, node.ClashConfig, enabled, node.Tag, tagsJSON, node.OriginalServer, node.ChainProxyNodeID, node.RelayGroupName, relayGroupNodeIDsJSON, node.ID, node.Username)
+	res, err := r.db.ExecContext(ctx, `UPDATE nodes SET raw_url = ?, node_name = ?, protocol = ?, parsed_config = ?, singbox_config = ?, resource_kind = ?, enabled = ?, tag = ?, tags = ?, original_server = ?, chain_proxy_node_id = ?, relay_group_name = ?, relay_group_node_ids = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND username = ?`, node.RawURL, node.NodeName, node.Protocol, node.ParsedConfig, node.SingboxConfig, node.ResourceKind, enabled, node.Tag, tagsJSON, node.OriginalServer, node.ChainProxyNodeID, node.RelayGroupName, relayGroupNodeIDsJSON, node.ID, node.Username)
 	if err != nil {
 		return Node{}, fmt.Errorf("update node: %w", err)
 	}
@@ -460,7 +472,7 @@ func (r *TrafficRepository) BatchCreateNodes(ctx context.Context, nodes []Node) 
 	}
 	defer tx.Rollback()
 
-	stmt, err := tx.PrepareContext(ctx, `INSERT INTO nodes (username, raw_url, node_name, protocol, parsed_config, clash_config, enabled, tag, tags, original_server, chain_proxy_node_id, relay_group_name, relay_group_node_ids) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO nodes (username, raw_url, node_name, protocol, parsed_config, singbox_config, resource_kind, enabled, tag, tags, original_server, chain_proxy_node_id, relay_group_name, relay_group_node_ids) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return nil, fmt.Errorf("prepare insert node: %w", err)
 	}
@@ -504,9 +516,9 @@ func (r *TrafficRepository) BatchCreateNodes(ctx context.Context, nodes []Node) 
 		if node.Username == "" {
 			return nil, fmt.Errorf("node %d: username is required", idx+1)
 		}
-		// RawURL 可以为空（Clash 订阅节点），但 ClashConfig 必须存在
-		if node.RawURL == "" && node.ClashConfig == "" {
-			return nil, fmt.Errorf("node %d: raw URL or clash config is required", idx+1)
+		// RawURL 可以为空（手动 JSON / 订阅节点），但 SingboxConfig 必须存在
+		if node.RawURL == "" && node.SingboxConfig == "" {
+			return nil, fmt.Errorf("node %d: raw URL or singbox config is required", idx+1)
 		}
 		if node.NodeName == "" {
 			return nil, fmt.Errorf("node %d: node name is required", idx+1)
@@ -515,12 +527,16 @@ func (r *TrafficRepository) BatchCreateNodes(ctx context.Context, nodes []Node) 
 		originalName := node.NodeName
 		node.NodeName = uniqueImportedNodeName(node.NodeName, taken)
 		if node.NodeName != originalName {
-			node.ClashConfig = replaceJSONNodeName(node.ClashConfig, node.NodeName)
-			node.ParsedConfig = replaceJSONNodeName(node.ParsedConfig, node.NodeName)
+			node.SingboxConfig = singbox.RewriteTag(node.SingboxConfig, node.NodeName)
+			node.ParsedConfig = singbox.RewriteTag(node.ParsedConfig, node.NodeName)
 		}
 		taken[node.NodeName] = true
 		if node.Protocol == "" {
 			return nil, fmt.Errorf("node %d: protocol is required", idx+1)
+		}
+		node.ResourceKind = singbox.NormalizeResourceKind(node.ResourceKind, node.Protocol)
+		if node.SingboxConfig == "" {
+			node.SingboxConfig = "{}"
 		}
 		if node.Tag == "" {
 			node.Tag = "手动输入"
@@ -534,7 +550,7 @@ func (r *TrafficRepository) BatchCreateNodes(ctx context.Context, nodes []Node) 
 		}
 
 		relayGroupNodeIDsJSON := serializeRelayGroupNodeIDs(node.RelayGroupNodeIDs)
-		res, err := stmt.ExecContext(ctx, node.Username, node.RawURL, node.NodeName, node.Protocol, node.ParsedConfig, node.ClashConfig, enabled, node.Tag, tagsJSON, node.OriginalServer, node.ChainProxyNodeID, node.RelayGroupName, relayGroupNodeIDsJSON)
+		res, err := stmt.ExecContext(ctx, node.Username, node.RawURL, node.NodeName, node.Protocol, node.ParsedConfig, node.SingboxConfig, node.ResourceKind, enabled, node.Tag, tagsJSON, node.OriginalServer, node.ChainProxyNodeID, node.RelayGroupName, relayGroupNodeIDsJSON)
 		if err != nil {
 			return nil, fmt.Errorf("insert node %d: %w", idx+1, err)
 		}
@@ -577,22 +593,6 @@ func uniqueImportedNodeName(base string, taken map[string]bool) string {
 	}
 }
 
-func replaceJSONNodeName(config, name string) string {
-	if strings.TrimSpace(config) == "" {
-		return config
-	}
-	var parsed map[string]any
-	if err := json.Unmarshal([]byte(config), &parsed); err != nil {
-		return config
-	}
-	parsed["name"] = name
-	updated, err := json.Marshal(parsed)
-	if err != nil {
-		return config
-	}
-	return string(updated)
-}
-
 // DeleteAllUserNodes removes all nodes for a specific user.
 func (r *TrafficRepository) DeleteAllUserNodes(ctx context.Context, username string) error {
 	if r == nil || r.db == nil {
@@ -610,59 +610,4 @@ func (r *TrafficRepository) DeleteAllUserNodes(ctx context.Context, username str
 	}
 
 	return nil
-}
-
-// migrateChainProxyNodes migrates legacy chain proxy nodes that store dialer-proxy in clash_config.
-// It resolves the target node by name, sets chain_proxy_node_id, and removes dialer-proxy from clash_config.
-func (r *TrafficRepository) migrateChainProxyNodes() {
-	rows, err := r.db.Query(`SELECT id, username, node_name, clash_config FROM nodes WHERE chain_proxy_node_id IS NULL AND clash_config LIKE '%dialer-proxy%'`)
-	if err != nil {
-		return
-	}
-	defer rows.Close()
-
-	type migrationItem struct {
-		id          int64
-		username    string
-		nodeName    string
-		clashConfig string
-	}
-
-	var items []migrationItem
-	for rows.Next() {
-		var item migrationItem
-		if err := rows.Scan(&item.id, &item.username, &item.nodeName, &item.clashConfig); err != nil {
-			continue
-		}
-		items = append(items, item)
-	}
-
-	for _, item := range items {
-		var config map[string]any
-		if err := json.Unmarshal([]byte(item.clashConfig), &config); err != nil {
-			continue
-		}
-
-		dialerProxy, ok := config["dialer-proxy"].(string)
-		if !ok || dialerProxy == "" {
-			continue
-		}
-
-		// Find target node by name within the same user
-		var targetID int64
-		err := r.db.QueryRow(`SELECT id FROM nodes WHERE username = ? AND node_name = ? AND id != ? LIMIT 1`, item.username, dialerProxy, item.id).Scan(&targetID)
-		if err != nil {
-			continue
-		}
-
-		// Remove dialer-proxy from clash_config
-		delete(config, "dialer-proxy")
-		newConfig, err := json.Marshal(config)
-		if err != nil {
-			continue
-		}
-
-		// Update the node
-		r.db.Exec(`UPDATE nodes SET chain_proxy_node_id = ?, clash_config = ?, parsed_config = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, targetID, string(newConfig), string(newConfig), item.id)
-	}
 }

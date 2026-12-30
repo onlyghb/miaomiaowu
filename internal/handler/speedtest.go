@@ -33,9 +33,9 @@ func (h *SpeedTestHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.handleRun(w, r)
 	case r.URL.Path == "/api/admin/speedtest/results" && r.Method == http.MethodGet:
 		h.handleResults(w, r)
-	case r.URL.Path == "/api/admin/speedtest/mihomo-status" && r.Method == http.MethodGet:
-		ready, path := speedtest.MihomoStatus()
-		respondJSON(w, http.StatusOK, map[string]any{"success": true, "ready": ready, "path": path})
+	case (r.URL.Path == "/api/admin/speedtest/core-status" || r.URL.Path == "/api/admin/speedtest/mihomo-status") && r.Method == http.MethodGet:
+		ready, info := speedtest.CoreStatus()
+		respondJSON(w, http.StatusOK, map[string]any{"success": true, "ready": ready, "path": info, "core": "sing-box"})
 	case r.URL.Path == "/api/admin/speedtest/testers" && r.Method == http.MethodGet:
 		h.handleTestersList(w, r)
 	case r.URL.Path == "/api/admin/speedtest/testers/create" && r.Method == http.MethodPost:
@@ -68,8 +68,8 @@ func (h *SpeedTestHandler) handleRun(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, errors.New("节点不存在"))
 		return
 	}
-	if node.ClashConfig == "" {
-		writeBadRequest(w, "该节点无 clash 配置，无法测速")
+	if node.SingboxConfig == "" || node.SingboxConfig == "{}" {
+		writeBadRequest(w, "该节点无有效 sing-box 配置，无法测速")
 		return
 	}
 
@@ -98,28 +98,27 @@ func (h *SpeedTestHandler) handleRun(w http.ResponseWriter, r *http.Request) {
 	rec.ID = id
 	rec.CreatedAt = time.Now()
 
-	go h.runSpeedTestAsync(id, req.TesterID, node.ClashConfig, req.Bytes, req.URL, req.Threads, req.LatencyOnly)
+	go h.runSpeedTestAsync(id, req.TesterID, node.SingboxConfig, node.ResourceKind, req.Bytes, req.URL, req.Threads, req.LatencyOnly)
 
 	respondJSON(w, http.StatusOK, map[string]any{"success": true, "result": rec})
 }
 
-func (h *SpeedTestHandler) runSpeedTestAsync(recID, testerID int64, clashConfig string, bytes int64, url string, threads int, latencyOnly bool) {
+func (h *SpeedTestHandler) runSpeedTestAsync(recID, testerID int64, singboxConfig, resourceKind string, bytes int64, url string, threads int, latencyOnly bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 
 	var res speedtest.Result
 	var terr error
 	if testerID > 0 {
-		res, terr = h.testerWS.Dispatch(ctx, testerID, clashConfig, bytes, url, threads, latencyOnly)
+		res, terr = h.testerWS.Dispatch(ctx, testerID, singboxConfig, bytes, url, threads, latencyOnly)
 	} else {
-		bin, merr := speedtest.EnsureMihomo(ctx)
-		if merr != nil {
-			terr = merr
-		} else {
-			res, terr = speedtest.RunNodeTest(ctx, bin, clashConfig, speedtest.Options{
-				TestBytes: bytes, TestURL: url, Threads: threads, LatencyOnly: latencyOnly,
-			})
-		}
+		res, terr = speedtest.RunNodeTest(ctx, singboxConfig, speedtest.Options{
+			TestBytes:    bytes,
+			TestURL:      url,
+			Threads:      threads,
+			LatencyOnly:  latencyOnly,
+			ResourceKind: resourceKind,
+		})
 	}
 
 	status, errMsg := "ok", ""

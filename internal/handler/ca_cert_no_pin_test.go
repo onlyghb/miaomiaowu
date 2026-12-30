@@ -419,15 +419,15 @@ func TestRefreshCertProbeTrust(t *testing.T) {
 		t.Fatal(err)
 	}
 	mk := func(name, protocol, cfg string) {
-		if _, err := repo.CreateNode(ctx, storage.Node{Username: "admin", NodeName: name, Protocol: protocol, ClashConfig: cfg, Enabled: true}); err != nil {
+		if _, err := repo.CreateNode(ctx, storage.Node{Username: "admin", NodeName: name, Protocol: protocol, SingboxConfig: cfg, Enabled: true}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	mk("ca", "trojan", fmt.Sprintf(`{"type":"trojan","server":"%s","port":%d,"sni":"ca.example.com","password":"pw"}`, caHost, caPort))
-	mk("self", "trojan", fmt.Sprintf(`{"type":"trojan","server":"%s","port":%d,"sni":"self.example.com","password":"pw"}`, selfHost, selfPort))
-	mk("reality", "vless", `{"type":"vless","server":"9.9.9.9","port":443,"tls":true,"servername":"ca.example.com","reality-opts":{"public-key":"x"}}`)
-	mk("hy2", "hysteria2", `{"type":"hysteria2","server":"9.9.9.9","port":443,"sni":"ca.example.com","password":"pw"}`)
-	mk("tuic", "tuic", `{"type":"tuic","server":"9.9.9.9","port":443,"sni":"ca.example.com","uuid":"u","password":"pw"}`)
+	mk("ca", "trojan", fmt.Sprintf(`{"type":"trojan","tag":"ca","server":"%s","server_port":%d,"password":"pw","tls":{"enabled":true,"server_name":"ca.example.com"}}`, caHost, caPort))
+	mk("self", "trojan", fmt.Sprintf(`{"type":"trojan","tag":"self","server":"%s","server_port":%d,"password":"pw","tls":{"enabled":true,"server_name":"self.example.com"}}`, selfHost, selfPort))
+	mk("reality", "vless", `{"type":"vless","tag":"reality","server":"9.9.9.9","server_port":443,"tls":{"enabled":true,"server_name":"ca.example.com","reality":{"enabled":true,"public_key":"x"}}}`)
+	mk("hy2", "hysteria2", `{"type":"hysteria2","tag":"hy2","server":"9.9.9.9","server_port":443,"password":"pw","tls":{"enabled":true,"server_name":"ca.example.com"}}`)
+	mk("tuic", "tuic", `{"type":"tuic","tag":"tuic","server":"9.9.9.9","server_port":443,"uuid":"u","password":"pw","tls":{"enabled":true,"server_name":"ca.example.com"}}`)
 
 	detail, err := refreshCertProbeTrust(ctx, repo)
 	if err != nil {

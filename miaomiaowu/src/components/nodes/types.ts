@@ -6,7 +6,8 @@ export type ParsedNode = {
   node_name: string
   protocol: string
   parsed_config: string
-  clash_config: string
+  singbox_config: string
+  resource_kind?: string
   enabled: boolean
   tag: string
   tags: string[]

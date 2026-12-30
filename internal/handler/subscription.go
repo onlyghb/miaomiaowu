@@ -8,6 +8,7 @@ import (
 	"miaomiaowu/internal/auth"
 	"miaomiaowu/internal/logger"
 	"miaomiaowu/internal/notify"
+	"miaomiaowu/internal/singbox"
 	"miaomiaowu/internal/storage"
 	"net/http"
 	"os"
@@ -27,6 +28,57 @@ type SubscriptionHandler struct {
 	repo     *storage.TrafficRepository
 	baseDir  string
 	fallback string
+}
+
+// NewSubscriptionEndpoint creates the authenticated HTTP handler for /api/singbox/subscribe.
+// Supports user subscription token via ?token= query parameter or session token header.
+func NewSubscriptionEndpoint(tokens *auth.TokenStore, repo *storage.TrafficRepository, baseDir string) http.Handler {
+	subHandler := NewSubscriptionHandlerConcrete(repo, baseDir)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if rejectBlockedSubscriptionUA(w, r) {
+			return
+		}
+		clientIP := GetClientIP(r)
+		if bfp := GetBruteForceProtector(); bfp != nil {
+			if bfp.IsBlocked(clientIP, r.URL.Path) {
+				writeError(w, http.StatusTooManyRequests, errors.New("too many failed requests, please try again later"))
+				return
+			}
+		}
+
+		var username string
+		queryToken := strings.TrimSpace(r.URL.Query().Get("token"))
+		if queryToken != "" && repo != nil {
+			if user, err := repo.ValidateUserToken(r.Context(), queryToken); err == nil && user != "" {
+				username = user
+			}
+		}
+		if username == "" && tokens != nil {
+			headerToken := strings.TrimSpace(r.Header.Get("Authorization"))
+			if strings.HasPrefix(strings.ToLower(headerToken), "bearer ") {
+				headerToken = strings.TrimSpace(headerToken[7:])
+			}
+			if headerToken == "" {
+				headerToken = strings.TrimSpace(r.Header.Get("token"))
+			}
+			if headerToken != "" {
+				if user, ok := tokens.Lookup(headerToken); ok {
+					username = user
+				}
+			}
+		}
+
+		if username == "" {
+			if bfp := GetBruteForceProtector(); bfp != nil {
+				bfp.RecordFailure(clientIP, r.URL.Path)
+			}
+			writeError(w, http.StatusUnauthorized, errors.New("invalid or missing subscription token"))
+			return
+		}
+
+		ctx := auth.ContextWithUsername(r.Context(), username)
+		subHandler.ServeHTTP(w, r.WithContext(ctx))
+	})
 }
 
 // NewSubscriptionHandlerConcrete creates a subscription handler and returns the concrete type.
@@ -242,6 +294,7 @@ func (h *SubscriptionHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		fromTemplate = true
+		fromSingboxTemplate = isSingboxTemplateClientType(clientType) || clientType == ""
 	}
 
 	// 聚合订阅/标签动态生成：未绑定模板但配置了 selected_tags 时，按标签实时从节点表生成配置
@@ -253,6 +306,7 @@ func (h *SubscriptionHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 		} else {
 			data = tagData
 			fromTemplate = true
+			fromSingboxTemplate = isSingboxTemplateClientType(clientType) || clientType == ""
 			logger.Info("[Subscription] 按标签动态生成完成", "tags", subscribeFile.SelectedTags, "bytes", len(data), "duration_ms", time.Since(stepStart).Milliseconds())
 		}
 	}
@@ -637,72 +691,42 @@ func (h *SubscriptionHandler) generateFromTemplate(ctx context.Context, username
 	}
 	logger.Info("[模板生成] 读取 sing-box 模板文件", "template", subscribeFile.TemplateFilename, "bytes", len(templateContent))
 
-	rootProxies, relayGroups, err := h.collectProxiesAndRelayGroups(ctx, username, subscribeFile)
+	nodes, relayGroups, err := h.collectSingboxNodesAndRelayGroups(ctx, username, subscribeFile)
 	if err != nil {
 		return nil, err
 	}
 
-	result, err := injectProxiesIntoSingboxTemplate(string(templateContent), rootProxies, relayGroups)
+	result, err := injectSingboxNodesIntoTemplate(string(templateContent), nodes, relayGroups)
 	if err != nil {
 		return nil, fmt.Errorf("生成 sing-box 配置失败: %w", err)
 	}
 	return []byte(result), nil
 }
 
-// generateFromAllNodes 为永久订阅从节点表实时组装节点配置（后续转换为 sing-box JSON 或 v2ray/uri）。
+// generateFromAllNodes 为永久订阅从节点表实时组装规范的 sing-box 配置。
 func (h *SubscriptionHandler) generateFromAllNodes(ctx context.Context, username string, subscribeFile storage.SubscribeFile) ([]byte, error) {
 	subscribeFile.AllNodes = true
 	subscribeFile.TemplateFilename = ""
-	rootProxies, relayGroups, err := h.collectProxiesAndRelayGroups(ctx, username, subscribeFile)
+	nodes, relayGroups, err := h.collectSingboxNodesAndRelayGroups(ctx, username, subscribeFile)
 	if err != nil {
 		return nil, err
 	}
-	return marshalIntermediateConfig(rootProxies, relayGroups)
+	return buildSingboxConfigFromNodes(nodes, relayGroups)
 }
 
-// generateFromSelectedTags 按订阅配置的 selected_tags 从节点表实时组装节点配置。
+// generateFromSelectedTags 按订阅配置的 selected_tags 从节点表实时组装规范的 sing-box 配置。
 func (h *SubscriptionHandler) generateFromSelectedTags(ctx context.Context, username string, subscribeFile storage.SubscribeFile) ([]byte, error) {
 	if len(subscribeFile.SelectedTags) == 0 {
 		return nil, errors.New("订阅未配置标签过滤")
 	}
-	rootProxies, relayGroups, err := h.collectProxiesAndRelayGroups(ctx, username, subscribeFile)
+	nodes, relayGroups, err := h.collectSingboxNodesAndRelayGroups(ctx, username, subscribeFile)
 	if err != nil {
 		return nil, err
 	}
-	return marshalIntermediateConfig(rootProxies, relayGroups)
+	return buildSingboxConfigFromNodes(nodes, relayGroups)
 }
 
-func marshalIntermediateConfig(proxies []map[string]any, relayGroups []map[string]any) ([]byte, error) {
-	proxyNames := make([]string, 0, len(proxies))
-	for _, p := range proxies {
-		if name, ok := p["name"].(string); ok && name != "" {
-			proxyNames = append(proxyNames, name)
-		}
-	}
-	groupProxies := append([]string{}, proxyNames...)
-	groupProxies = append(groupProxies, "DIRECT")
-
-	groups := []map[string]any{
-		{
-			"name":    "PROXY",
-			"type":    "select",
-			"proxies": groupProxies,
-		},
-	}
-	groups = append(groups, relayGroups...)
-
-	cfg := map[string]any{
-		"proxies":      proxies,
-		"proxy-groups": groups,
-	}
-	out, err := yaml.Marshal(cfg)
-	if err != nil {
-		return nil, fmt.Errorf("序列化配置失败: %w", err)
-	}
-	return out, nil
-}
-
-func (h *SubscriptionHandler) collectProxiesAndRelayGroups(ctx context.Context, username string, subscribeFile storage.SubscribeFile) ([]map[string]any, []map[string]any, error) {
+func (h *SubscriptionHandler) collectSingboxNodesAndRelayGroups(ctx context.Context, username string, subscribeFile storage.SubscribeFile) ([]singboxNodeInput, []map[string]any, error) {
 	nodeOwner := username
 	if user, err := h.repo.GetUser(ctx, username); err == nil && user.Role != storage.RoleAdmin {
 		if adminName, err := h.repo.GetAdminUsername(ctx); err == nil {
@@ -738,31 +762,51 @@ func (h *SubscriptionHandler) collectProxiesAndRelayGroups(ctx context.Context, 
 		nodeByID[node.ID] = node
 	}
 
-	buildProxyConfig := func(node storage.Node) (map[string]any, bool) {
-		var proxyConfig map[string]any
-		if err := json.Unmarshal([]byte(node.ClashConfig), &proxyConfig); err != nil {
-			logger.Info("[模板生成] 解析节点配置失败，跳过", "node", node.NodeName, "error", err)
-			return nil, false
+	buildSingboxNode := func(node storage.Node, selectable bool) (singboxNodeInput, bool) {
+		raw := strings.TrimSpace(node.SingboxConfig)
+		if raw == "" {
+			return singboxNodeInput{}, false
 		}
-		normalizeProxyFields(proxyConfig)
-		proxyConfig["name"] = node.NodeName
-		if missing := clashProxyMissingFields(proxyConfig); len(missing) > 0 {
-			logger.Warn("[模板生成] 节点配置残缺,本次不下发", "node_id", node.ID, "node", node.NodeName, "missing", missing)
-			return nil, false
+		var cfg map[string]any
+		if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+			logger.Info("[模板生成] 解析节点 sing-box 配置失败，跳过", "node", node.NodeName, "error", err)
+			return singboxNodeInput{}, false
 		}
+		typ, _ := cfg["type"].(string)
+		if strings.TrimSpace(typ) == "" {
+			logger.Warn("[模板生成] 节点配置缺少 type,本次不下发", "node_id", node.ID, "node", node.NodeName)
+			return singboxNodeInput{}, false
+		}
+		cfg["tag"] = node.NodeName
+		delete(cfg, "name")
 		if node.ChainProxyNodeID != nil {
 			if targetName, ok := nodeIDToName[*node.ChainProxyNodeID]; ok {
-				proxyConfig["dialer-proxy"] = targetName
+				cfg["detour"] = targetName
 			}
 		}
 		if len(node.RelayGroupNodeIDs) > 0 && node.RelayGroupName != "" {
-			proxyConfig["dialer-proxy"] = node.RelayGroupName
+			cfg["detour"] = node.RelayGroupName
 		}
-		return proxyConfig, true
+
+		kind := singbox.NormalizeResourceKind(node.ResourceKind, typ)
+		marshaled, err := json.Marshal(cfg)
+		if err != nil {
+			return singboxNodeInput{}, false
+		}
+		if _, err := singbox.ValidateNodeJSON(string(marshaled), kind); err != nil {
+			logger.Warn("[模板生成] 节点 sing-box 配置校验失败,本次不下发", "node_id", node.ID, "node", node.NodeName, "error", err)
+			return singboxNodeInput{}, false
+		}
+		return singboxNodeInput{
+			Tag:          node.NodeName,
+			ResourceKind: kind,
+			Data:         cfg,
+			Selectable:   selectable,
+		}, true
 	}
 
-	var proxies []map[string]any
-	inRootProxies := make(map[string]bool)
+	var primaryNodes []singboxNodeInput
+	seenTags := make(map[string]bool)
 	for _, node := range nodes {
 		if !node.Enabled {
 			continue
@@ -773,16 +817,20 @@ func (h *SubscriptionHandler) collectProxiesAndRelayGroups(ctx context.Context, 
 		if hasTagFilter && !node.HasAnyTag(selectedTagsMap) {
 			continue
 		}
-		proxyConfig, ok := buildProxyConfig(node)
+		if seenTags[node.NodeName] {
+			logger.Warn("[DEDUP] 移除重复节点", "user", username, "node", node.NodeName)
+			continue
+		}
+		item, ok := buildSingboxNode(node, true)
 		if !ok {
 			continue
 		}
-		proxies = append(proxies, proxyConfig)
-		inRootProxies[node.NodeName] = true
+		primaryNodes = append(primaryNodes, item)
+		seenTags[node.NodeName] = true
 	}
 
 	relayGroupMap := make(map[string]map[string]any)
-	var extraProxies []map[string]any
+	var extraNodes []singboxNodeInput
 	for _, node := range nodes {
 		if !node.Enabled || len(node.RelayGroupNodeIDs) == 0 || node.RelayGroupName == "" {
 			continue
@@ -803,19 +851,19 @@ func (h *SubscriptionHandler) collectProxiesAndRelayGroups(ctx context.Context, 
 				continue
 			}
 			groupProxies = append(groupProxies, member.NodeName)
-			if !inRootProxies[member.NodeName] {
-				if pc, ok := buildProxyConfig(member); ok {
-					extraProxies = append(extraProxies, pc)
-					inRootProxies[member.NodeName] = true
+			if !seenTags[member.NodeName] {
+				if item, ok := buildSingboxNode(member, true); ok {
+					extraNodes = append(extraNodes, item)
+					seenTags[member.NodeName] = true
 				}
 			}
 		}
 		if len(groupProxies) > 0 {
 			relayGroupMap[node.RelayGroupName] = map[string]any{
 				"name":      node.RelayGroupName,
-				"type":      "url-test",
+				"type":      "urltest",
 				"proxies":   groupProxies,
-				"url":       "http://www.gstatic.com/generate_204",
+				"url":       "https://www.gstatic.com/generate_204",
 				"interval":  300,
 				"tolerance": 50,
 			}
@@ -826,17 +874,31 @@ func (h *SubscriptionHandler) collectProxiesAndRelayGroups(ctx context.Context, 
 		relayGroups = append(relayGroups, rg)
 	}
 
-	unpinPublicCACertProxies(proxies)
-	unpinPublicCACertProxies(extraProxies)
-	if len(proxies) == 0 {
+	allMaps := make([]map[string]any, 0, len(primaryNodes)+len(extraNodes))
+	for _, item := range primaryNodes {
+		allMaps = append(allMaps, item.Data)
+	}
+	for _, item := range extraNodes {
+		allMaps = append(allMaps, item.Data)
+	}
+	unpinPublicCACertProxies(allMaps)
+
+	if len(primaryNodes) == 0 {
 		logger.Warn("[模板生成] 没有可发的节点,下发占位配置", "subscribe", subscribeFile.Name, "user", username)
-		proxies = append(proxies, noAvailableNodeProxy())
+		placeholder := noAvailableNodeProxy()
+		tag, _ := placeholder["tag"].(string)
+		primaryNodes = append(primaryNodes, singboxNodeInput{
+			Tag:          tag,
+			ResourceKind: singbox.ResourceKindOutbound,
+			Data:         placeholder,
+			Selectable:   true,
+		})
 	}
 
-	rootProxies := make([]map[string]any, 0, len(proxies)+len(extraProxies))
-	rootProxies = append(rootProxies, proxies...)
-	rootProxies = append(rootProxies, extraProxies...)
-	return rootProxies, relayGroups, nil
+	rootNodes := make([]singboxNodeInput, 0, len(primaryNodes)+len(extraNodes))
+	rootNodes = append(rootNodes, primaryNodes...)
+	rootNodes = append(rootNodes, extraNodes...)
+	return rootNodes, relayGroups, nil
 }
 
 // createSubInfoNodes creates subscription info nodes (expire time and remaining traffic)

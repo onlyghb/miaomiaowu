@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"miaomiaowu/internal/auth"
+	"miaomiaowu/internal/singbox"
 	"miaomiaowu/internal/storage"
 
 	"github.com/MMWOrg/mmwX-plugins/proxyparser"
@@ -257,26 +258,48 @@ func (h *nodesHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 校验Clash配置格式
-	if req.ClashConfig != "" {
-		var clashConfig map[string]any
-		if err := json.Unmarshal([]byte(req.ClashConfig), &clashConfig); err != nil {
-			logger.Info("[节点创建] Clash配置格式错误", "error", err)
-			writeBadRequest(w, "Clash配置格式错误")
+	// 校验 sing-box 配置格式（支持 outbound 与 endpoint）
+	resourceKind := req.ResourceKind
+	protocol := req.Protocol
+	if strings.TrimSpace(req.SingboxConfig) != "" {
+		var sbConfig map[string]any
+		if err := json.Unmarshal([]byte(req.SingboxConfig), &sbConfig); err != nil {
+			logger.Info("[节点创建] sing-box 配置格式错误", "error", err)
+			writeBadRequest(w, "sing-box 配置格式错误: "+err.Error())
 			return
 		}
 
-		// 确保配置中的name与节点名称一致
-		if configName, ok := clashConfig["name"].(string); !ok || configName != req.NodeName {
-			logger.Info("[节点创建] 配置name不匹配: 节点名=, 配置名", "node_name", req.NodeName, "param", clashConfig["name"])
-			writeBadRequest(w, "Clash配置中的name字段必须与节点名称一致")
+		if tag, _ := sbConfig["tag"].(string); tag == "" {
+			sbConfig["tag"] = req.NodeName
+			if updated, err := json.Marshal(sbConfig); err == nil {
+				req.SingboxConfig = string(updated)
+			}
+		} else if tag != req.NodeName {
+			logger.Info("[节点创建] 配置 tag 不匹配: 节点名=, 配置 tag=", "node_name", req.NodeName, "param", tag)
+			writeBadRequest(w, "sing-box 配置中的 tag 字段必须与节点名称一致")
 			return
 		}
+
+		validated, err := singbox.ValidateNodeJSON(req.SingboxConfig, resourceKind)
+		if err != nil {
+			logger.Info("[节点创建] sing-box 配置校验失败", "error", err)
+			writeBadRequest(w, "sing-box 配置校验失败: "+err.Error())
+			return
+		}
+		resourceKind = validated.ResourceKind
+		if validated.Protocol != "" && protocol == "" {
+			protocol = validated.Protocol
+		}
+	} else {
+		resourceKind = singbox.NormalizeResourceKind(resourceKind, protocol)
 	}
 
-	// 规范化容器字段，避免前端提交的 "ws-opts": null/"" 被原样入库
-	req.ClashConfig = normalizeClashConfigJSON(req.ClashConfig)
-	req.ParsedConfig = normalizeClashConfigJSON(req.ParsedConfig)
+	req.SingboxConfig = normalizeNodeConfigJSON(req.SingboxConfig)
+	if req.ParsedConfig == "" {
+		req.ParsedConfig = req.SingboxConfig
+	} else {
+		req.ParsedConfig = normalizeNodeConfigJSON(req.ParsedConfig)
+	}
 
 	logger.Info("[节点创建] 校验通过 - 节点名称, 用户", "node_name", req.NodeName, "user", username)
 
@@ -289,9 +312,10 @@ func (h *nodesHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
 		Username:          username,
 		RawURL:            req.RawURL,
 		NodeName:          req.NodeName,
-		Protocol:          req.Protocol,
+		Protocol:          protocol,
 		ParsedConfig:      req.ParsedConfig,
-		ClashConfig:       req.ClashConfig,
+		SingboxConfig:     req.SingboxConfig,
+		ResourceKind:      resourceKind,
 		Enabled:           req.resolvedEnabled(true),
 		Tag:               req.Tag,
 		Tags:              req.Tags,
@@ -340,20 +364,34 @@ func (h *nodesHandler) handleBatchCreate(w http.ResponseWriter, r *http.Request)
 
 	nodes := make([]storage.Node, 0, len(req.Nodes))
 	for _, n := range req.Nodes {
-		// 允许 Clash 订阅节点没有 RawURL，但必须有 NodeName 和 ClashConfig
-		if n.NodeName == "" || n.ClashConfig == "" {
+		if n.NodeName == "" || strings.TrimSpace(n.SingboxConfig) == "" {
 			continue
 		}
+		sbConfig := singbox.RewriteTag(n.SingboxConfig, n.NodeName)
+		validated, err := singbox.ValidateNodeJSON(sbConfig, n.ResourceKind)
+		if err != nil {
+			writeBadRequest(w, fmt.Sprintf("节点 %q 的 sing-box 配置校验失败: %s", n.NodeName, err.Error()))
+			return
+		}
+		protocol := n.Protocol
+		if protocol == "" {
+			protocol = validated.Protocol
+		}
+		parsedConfig := n.ParsedConfig
+		if parsedConfig == "" {
+			parsedConfig = sbConfig
+		}
 		nodes = append(nodes, storage.Node{
-			Username:     username,
-			RawURL:       n.RawURL, // 可以为空（Clash 订阅节点）
-			NodeName:     n.NodeName,
-			Protocol:     n.Protocol,
-			ParsedConfig: n.ParsedConfig,
-			ClashConfig:  n.ClashConfig,
-			Enabled:      n.resolvedEnabled(true),
-			Tag:          n.Tag,
-			Tags:         n.Tags,
+			Username:      username,
+			RawURL:        n.RawURL,
+			NodeName:      n.NodeName,
+			Protocol:      protocol,
+			ParsedConfig:  parsedConfig,
+			SingboxConfig: sbConfig,
+			ResourceKind:  validated.ResourceKind,
+			Enabled:       n.resolvedEnabled(true),
+			Tag:           n.Tag,
+			Tags:          n.Tags,
 		})
 	}
 
@@ -430,30 +468,51 @@ func (h *nodesHandler) handleUpdate(w http.ResponseWriter, r *http.Request, idSe
 		}
 	}
 
-	// 如果Clash配置被修改，需要校验格式
-	if req.ClashConfig != "" {
-		var clashConfig map[string]any
-		if err := json.Unmarshal([]byte(req.ClashConfig), &clashConfig); err != nil {
-			logger.Info("[节点更新] Clash配置格式错误", "error", err)
-			writeBadRequest(w, "Clash配置格式错误")
+	// 如果 sing-box 配置被修改，需要校验格式
+	validatedKind := existing.ResourceKind
+	if strings.TrimSpace(req.SingboxConfig) != "" {
+		var sbConfig map[string]any
+		if err := json.Unmarshal([]byte(req.SingboxConfig), &sbConfig); err != nil {
+			logger.Info("[节点更新] sing-box 配置格式错误", "error", err)
+			writeBadRequest(w, "sing-box 配置格式错误: "+err.Error())
 			return
 		}
 
-		// 确保配置中的name与节点名称一致
 		newNodeName := req.NodeName
 		if newNodeName == "" {
 			newNodeName = oldNodeName
 		}
-		if configName, ok := clashConfig["name"].(string); !ok || configName != newNodeName {
-			logger.Info("[节点更新] 配置name不匹配: 节点名=, 配置名", "value", newNodeName, "param", clashConfig["name"])
-			writeBadRequest(w, "Clash配置中的name字段必须与节点名称一致")
+		if tag, _ := sbConfig["tag"].(string); tag == "" {
+			sbConfig["tag"] = newNodeName
+			if updated, err := json.Marshal(sbConfig); err == nil {
+				req.SingboxConfig = string(updated)
+			}
+		} else if tag != newNodeName {
+			logger.Info("[节点更新] 配置 tag 不匹配: 节点名=, 配置 tag=", "value", newNodeName, "param", tag)
+			writeBadRequest(w, "sing-box 配置中的 tag 字段必须与节点名称一致")
 			return
 		}
+
+		kindHint := req.ResourceKind
+		if kindHint == "" {
+			kindHint = existing.ResourceKind
+		}
+		validated, err := singbox.ValidateNodeJSON(req.SingboxConfig, kindHint)
+		if err != nil {
+			logger.Info("[节点更新] sing-box 配置校验失败", "error", err)
+			writeBadRequest(w, "sing-box 配置校验失败: "+err.Error())
+			return
+		}
+		validatedKind = validated.ResourceKind
+		if validated.Protocol != "" && req.Protocol == "" {
+			req.Protocol = validated.Protocol
+		}
+	} else if req.ResourceKind != "" {
+		validatedKind = singbox.NormalizeResourceKind(req.ResourceKind, existing.Protocol)
 	}
 
-	// 规范化容器字段，避免前端提交的 "ws-opts": null/"" 被原样入库
-	req.ClashConfig = normalizeClashConfigJSON(req.ClashConfig)
-	req.ParsedConfig = normalizeClashConfigJSON(req.ParsedConfig)
+	req.SingboxConfig = normalizeNodeConfigJSON(req.SingboxConfig)
+	req.ParsedConfig = normalizeNodeConfigJSON(req.ParsedConfig)
 
 	logger.Info("[节点更新] 校验通过 - 节点ID, 旧名称, 新名称", "value", id, "param", oldNodeName, "node_name", req.NodeName)
 
@@ -463,6 +522,9 @@ func (h *nodesHandler) handleUpdate(w http.ResponseWriter, r *http.Request, idSe
 	}
 	if req.NodeName != "" {
 		existing.NodeName = req.NodeName
+		if req.SingboxConfig == "" && existing.SingboxConfig != "" {
+			existing.SingboxConfig = singbox.RewriteTag(existing.SingboxConfig, req.NodeName)
+		}
 	}
 	if req.Protocol != "" {
 		existing.Protocol = req.Protocol
@@ -470,8 +532,11 @@ func (h *nodesHandler) handleUpdate(w http.ResponseWriter, r *http.Request, idSe
 	if req.ParsedConfig != "" {
 		existing.ParsedConfig = req.ParsedConfig
 	}
-	if req.ClashConfig != "" {
-		existing.ClashConfig = req.ClashConfig
+	if req.SingboxConfig != "" {
+		existing.SingboxConfig = req.SingboxConfig
+	}
+	if validatedKind != "" {
+		existing.ResourceKind = validatedKind
 	}
 	if req.Tag != "" {
 		existing.Tag = req.Tag
@@ -553,30 +618,20 @@ func (h *nodesHandler) handleUpdateServer(w http.ResponseWriter, r *http.Request
 
 	// Save original server before updating (only if not already saved)
 	if existing.OriginalServer == "" {
-		var currentClashConfig map[string]any
-		if err := json.Unmarshal([]byte(existing.ClashConfig), &currentClashConfig); err == nil {
-			if currentServer, ok := currentClashConfig["server"].(string); ok && currentServer != "" {
+		var currentMap map[string]any
+		if json.Unmarshal([]byte(existing.SingboxConfig), &currentMap) == nil {
+			if currentServer, _ := singbox.ExtractServerPort(currentMap); currentServer != "" {
 				existing.OriginalServer = currentServer
 			}
 		}
 	}
 
-	// 更新 ParsedConfig 中的 server 字段
-	var parsedConfig map[string]any
-	if err := json.Unmarshal([]byte(existing.ParsedConfig), &parsedConfig); err == nil {
-		parsedConfig["server"] = req.Server
-		if updatedParsed, err := json.Marshal(parsedConfig); err == nil {
-			existing.ParsedConfig = string(updatedParsed)
-		}
+	// 更新 ParsedConfig 和 SingboxConfig 中的 server 字段
+	if updatedParsed, err := singbox.UpdateServer(existing.ParsedConfig, req.Server); err == nil {
+		existing.ParsedConfig = updatedParsed
 	}
-
-	// 更新 ClashConfig 中的 server 字段
-	var clashConfig map[string]any
-	if err := json.Unmarshal([]byte(existing.ClashConfig), &clashConfig); err == nil {
-		clashConfig["server"] = req.Server
-		if updatedClash, err := json.Marshal(clashConfig); err == nil {
-			existing.ClashConfig = string(updatedClash)
-		}
+	if updatedSB, err := singbox.UpdateServer(existing.SingboxConfig, req.Server); err == nil {
+		existing.SingboxConfig = updatedSB
 	}
 
 	updated, err := h.repo.UpdateNode(r.Context(), existing)
@@ -626,22 +681,12 @@ func (h *nodesHandler) handleRestoreServer(w http.ResponseWriter, r *http.Reques
 	// Restore server address from original_server
 	originalServer := existing.OriginalServer
 
-	// 更新 ParsedConfig 中的 server 字段
-	var parsedConfig map[string]any
-	if err := json.Unmarshal([]byte(existing.ParsedConfig), &parsedConfig); err == nil {
-		parsedConfig["server"] = originalServer
-		if updatedParsed, err := json.Marshal(parsedConfig); err == nil {
-			existing.ParsedConfig = string(updatedParsed)
-		}
+	// 更新 ParsedConfig 和 SingboxConfig 中的 server 字段
+	if updatedParsed, err := singbox.UpdateServer(existing.ParsedConfig, originalServer); err == nil {
+		existing.ParsedConfig = updatedParsed
 	}
-
-	// 更新 ClashConfig 中的 server 字段
-	var clashConfig map[string]any
-	if err := json.Unmarshal([]byte(existing.ClashConfig), &clashConfig); err == nil {
-		clashConfig["server"] = originalServer
-		if updatedClash, err := json.Marshal(clashConfig); err == nil {
-			existing.ClashConfig = string(updatedClash)
-		}
+	if updatedSB, err := singbox.UpdateServer(existing.SingboxConfig, originalServer); err == nil {
+		existing.SingboxConfig = updatedSB
 	}
 
 	// Clear original_server after restoring
@@ -676,23 +721,24 @@ func (h *nodesHandler) handleUpdateConfig(w http.ResponseWriter, r *http.Request
 	}
 
 	var req struct {
-		ClashConfig string `json:"clash_config"`
+		SingboxConfig string `json:"singbox_config"`
+		ResourceKind  string `json:"resource_kind"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeBadRequest(w, "请求格式不正确")
 		return
 	}
 
-	// Validate JSON format
-	var clashConfigMap map[string]any
-	if err := json.Unmarshal([]byte(req.ClashConfig), &clashConfigMap); err != nil {
-		writeBadRequest(w, "Clash 配置格式不正确: "+err.Error())
+	// Validate JSON format and sing-box v1.14 schema (outbound or endpoint)
+	var sbConfigMap map[string]any
+	if err := json.Unmarshal([]byte(req.SingboxConfig), &sbConfigMap); err != nil {
+		writeBadRequest(w, "sing-box 配置格式不正确: "+err.Error())
 		return
 	}
 
-	// Validate required fields
-	if missing := missingRequiredClashField(clashConfigMap); missing != "" {
-		writeBadRequest(w, fmt.Sprintf("配置缺少必需字段: %s", missing))
+	validated, err := singbox.ValidateNodeJSON(req.SingboxConfig, req.ResourceKind)
+	if err != nil {
+		writeBadRequest(w, "sing-box 配置校验失败: "+err.Error())
 		return
 	}
 
@@ -707,18 +753,19 @@ func (h *nodesHandler) handleUpdateConfig(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// 规范化容器字段，避免 "ws-opts": null/"" 被原样入库
-	req.ClashConfig = normalizeClashConfigJSON(req.ClashConfig)
+	req.SingboxConfig = normalizeNodeConfigJSON(req.SingboxConfig)
 
-	// Update node's ClashConfig and ParsedConfig
-	node.ClashConfig = req.ClashConfig
-	node.ParsedConfig = req.ClashConfig
+	// Update node's SingboxConfig, ResourceKind, Protocol and ParsedConfig
+	node.SingboxConfig = req.SingboxConfig
+	node.ParsedConfig = req.SingboxConfig
+	node.ResourceKind = validated.ResourceKind
+	if validated.Protocol != "" {
+		node.Protocol = validated.Protocol
+	}
 
-	// Update node name from the config if changed
-	if nameValue, ok := clashConfigMap["name"]; ok {
-		if newName, ok := nameValue.(string); ok && newName != "" {
-			node.NodeName = newName
-		}
+	// Update node name from the config tag if changed
+	if tagValue, ok := sbConfigMap["tag"].(string); ok && strings.TrimSpace(tagValue) != "" {
+		node.NodeName = strings.TrimSpace(tagValue)
 	}
 
 	// Update node in database
@@ -852,26 +899,10 @@ func (h *nodesHandler) handleBatchRename(w http.ResponseWriter, r *http.Request)
 			continue
 		}
 
-		// Update node name
+		// Update node name and tag in SingboxConfig and ParsedConfig JSON
 		node.NodeName = update.NewName
-
-		// Update name in ClashConfig JSON
-		var clashConfig map[string]any
-		if err := json.Unmarshal([]byte(node.ClashConfig), &clashConfig); err == nil {
-			clashConfig["name"] = update.NewName
-			if updatedClash, err := json.Marshal(clashConfig); err == nil {
-				node.ClashConfig = string(updatedClash)
-			}
-		}
-
-		// Update name in ParsedConfig JSON
-		var parsedConfig map[string]any
-		if err := json.Unmarshal([]byte(node.ParsedConfig), &parsedConfig); err == nil {
-			parsedConfig["name"] = update.NewName
-			if updatedParsed, err := json.Marshal(parsedConfig); err == nil {
-				node.ParsedConfig = string(updatedParsed)
-			}
-		}
+		node.SingboxConfig = singbox.RewriteTag(node.SingboxConfig, update.NewName)
+		node.ParsedConfig = singbox.RewriteTag(node.ParsedConfig, update.NewName)
 
 		// Save to database
 		updated, err := h.repo.UpdateNode(r.Context(), node)
@@ -914,9 +945,9 @@ func (h *nodesHandler) handleBatchDisableSkipCert(w http.ResponseWriter, r *http
 			failCount++
 			continue
 		}
-		clashChanged := disableSkipCertVerifyInJSON(&node.ClashConfig)
+		sbChanged := disableSkipCertVerifyInJSON(&node.SingboxConfig)
 		parsedChanged := disableSkipCertVerifyInJSON(&node.ParsedConfig)
-		if !clashChanged && !parsedChanged {
+		if !sbChanged && !parsedChanged {
 			skippedCount++
 			continue
 		}
@@ -966,7 +997,7 @@ func (h *nodesHandler) handleBatchRealityOptions(w http.ResponseWriter, r *http.
 			failCount++
 			continue
 		}
-		changed := updateRealityMLKEMInJSON(&node.ClashConfig, *req.SupportX25519MLKEM768)
+		changed := updateRealityMLKEMInJSON(&node.SingboxConfig, *req.SupportX25519MLKEM768)
 		changed = updateRealityMLKEMInJSON(&node.ParsedConfig, *req.SupportX25519MLKEM768) || changed
 		if !changed {
 			// 非 VLESS REALITY 节点,或已经是目标值
@@ -1026,10 +1057,21 @@ func disableSkipCertVerifyInJSON(raw *string) bool {
 		return false
 	}
 	var config map[string]any
-	if json.Unmarshal([]byte(*raw), &config) != nil || !isTruthySkipCert(config["skip-cert-verify"]) {
+	if json.Unmarshal([]byte(*raw), &config) != nil {
 		return false
 	}
-	config["skip-cert-verify"] = false
+	changed := false
+	if tlsMap, ok := config["tls"].(map[string]any); ok && isTruthySkipCert(tlsMap["insecure"]) {
+		tlsMap["insecure"] = false
+		changed = true
+	}
+	if isTruthySkipCert(config["skip-cert-verify"]) {
+		config["skip-cert-verify"] = false
+		changed = true
+	}
+	if !changed {
+		return false
+	}
 	updated, err := json.Marshal(config)
 	if err != nil {
 		return false
@@ -1054,7 +1096,8 @@ type nodeRequest struct {
 	NodeName             string          `json:"node_name"`
 	Protocol             string          `json:"protocol"`
 	ParsedConfig         string          `json:"parsed_config"`
-	ClashConfig          string          `json:"clash_config"`
+	SingboxConfig        string          `json:"singbox_config"`
+	ResourceKind         string          `json:"resource_kind"`
 	Enabled              bool            `json:"-"`
 	RawEnabled           json.RawMessage `json:"enabled"`
 	Tag                  string          `json:"tag"`
@@ -1107,13 +1150,14 @@ func (r *nodeRequest) parseChainProxyNodeID() {
 }
 
 type nodeDTO struct {
-	ID           int64  `json:"id"`
-	RawURL       string `json:"raw_url"`
-	NodeName     string `json:"node_name"`
-	Protocol     string `json:"protocol"`
-	ParsedConfig string `json:"parsed_config"`
-	ClashConfig  string `json:"clash_config"`
-	Enabled      bool   `json:"enabled"`
+	ID            int64  `json:"id"`
+	RawURL        string `json:"raw_url"`
+	NodeName      string `json:"node_name"`
+	Protocol      string `json:"protocol"`
+	ParsedConfig  string `json:"parsed_config"`
+	SingboxConfig string `json:"singbox_config"`
+	ResourceKind  string `json:"resource_kind"`
+	Enabled       bool   `json:"enabled"`
 	// ProbeEnabled 节点连通性探测开关。列表页据此渲染勾选状态。
 	ProbeEnabled      bool      `json:"probe_enabled"`
 	Tag               string    `json:"tag"`
@@ -1141,7 +1185,8 @@ func convertNode(node storage.Node) nodeDTO {
 		NodeName:          node.NodeName,
 		Protocol:          node.Protocol,
 		ParsedConfig:      node.ParsedConfig,
-		ClashConfig:       node.ClashConfig,
+		SingboxConfig:     node.SingboxConfig,
+		ResourceKind:      singbox.NormalizeResourceKind(node.ResourceKind, node.Protocol),
 		Enabled:           node.Enabled,
 		ProbeEnabled:      node.ProbeEnabled,
 		Tag:               node.Tag,
@@ -1356,9 +1401,34 @@ func (h *nodesHandler) handleFetchSubscription(w http.ResponseWriter, r *http.Re
 		logger.Info("[订阅获取] 节点过滤完成", "format", contentFormat, "filtered_count", filteredCount, "remaining_count", len(filteredProxies))
 	}
 
+	// Convert fetched proxies to canonical sing-box JSON objects
+	sbProxies := make([]map[string]any, 0, len(filteredProxies))
+	for _, proxy := range filteredProxies {
+		if singbox.LooksLikeSingboxConfig(proxy) {
+			if req.ForceNodeSkipCert {
+				if tlsMap, ok := proxy["tls"].(map[string]any); ok {
+					tlsMap["insecure"] = true
+				}
+			}
+			sbProxies = append(sbProxies, proxy)
+			continue
+		}
+		sbMap, kind, convErr := singbox.ConvertClashProxyToSingbox(proxy)
+		if convErr != nil {
+			continue
+		}
+		sbMap["resource_kind"] = kind
+		if req.ForceNodeSkipCert {
+			if tlsMap, ok := sbMap["tls"].(map[string]any); ok {
+				tlsMap["insecure"] = true
+			}
+		}
+		sbProxies = append(sbProxies, sbMap)
+	}
+
 	response := map[string]any{
-		"proxies":        filteredProxies,
-		"count":          len(filteredProxies),
+		"proxies":        sbProxies,
+		"count":          len(sbProxies),
 		"filtered_count": filteredCount,
 		"suggested_tag":  suggestedTag,
 	}
@@ -1407,7 +1477,9 @@ func (h *nodesHandler) handleParseURIs(w http.ResponseWriter, r *http.Request) {
 		normalizeProxyFields(proxy)
 		decodeProxyURLFields(proxy)
 		if req.ForceNodeSkipCert {
-			proxy["skip-cert-verify"] = true
+			if tlsMap, ok := proxy["tls"].(map[string]any); ok {
+				tlsMap["insecure"] = true
+			}
 		}
 	}
 
@@ -1415,21 +1487,4 @@ func (h *nodesHandler) handleParseURIs(w http.ResponseWriter, r *http.Request) {
 		"proxies": proxies,
 		"count":   len(proxies),
 	})
-}
-
-// missingRequiredClashField 返回节点配置缺少的必需字段名,全部齐备时返回空串。
-// 端口字段放宽为 port / port-range / ports 三选一:mieru 用 port-range、
-// hysteria/hysteria2 用 ports 做端口跳跃时,mihomo 允许省略 port(见 GitHub issue #124)。
-func missingRequiredClashField(cfg map[string]any) string {
-	for _, field := range []string{"name", "type", "server"} {
-		if _, ok := cfg[field]; !ok {
-			return field
-		}
-	}
-	for _, field := range []string{"port", "port-range", "ports"} {
-		if _, ok := cfg[field]; ok {
-			return ""
-		}
-	}
-	return "port"
 }

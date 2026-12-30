@@ -59,6 +59,7 @@ RUN set -e; \
     if [ -n "${APP_VERSION}" ]; then LDFLAGS="${LDFLAGS} -X miaomiaowu/internal/version.Version=${APP_VERSION}"; fi; \
     if [ -n "${COMMIT}" ]; then LDFLAGS="${LDFLAGS} -X miaomiaowu/internal/version.Commit=${COMMIT}"; fi; \
     CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} go build \
+        -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_tailscale" \
         -trimpath \
         -ldflags="${LDFLAGS}" \
         -o /app/server \

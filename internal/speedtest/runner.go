@@ -8,18 +8,20 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
-	"gopkg.in/yaml.v3"
+	box "github.com/sagernet/sing-box"
+	C "github.com/sagernet/sing-box/constant"
+	"github.com/sagernet/sing-box/option"
+	sbjson "github.com/sagernet/sing/common/json"
+	"github.com/sagernet/sing/common/json/badoption"
+
+	"miaomiaowu/internal/singbox"
 )
 
 const (
@@ -28,11 +30,8 @@ const (
 	latencyProbeURL     = "https://www.gstatic.com/generate_204"
 	cfLatencyProbeURL   = "https://cp.cloudflare.com/generate_204" // 真连接延迟用 Cloudflare 204(全球边缘 + CDN 边)
 	egressIPProbeURL    = "https://api.ipify.org"
-	mixedPort           = 17900
 	cfLatencySamples    = 3 // 真延迟采样次数,取最快 2 个平均(去掉首包冷启动)
 )
-
-var runMu sync.Mutex
 
 type Result struct {
 	DownMbps  float64
@@ -43,23 +42,27 @@ type Result struct {
 }
 
 type Options struct {
-	TestURL      string
-	TestDuration time.Duration
-	TestBytes    int64
-	Timeout      time.Duration
-	Threads      int
-	LatencyOnly  bool // true 仅测真连接延迟(Cloudflare 204 多采样)不跑大文件下载
-	// 下面三项给「节点探测」用:探测只关心通不通,不需要测速那套完整流程。
-	LatencyTimeout time.Duration // 单次 204 请求的超时;0 = 默认 8 秒
-	SkipEgressIP   bool          // 不查出口 IP(探测用不上,省一次经节点的外网请求)
-	FailFast       bool          // 首个采样就失败即判不通,不再重试剩余采样(挂掉的节点只花一次超时)
+	TestURL         string
+	TestDuration    time.Duration
+	TestBytes       int64
+	Timeout         time.Duration
+	Threads         int
+	LatencyOnly     bool // true 仅测真连接延迟(Cloudflare 204 多采样)不跑大文件下载
+	LatencyTimeout  time.Duration
+	SkipEgressIP    bool
+	FailFast        bool
+	ResourceKind    string // "outbound" or "endpoint" (optional; inferred if empty)
+	LatencyProbeURL string // Optional override for testing
 }
 
-// RunNodeTest 用 mihomo 起单节点代理，测延迟 + 下行吞吐。
-func RunNodeTest(ctx context.Context, mihomoBin, clashConfigJSON string, opts Options) (Result, error) {
-	runMu.Lock()
-	defer runMu.Unlock()
+// CoreStatus reports that the embedded sing-box core is always ready.
+func CoreStatus() (ready bool, info string) {
+	return true, "embedded sing-box " + singbox.Version()
+}
 
+// RunNodeTest runs a single-node speedtest or latency probe using an in-process embedded
+// sing-box v1.14.x core bound to an ephemeral loopback port so concurrent probes never collide.
+func RunNodeTest(ctx context.Context, singboxConfigJSON string, opts Options) (Result, error) {
 	if opts.TestDuration <= 0 {
 		opts.TestDuration = defaultTestDuration
 	}
@@ -73,55 +76,62 @@ func RunNodeTest(ctx context.Context, mihomoBin, clashConfigJSON string, opts Op
 	ctx, cancel := context.WithTimeout(ctx, opts.Timeout)
 	defer cancel()
 
-	var proxy map[string]any
-	if err := json.Unmarshal([]byte(clashConfigJSON), &proxy); err != nil {
-		return Result{}, fmt.Errorf("解析节点 clash 配置失败: %w", err)
-	}
-	name, _ := proxy["name"].(string)
-	if name == "" {
-		name = "node"
-		proxy["name"] = name
+	port, err := reserveLoopbackPort()
+	if err != nil {
+		return Result{}, fmt.Errorf("分配本地测速端口失败: %w", err)
 	}
 
-	mini := map[string]any{
-		"mixed-port":          mixedPort,
-		"allow-lan":           false,
-		"mode":                "rule",
-		"log-level":           "warning",
-		"external-controller": "127.0.0.1:0",
-		"proxies":             []map[string]any{proxy},
-		"proxy-groups": []map[string]any{
-			{"name": "PROXY", "type": "select", "proxies": []string{name}},
-		},
-		"rules": []string{"MATCH,PROXY"},
-	}
-	cfg, err := yaml.Marshal(mini)
+	boxOpts, err := buildSingleNodeOptions(singboxConfigJSON, opts.ResourceKind, port)
 	if err != nil {
 		return Result{}, err
 	}
 
-	workdir := filepath.Join("data", "speedtest-tmp", fmt.Sprintf("%d", time.Now().UnixNano()))
-	stop, err := startMihomo(mihomoBin, workdir, cfg)
+	sbCtx := singbox.Context(ctx)
+	instance, err := box.New(box.Options{
+		Context: sbCtx,
+		Options: boxOpts,
+	})
 	if err != nil {
+		return Result{}, fmt.Errorf("初始化 sing-box 内核失败: %w", err)
+	}
+	if err := instance.Start(); err != nil {
+		_ = instance.Close()
+		return Result{}, fmt.Errorf("启动 sing-box 内核失败: %w", err)
+	}
+	defer func() {
+		_ = instance.Close()
+	}()
+
+	proxyAddr := fmt.Sprintf("127.0.0.1:%d", port)
+	if err := waitForPortReady(ctx, proxyAddr, 5*time.Second); err != nil {
 		return Result{}, err
 	}
-	defer func() { stop(); os.RemoveAll(workdir) }()
+
+	transport := newLoopbackProxyTransport(proxyAddr)
+	defer transport.CloseIdleConnections()
 
 	var egressIP string
 	if !opts.SkipEgressIP {
-		egressIP = measureEgressIP(ctx)
+		egressIP = measureEgressIP(ctx, transport)
 	}
 
-	// LatencyOnly:只测真连接延迟(Cloudflare 204 多采样),不跑下载
 	if opts.LatencyOnly {
-		latency := measureLatencyCloudflare(ctx, cfLatencySamples, opts.LatencyTimeout, opts.FailFast)
+		probeURL := cfLatencyProbeURL
+		if opts.LatencyProbeURL != "" {
+			probeURL = opts.LatencyProbeURL
+		}
+		latency := measureLatencyMulti(ctx, transport, probeURL, cfLatencySamples, opts.LatencyTimeout, opts.FailFast)
 		return Result{LatencyMs: latency, EgressIP: egressIP}, nil
 	}
 
-	latency := measureLatency(ctx)
+	probeURL := latencyProbeURL
+	if opts.LatencyProbeURL != "" {
+		probeURL = opts.LatencyProbeURL
+	}
+	latency := measureLatency(ctx, transport, probeURL)
 
 	threads := max(opts.Threads, 1)
-	n, dur, err := downloadTimed(ctx, testURL, opts.TestDuration, opts.TestBytes, threads)
+	n, dur, err := downloadTimed(ctx, transport, testURL, opts.TestDuration, opts.TestBytes, threads)
 	if err != nil {
 		return Result{LatencyMs: latency, EgressIP: egressIP}, fmt.Errorf("下载测速失败: %w", err)
 	}
@@ -132,86 +142,128 @@ func RunNodeTest(ctx context.Context, mihomoBin, clashConfigJSON string, opts Op
 	return Result{DownMbps: mbps, LatencyMs: latency, Bytes: n, Duration: dur, EgressIP: egressIP}, nil
 }
 
-func startMihomo(bin, workdir string, cfg []byte) (func(), error) {
-	if err := os.MkdirAll(workdir, 0755); err != nil {
-		return nil, err
+func buildSingleNodeOptions(rawJSON, resourceKind string, listenPort uint16) (option.Options, error) {
+	trimmed := strings.TrimSpace(rawJSON)
+	if trimmed == "" {
+		return option.Options{}, fmt.Errorf("节点 sing-box 配置为空")
 	}
-	cfgPath := filepath.Join(workdir, "config.yaml")
-	if err := os.WriteFile(cfgPath, cfg, 0644); err != nil {
-		return nil, err
+
+	var m map[string]any
+	if err := json.Unmarshal([]byte(trimmed), &m); err != nil {
+		return option.Options{}, fmt.Errorf("解析节点 sing-box 配置失败: %w", err)
 	}
-	cmd := exec.Command(bin, "-d", workdir, "-f", cfgPath)
-	if err := cmd.Start(); err != nil {
-		return nil, err
+
+	// Ensure tag is set to "proxy" and strip detour (single-node probe has no chain target).
+	typ, _ := m["type"].(string)
+	typ = strings.ToLower(strings.TrimSpace(typ))
+	if typ == "" {
+		return option.Options{}, fmt.Errorf("节点 sing-box 配置缺少 type")
 	}
-	addr := fmt.Sprintf("127.0.0.1:%d", mixedPort)
-	deadline := time.Now().Add(15 * time.Second)
+	m["tag"] = "proxy"
+	delete(m, "detour")
+
+	nodeBytes, err := json.Marshal(m)
+	if err != nil {
+		return option.Options{}, err
+	}
+
+	kind := singbox.NormalizeResourceKind(resourceKind, typ)
+	ctx := singbox.Context(context.Background())
+
+	listenAddr := badoption.Addr(netip.MustParseAddr("127.0.0.1"))
+	mixedInbound := option.Inbound{
+		Type: C.TypeMixed,
+		Tag:  "mixed-in",
+		Options: &option.HTTPMixedInboundOptions{
+			ListenOptions: option.ListenOptions{
+				Listen:     &listenAddr,
+				ListenPort: listenPort,
+			},
+		},
+	}
+	directOutbound := option.Outbound{
+		Type:    C.TypeDirect,
+		Tag:     "direct",
+		Options: &option.DirectOutboundOptions{},
+	}
+
+	boxOpts := option.Options{
+		Log:      &option.LogOptions{Disabled: true},
+		Inbounds: []option.Inbound{mixedInbound},
+		Route: &option.RouteOptions{
+			Final: "proxy",
+		},
+	}
+
+	if kind == singbox.ResourceKindEndpoint {
+		ep, err := sbjson.UnmarshalExtendedContext[option.Endpoint](ctx, nodeBytes)
+		if err != nil {
+			return option.Options{}, fmt.Errorf("解析 sing-box endpoint 失败: %w", err)
+		}
+		boxOpts.Outbounds = []option.Outbound{directOutbound}
+		boxOpts.Endpoints = []option.Endpoint{ep}
+	} else {
+		ob, err := sbjson.UnmarshalExtendedContext[option.Outbound](ctx, nodeBytes)
+		if err != nil {
+			return option.Options{}, fmt.Errorf("解析 sing-box outbound 失败: %w", err)
+		}
+		if typ == C.TypeDirect {
+			boxOpts.Outbounds = []option.Outbound{ob}
+		} else {
+			boxOpts.Outbounds = []option.Outbound{ob, directOutbound}
+		}
+	}
+
+	return boxOpts, nil
+}
+
+func reserveLoopbackPort() (uint16, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, err
+	}
+	port := uint16(ln.Addr().(*net.TCPAddr).Port)
+	_ = ln.Close()
+	return port, nil
+}
+
+func waitForPortReady(ctx context.Context, addr string, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		if c, derr := (&net.Dialer{Timeout: 500 * time.Millisecond}).Dial("tcp", addr); derr == nil {
-			c.Close()
-			var once sync.Once
-			return func() {
-				once.Do(func() {
-					done := make(chan error, 1)
-					go func() { done <- cmd.Wait() }()
-					if runtime.GOOS == "windows" {
-						_ = cmd.Process.Kill()
-					} else {
-						_ = cmd.Process.Signal(syscall.SIGTERM)
-					}
-					select {
-					case <-done:
-					case <-time.After(3 * time.Second):
-						_ = cmd.Process.Kill()
-						<-done
-					}
-				})
-			}, nil
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
-		time.Sleep(200 * time.Millisecond)
+		c, err := (&net.Dialer{Timeout: 200 * time.Millisecond}).DialContext(ctx, "tcp", addr)
+		if err == nil {
+			_ = c.Close()
+			return nil
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
-	_ = cmd.Process.Kill()
-	_ = cmd.Wait()
-	return nil, fmt.Errorf("mihomo 启动超时(端口 %d 15s 内未就绪)", mixedPort)
+	return fmt.Errorf("sing-box 本地入站启动超时 (%s)", addr)
 }
 
-// proxyClient 经 mihomo mixed-port 走代理的 HTTP 客户端。
-// 单流测速调优:1MB ReadBufferSize / 禁 HTTP/2(单流被流控限速)/ 禁 Compression / 复用 Transport
-func proxyClient() *http.Client {
-	return &http.Client{Transport: sharedProxyTransport()}
+func newLoopbackProxyTransport(proxyAddr string) *http.Transport {
+	proxyURL, _ := url.Parse("http://" + proxyAddr)
+	return &http.Transport{
+		Proxy:              http.ProxyURL(proxyURL),
+		ReadBufferSize:     1 << 20,
+		WriteBufferSize:    64 << 10,
+		DisableCompression: true,
+		ForceAttemptHTTP2:  false,
+		TLSNextProto:       map[string]func(string, *tls.Conn) http.RoundTripper{},
+		MaxIdleConns:       64,
+		IdleConnTimeout:    30 * time.Second,
+	}
 }
 
-var (
-	sharedTransportOnce sync.Once
-	sharedTransport     *http.Transport
-)
-
-func sharedProxyTransport() *http.Transport {
-	sharedTransportOnce.Do(func() {
-		proxyURL, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", mixedPort))
-		sharedTransport = &http.Transport{
-			Proxy:              http.ProxyURL(proxyURL),
-			ReadBufferSize:     1 << 20, // 1MB,降低 loopback->mihomo read syscall 频率
-			WriteBufferSize:    64 << 10,
-			DisableCompression: true,
-			ForceAttemptHTTP2:  false,
-			TLSNextProto:       map[string]func(string, *tls.Conn) http.RoundTripper{}, // 显式禁 HTTP/2
-			MaxIdleConns:       64,
-			IdleConnTimeout:    90 * time.Second,
-		}
-	})
-	return sharedTransport
-}
-
-// 1MB 测速 io.Copy 缓冲池(默认 32KB 在 >100Mbps 时 syscall 太密)
 var bigCopyBufPool = sync.Pool{
 	New: func() any { b := make([]byte, 1<<20); return &b },
 }
 
-func measureLatency(ctx context.Context) int64 {
-	client := proxyClient()
-	client.Timeout = 10 * time.Second
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, latencyProbeURL, nil)
+func measureLatency(ctx context.Context, transport *http.Transport, probeURL string) int64 {
+	client := &http.Client{Transport: transport, Timeout: 10 * time.Second}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, probeURL, nil)
 	if err != nil {
 		return -1
 	}
@@ -220,29 +272,29 @@ func measureLatency(ctx context.Context) int64 {
 	if err != nil {
 		return -1
 	}
-	io.Copy(io.Discard, resp.Body)
-	resp.Body.Close()
-	return time.Since(start).Milliseconds()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+	ms := time.Since(start).Milliseconds()
+	if ms == 0 {
+		return 1
+	}
+	return ms
 }
 
-// measureLatencyCloudflare 用 Cloudflare 204(全球边缘 + CDN 边)多次采样,取最快 2 个均值;
-// 首包受 TLS 握手 / mihomo cold-start 影响,平均后更接近"真连接延迟"。全部失败返回 -1。
-// timeout 为 0 用默认 8 秒;failFast 为 true 时首个采样失败就直接返回 -1(节点探测用)。
-func measureLatencyCloudflare(ctx context.Context, samples int, timeout time.Duration, failFast bool) int64 {
+func measureLatencyMulti(ctx context.Context, transport *http.Transport, probeURL string, samples int, timeout time.Duration, failFast bool) int64 {
 	if samples <= 0 {
 		samples = cfLatencySamples
 	}
 	if timeout <= 0 {
 		timeout = 8 * time.Second
 	}
-	client := proxyClient()
-	client.Timeout = timeout
+	client := &http.Client{Transport: transport, Timeout: timeout}
 	probes := make([]int64, 0, samples)
 	for i := 0; i < samples; i++ {
 		if ctx.Err() != nil {
 			break
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, cfLatencyProbeURL, nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, probeURL, nil)
 		if err != nil {
 			continue
 		}
@@ -254,14 +306,17 @@ func measureLatencyCloudflare(ctx context.Context, samples int, timeout time.Dur
 			}
 			continue
 		}
-		io.Copy(io.Discard, resp.Body)
-		resp.Body.Close()
-		probes = append(probes, time.Since(start).Milliseconds())
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		ms := time.Since(start).Milliseconds()
+		if ms == 0 {
+			ms = 1
+		}
+		probes = append(probes, ms)
 	}
 	if len(probes) == 0 {
 		return -1
 	}
-	// 取最快 2 个均值(去掉首包冷启动的最慢);不足 2 个全取
 	slices.Sort(probes)
 	keep := min(len(probes), 2)
 	var sum int64
@@ -271,9 +326,8 @@ func measureLatencyCloudflare(ctx context.Context, samples int, timeout time.Dur
 	return sum / int64(keep)
 }
 
-func measureEgressIP(ctx context.Context) string {
-	client := proxyClient()
-	client.Timeout = 8 * time.Second
+func measureEgressIP(ctx context.Context, transport *http.Transport) string {
+	client := &http.Client{Transport: transport, Timeout: 8 * time.Second}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, egressIPProbeURL, nil)
 	if err != nil {
 		return ""
@@ -297,12 +351,12 @@ func measureEgressIP(ctx context.Context) string {
 	return ip
 }
 
-func downloadTimed(ctx context.Context, dlURL string, dur time.Duration, maxBytes int64, threads int) (int64, time.Duration, error) {
+func downloadTimed(ctx context.Context, transport *http.Transport, dlURL string, dur time.Duration, maxBytes int64, threads int) (int64, time.Duration, error) {
 	dlCtx, cancel := context.WithTimeout(ctx, dur)
 	defer cancel()
 
 	if threads <= 1 {
-		return downloadSingle(dlCtx, dlURL, maxBytes)
+		return downloadSingle(dlCtx, transport, dlURL, maxBytes)
 	}
 
 	var wg sync.WaitGroup
@@ -313,7 +367,7 @@ func downloadTimed(ctx context.Context, dlURL string, dur time.Duration, maxByte
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
-			n, _, e := downloadSingle(dlCtx, dlURL, maxBytes)
+			n, _, e := downloadSingle(dlCtx, transport, dlURL, maxBytes)
 			results[idx] = n
 			errs[idx] = e
 		}(i)
@@ -335,8 +389,8 @@ func downloadTimed(ctx context.Context, dlURL string, dur time.Duration, maxByte
 	return 0, elapsed, firstErr
 }
 
-func downloadSingle(ctx context.Context, dlURL string, maxBytes int64) (int64, time.Duration, error) {
-	client := proxyClient()
+func downloadSingle(ctx context.Context, transport *http.Transport, dlURL string, maxBytes int64) (int64, time.Duration, error) {
+	client := &http.Client{Transport: transport}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, dlURL, nil)
 	if err != nil {
 		return 0, 0, err
