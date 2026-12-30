@@ -145,7 +145,7 @@ func NewUpdateCheckHandler() http.Handler {
 
 		info, err := checkLatestVersion()
 		if err != nil {
-			writeUpdateError(w, http.StatusInternalServerError, fmt.Errorf("检查更新失败: %w", err))
+			writeUpdateError(w, http.StatusBadGateway, fmt.Errorf("检查更新失败: %w", err))
 			return
 		}
 
@@ -396,6 +396,21 @@ func checkLatestVersion() (*UpdateInfo, error) {
 		return nil, err
 	}
 	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusNotFound {
+		logger.Warn("[系统更新] 当前更新通道尚未发布版本", "repo", repo, "channel", channel)
+		return &UpdateInfo{
+			CurrentVersion:   version.Version,
+			CurrentCommit:    version.Commit,
+			CurrentBuildTime: version.BuildTime,
+			LatestVersion:    version.Version,
+			LatestCommit:     version.Commit,
+			UpdateRepo:       repo,
+			UpdateChannel:    channel,
+			HasUpdate:        false,
+			ReleaseURL:       fmt.Sprintf("https://github.com/%s/releases", repo),
+		}, nil
+	}
 
 	if resp.StatusCode != http.StatusOK {
 		logger.Error("[系统更新] GitHub API返回错误", "status", resp.StatusCode)
