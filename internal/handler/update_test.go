@@ -736,3 +736,107 @@ func TestDetectUpdate_StableAndRollingChannels(t *testing.T) {
 		})
 	}
 }
+
+func TestUpdateCheckHandler_GitHub404ReturnsNoUpdate(t *testing.T) {
+	saveAndRestoreUpdateGlobals(t)
+	t.Setenv("MMW_UPDATE_REPO", "")
+	version.UpdateRepo = "onlyghb/miaomiaowu"
+	version.Version = "main-1111111"
+	version.Commit = "1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	version.BuildTime = "2026-12-28T00:00:00Z"
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	githubAPIBaseURL = srv.URL
+
+	for _, channel := range []string{version.UpdateChannelStable, version.UpdateChannelRolling} {
+		t.Run("channel="+channel, func(t *testing.T) {
+			t.Setenv("MMW_UPDATE_CHANNEL", channel)
+
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, "/api/admin/update/check", nil)
+			NewUpdateCheckHandler().ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("expected 200 on GitHub 404, got %d: %s", rec.Code, rec.Body.String())
+			}
+
+			var info UpdateInfo
+			if err := json.Unmarshal(rec.Body.Bytes(), &info); err != nil {
+				t.Fatalf("decode response: %v", err)
+			}
+			if info.HasUpdate {
+				t.Errorf("expected has_update=false when no release exists")
+			}
+			if info.CurrentVersion != version.Version {
+				t.Errorf("expected current_version %q, got %q", version.Version, info.CurrentVersion)
+			}
+			if info.LatestVersion != version.Version {
+				t.Errorf("expected latest_version %q, got %q", version.Version, info.LatestVersion)
+			}
+			if info.LatestCommit != version.Commit {
+				t.Errorf("expected latest_commit %q, got %q", version.Commit, info.LatestCommit)
+			}
+			if info.UpdateRepo != "onlyghb/miaomiaowu" {
+				t.Errorf("expected update_repo onlyghb/miaomiaowu, got %q", info.UpdateRepo)
+			}
+			if info.UpdateChannel != channel {
+				t.Errorf("expected update_channel %q, got %q", channel, info.UpdateChannel)
+			}
+			wantURL := "https://github.com/onlyghb/miaomiaowu/releases"
+			if info.ReleaseURL != wantURL {
+				t.Errorf("expected release_url %q, got %q", wantURL, info.ReleaseURL)
+			}
+		})
+	}
+}
+
+func TestUpdateCheckHandler_GitHubUpstreamErrorsReturnBadGateway(t *testing.T) {
+	statusTests := []struct {
+		name       string
+		statusCode int
+	}{
+		{name: "github 403 rate limit", statusCode: http.StatusForbidden},
+		{name: "github 500 internal error", statusCode: http.StatusInternalServerError},
+		{name: "github 503 service unavailable", statusCode: http.StatusServiceUnavailable},
+	}
+
+	for _, tc := range statusTests {
+		t.Run(tc.name, func(t *testing.T) {
+			saveAndRestoreUpdateGlobals(t)
+			t.Setenv("MMW_UPDATE_REPO", "")
+			version.UpdateRepo = "onlyghb/miaomiaowu"
+
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				http.Error(w, "upstream failure", tc.statusCode)
+			}))
+			defer srv.Close()
+			githubAPIBaseURL = srv.URL
+
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, "/api/admin/update/check", nil)
+			NewUpdateCheckHandler().ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusBadGateway {
+				t.Fatalf("expected 502 Bad Gateway, got %d: %s", rec.Code, rec.Body.String())
+			}
+		})
+	}
+
+	t.Run("network error", func(t *testing.T) {
+		saveAndRestoreUpdateGlobals(t)
+		updateHTTPTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return nil, errors.New("simulated network timeout")
+		})
+
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/admin/update/check", nil)
+		NewUpdateCheckHandler().ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusBadGateway {
+			t.Fatalf("expected 502 Bad Gateway on network error, got %d: %s", rec.Code, rec.Body.String())
+		}
+	})
+}

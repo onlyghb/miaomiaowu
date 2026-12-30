@@ -28,6 +28,7 @@ ARG APP_VERSION=""
 ARG APP_COMMIT=""
 ARG APP_BUILD_TIME=""
 ARG APP_UPDATE_REPO="onlyghb/miaomiaowu"
+ARG APP_UPDATE_CHANNEL=""
 
 WORKDIR /app
 
@@ -58,6 +59,7 @@ RUN set -e; \
     LDFLAGS="-s -w -X miaomiaowu/internal/version.BuildTime=${BUILD_TIME} -X miaomiaowu/internal/version.UpdateRepo=${UPDATE_REPO}"; \
     if [ -n "${APP_VERSION}" ]; then LDFLAGS="${LDFLAGS} -X miaomiaowu/internal/version.Version=${APP_VERSION}"; fi; \
     if [ -n "${COMMIT}" ]; then LDFLAGS="${LDFLAGS} -X miaomiaowu/internal/version.Commit=${COMMIT}"; fi; \
+    if [ -n "${APP_UPDATE_CHANNEL}" ]; then LDFLAGS="${LDFLAGS} -X miaomiaowu/internal/version.UpdateChannel=${APP_UPDATE_CHANNEL}"; fi; \
     CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} go build \
         -trimpath \
         -ldflags="${LDFLAGS}" \

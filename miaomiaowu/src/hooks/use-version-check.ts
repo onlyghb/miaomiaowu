@@ -54,10 +54,14 @@ export function useVersionCheck(options?: UseVersionCheckOptions) {
   const { data: updateData } = useQuery({
     queryKey: ['version-check'],
     queryFn: async () => {
-      const response = await api.get<BackendUpdateCheckInfo>(
-        '/api/admin/update/check'
-      )
-      return response.data
+      try {
+        const response = await api.get<BackendUpdateCheckInfo>(
+          '/api/admin/update/check'
+        )
+        return response.data
+      } catch {
+        return null
+      }
     },
     enabled: enabled && isAdmin,
     staleTime: 1000 * 60 * 60, // 1 hour
