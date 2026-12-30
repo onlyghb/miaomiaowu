@@ -115,7 +115,7 @@ func getUpdateProxyURL() string {
 func NewVersionHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
-			writeUpdateError(w, http.StatusMethodNotAllowed, errors.New("only GET is supported"))
+			writeError(w, http.StatusMethodNotAllowed, errors.New("only GET is supported"))
 			return
 		}
 
@@ -139,13 +139,13 @@ func NewVersionHandler() http.Handler {
 func NewUpdateCheckHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
-			writeUpdateError(w, http.StatusMethodNotAllowed, errors.New("only GET is supported"))
+			writeError(w, http.StatusMethodNotAllowed, errors.New("only GET is supported"))
 			return
 		}
 
 		info, err := checkLatestVersion()
 		if err != nil {
-			writeUpdateError(w, http.StatusBadGateway, fmt.Errorf("检查更新失败: %w", err))
+			writeError(w, http.StatusBadGateway, fmt.Errorf("检查更新失败: %w", err))
 			return
 		}
 
@@ -155,81 +155,165 @@ func NewUpdateCheckHandler() http.Handler {
 	})
 }
 
+type selfUpdateError struct {
+	status int
+	err    error
+}
+
+func (e *selfUpdateError) Error() string {
+	return e.err.Error()
+}
+
+func (e *selfUpdateError) Unwrap() error {
+	return e.err
+}
+
+// executeSelfUpdate runs the core binary self-update pipeline and optionally
+// reports progress updates via onProgress.
+func executeSelfUpdate(onProgress func(UpdateProgress)) (string, *selfUpdateError) {
+	emit := func(step string, progress int, message string) {
+		if onProgress != nil {
+			onProgress(UpdateProgress{Step: step, Progress: progress, Message: message})
+		}
+	}
+
+	// 1. Check version and validate release metadata
+	emit("checking", 0, "正在检查版本信息...")
+
+	info, err := checkLatestVersion()
+	if err != nil {
+		return "", &selfUpdateError{
+			status: http.StatusInternalServerError,
+			err:    fmt.Errorf("检查更新失败: %w", err),
+		}
+	}
+
+	if !info.HasUpdate {
+		return "", &selfUpdateError{
+			status: http.StatusBadRequest,
+			err:    errors.New("已是最新版本"),
+		}
+	}
+
+	if info.DownloadURL == "" {
+		return "", &selfUpdateError{
+			status: http.StatusInternalServerError,
+			err:    errors.New("未找到适合当前系统的下载链接"),
+		}
+	}
+
+	if info.ChecksumURL == "" {
+		return "", &selfUpdateError{
+			status: http.StatusInternalServerError,
+			err:    errors.New("发布中缺少 checksums.txt，无法校验文件完整性，已中止更新"),
+		}
+	}
+
+	// 2. Download new binary to temp file
+	emit("downloading", 0, "正在下载更新...")
+	logger.Info("[系统更新] 开始下载更新", "url", info.DownloadURL)
+
+	var onDownloadProgress func(downloaded, total int64)
+	var onDownloadRetry func(proxyURL string)
+	if onProgress != nil {
+		lastProgress := 0
+		onDownloadProgress = func(downloaded, total int64) {
+			progress := int(downloaded * 100 / total)
+			// Only send update every 5% to reduce traffic
+			if progress >= lastProgress+5 || progress == 100 {
+				lastProgress = progress
+				emit("downloading", progress, fmt.Sprintf("正在下载... %d%%", progress))
+			}
+		}
+		onDownloadRetry = func(proxyURL string) {
+			lastProgress = 0
+			emit("downloading", 0, "直接下载失败，正在使用配置的代理重试...")
+		}
+	}
+
+	tempFile, err := downloadBinaryWithProgressAndRetry(info.DownloadURL, onDownloadProgress, onDownloadRetry)
+	if err != nil {
+		return "", &selfUpdateError{
+			status: http.StatusInternalServerError,
+			err:    fmt.Errorf("下载失败: %w", err),
+		}
+	}
+	defer os.Remove(tempFile)
+
+	// 3. Download official checksums.txt and verify SHA-256 before touching the target binary
+	emit("verifying", 0, "正在校验文件 SHA-256...")
+	logger.Info("[系统更新] 开始校验文件 SHA-256", "checksum_url", info.ChecksumURL)
+	if err := downloadChecksumAndVerify(info.ChecksumURL, tempFile, currentBinaryAssetName()); err != nil {
+		logger.Error("[系统更新] SHA-256 校验失败，已中止更新", "error", err)
+		return "", &selfUpdateError{
+			status: http.StatusInternalServerError,
+			err:    fmt.Errorf("校验失败: %w", err),
+		}
+	}
+
+	// 4. Get target path for the binary
+	targetPath, err := getUpdateTargetPathFunc()
+	if err != nil {
+		return "", &selfUpdateError{
+			status: http.StatusInternalServerError,
+			err:    fmt.Errorf("获取程序路径失败: %w", err),
+		}
+	}
+
+	// 5. Backup current version (non-fatal)
+	emit("backing_up", 0, "正在备份当前版本...")
+	if err := backupBinaryFunc(targetPath); err != nil {
+		logger.Warn("[系统更新] 备份当前版本失败（非致命错误）", "error", err)
+	}
+
+	// 6. Replace binary
+	emit("replacing", 0, "正在替换文件...")
+	logger.Info("[系统更新] 正在替换二进制文件", "from", tempFile, "to", targetPath)
+	if err := replaceBinaryFunc(tempFile, targetPath); err != nil {
+		return "", &selfUpdateError{
+			status: http.StatusInternalServerError,
+			err:    fmt.Errorf("替换失败: %w", err),
+		}
+	}
+
+	// 7. Set execute permission
+	if err := os.Chmod(targetPath, 0755); err != nil {
+		return "", &selfUpdateError{
+			status: http.StatusInternalServerError,
+			err:    fmt.Errorf("设置权限失败: %w", err),
+		}
+	}
+
+	return targetPath, nil
+}
+
+// scheduleSelfRestart restarts the process asynchronously after a short delay
+// to give the client time to receive the final HTTP/SSE response.
+func scheduleSelfRestart(targetPath string) {
+	restartFn := restartSelfFunc
+	go func() {
+		time.Sleep(500 * time.Millisecond)
+		restartFn(targetPath)
+	}()
+}
+
 // NewUpdateApplyHandler returns a handler that applies updates.
 func NewUpdateApplyHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
-			writeUpdateError(w, http.StatusMethodNotAllowed, errors.New("only POST is supported"))
+			writeError(w, http.StatusMethodNotAllowed, errors.New("only POST is supported"))
 			return
 		}
 
-		// 1. Get latest version info
-		info, err := checkLatestVersion()
-		if err != nil {
-			writeUpdateError(w, http.StatusInternalServerError, fmt.Errorf("检查更新失败: %w", err))
-			return
-		}
-
-		if !info.HasUpdate {
-			writeUpdateError(w, http.StatusBadRequest, errors.New("已是最新版本"))
-			return
-		}
-
-		if info.DownloadURL == "" {
-			writeUpdateError(w, http.StatusInternalServerError, errors.New("未找到适合当前系统的下载链接"))
-			return
-		}
-
-		if info.ChecksumURL == "" {
-			writeUpdateError(w, http.StatusInternalServerError, errors.New("发布中缺少 checksums.txt，无法校验文件完整性，已中止更新"))
-			return
-		}
-
-		// 2. Download new binary to temp file
-		logger.Info("[系统更新] 开始下载更新", "url", info.DownloadURL)
-		tempFile, err := downloadBinary(info.DownloadURL)
-		if err != nil {
-			writeUpdateError(w, http.StatusInternalServerError, fmt.Errorf("下载失败: %w", err))
-			return
-		}
-		defer os.Remove(tempFile)
-
-		// 3. Download official checksums.txt and verify SHA-256 before touching the target binary
-		logger.Info("[系统更新] 开始校验文件 SHA-256", "checksum_url", info.ChecksumURL)
-		if err := downloadChecksumAndVerify(info.ChecksumURL, tempFile, currentBinaryAssetName()); err != nil {
-			logger.Error("[系统更新] SHA-256 校验失败，已中止更新", "error", err)
-			writeUpdateError(w, http.StatusInternalServerError, fmt.Errorf("校验失败: %w", err))
-			return
-		}
-
-		// 4. Get target path for the binary
-		targetPath, err := getUpdateTargetPathFunc()
-		if err != nil {
-			writeUpdateError(w, http.StatusInternalServerError, fmt.Errorf("获取程序路径失败: %w", err))
-			return
-		}
-
-		// 5. Backup current version
-		if err := backupBinaryFunc(targetPath); err != nil {
-			logger.Warn("[系统更新] 备份当前版本失败（非致命错误）", "error", err)
-		}
-
-		// 6. Replace binary
-		logger.Info("[系统更新] 正在替换二进制文件", "from", tempFile, "to", targetPath)
-		if err := replaceBinaryFunc(tempFile, targetPath); err != nil {
-			writeUpdateError(w, http.StatusInternalServerError, fmt.Errorf("替换失败: %w", err))
-			return
-		}
-
-		// 7. Set execute permission
-		if err := os.Chmod(targetPath, 0755); err != nil {
-			writeUpdateError(w, http.StatusInternalServerError, fmt.Errorf("设置权限失败: %w", err))
+		targetPath, updateErr := executeSelfUpdate(nil)
+		if updateErr != nil {
+			writeError(w, updateErr.status, updateErr)
 			return
 		}
 
 		logger.Info("[系统更新] 更新成功，准备重启服务器")
 
-		// 8. Return success response
+		// Return success response
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_ = json.NewEncoder(w).Encode(map[string]string{
@@ -237,11 +321,8 @@ func NewUpdateApplyHandler() http.Handler {
 			"message": "更新完成，正在重启...",
 		})
 
-		// 9. Restart asynchronously (give client time to receive response)
-		go func() {
-			time.Sleep(500 * time.Millisecond)
-			restartSelfFunc(targetPath)
-		}()
+		// Restart asynchronously (give client time to receive response)
+		scheduleSelfRestart(targetPath)
 	})
 }
 
@@ -261,107 +342,27 @@ func NewUpdateApplySSEHandler() http.Handler {
 		}
 
 		// Helper to send progress
-		sendProgress := func(step string, progress int, message string) {
-			p := UpdateProgress{Step: step, Progress: progress, Message: message}
+		sendProgress := func(p UpdateProgress) {
 			data, _ := json.Marshal(p)
 			fmt.Fprintf(w, "data: %s\n\n", data)
 			flusher.Flush()
 		}
 
-		// 1. Check version
-		sendProgress("checking", 0, "正在检查版本信息...")
-
-		info, err := checkLatestVersion()
-		if err != nil {
-			sendProgress("error", 0, fmt.Sprintf("检查更新失败: %v", err))
+		targetPath, updateErr := executeSelfUpdate(sendProgress)
+		if updateErr != nil {
+			sendProgress(UpdateProgress{Step: "error", Progress: 0, Message: updateErr.Error()})
 			return
 		}
 
-		if !info.HasUpdate {
-			sendProgress("error", 0, "已是最新版本")
-			return
-		}
-
-		if info.DownloadURL == "" {
-			sendProgress("error", 0, "未找到适合当前系统的下载链接")
-			return
-		}
-
-		if info.ChecksumURL == "" {
-			sendProgress("error", 0, "发布中缺少 checksums.txt，无法校验文件完整性，已中止更新")
-			return
-		}
-
-		// 2. Download with progress
-		sendProgress("downloading", 0, "正在下载更新...")
-		logger.Info("[系统更新] 开始下载更新", "url", info.DownloadURL)
-
-		lastProgress := 0
-		tempFile, err := downloadBinaryWithProgressAndRetry(info.DownloadURL, func(downloaded, total int64) {
-			progress := int(downloaded * 100 / total)
-			// Only send update every 5% to reduce traffic
-			if progress >= lastProgress+5 || progress == 100 {
-				lastProgress = progress
-				sendProgress("downloading", progress, fmt.Sprintf("正在下载... %d%%", progress))
-			}
-		}, func(proxyURL string) {
-			lastProgress = 0
-			sendProgress("downloading", 0, "直接下载失败，正在使用配置的代理重试...")
-		})
-		if err != nil {
-			sendProgress("error", 0, fmt.Sprintf("下载失败: %v", err))
-			return
-		}
-		defer os.Remove(tempFile)
-
-		// 3. Verify SHA-256 checksum against official checksums.txt
-		sendProgress("verifying", 0, "正在校验文件 SHA-256...")
-		logger.Info("[系统更新] 开始校验文件 SHA-256", "checksum_url", info.ChecksumURL)
-		if err := downloadChecksumAndVerify(info.ChecksumURL, tempFile, currentBinaryAssetName()); err != nil {
-			logger.Error("[系统更新] SHA-256 校验失败，已中止更新", "error", err)
-			sendProgress("error", 0, fmt.Sprintf("校验失败: %v", err))
-			return
-		}
-
-		// 4. Get target path
-		targetPath, err := getUpdateTargetPathFunc()
-		if err != nil {
-			sendProgress("error", 0, fmt.Sprintf("获取程序路径失败: %v", err))
-			return
-		}
-
-		// 5. Backup current version (only for non-Docker)
-		sendProgress("backing_up", 0, "正在备份当前版本...")
-		if err := backupBinaryFunc(targetPath); err != nil {
-			logger.Warn("[系统更新] 备份当前版本失败（非致命错误）", "error", err)
-		}
-
-		// 6. Replace binary
-		sendProgress("replacing", 0, "正在替换文件...")
-		logger.Info("[系统更新] 正在替换二进制文件", "from", tempFile, "to", targetPath)
-		if err := replaceBinaryFunc(tempFile, targetPath); err != nil {
-			sendProgress("error", 0, fmt.Sprintf("替换失败: %v", err))
-			return
-		}
-
-		// 7. Set execute permission
-		if err := os.Chmod(targetPath, 0755); err != nil {
-			sendProgress("error", 0, fmt.Sprintf("设置权限失败: %v", err))
-			return
-		}
-
-		// 8. Send restarting status
-		sendProgress("restarting", 0, "更新完成，正在重启服务...")
+		// Send restarting status
+		sendProgress(UpdateProgress{Step: "restarting", Progress: 0, Message: "更新完成，正在重启服务..."})
 		logger.Info("[系统更新] 更新成功，准备重启服务器")
 
-		// 9. Send done status
-		sendProgress("done", 100, "更新完成")
+		// Send done status
+		sendProgress(UpdateProgress{Step: "done", Progress: 100, Message: "更新完成"})
 
-		// 10. Restart asynchronously (give client time to receive response)
-		go func() {
-			time.Sleep(500 * time.Millisecond)
-			restartSelfFunc(targetPath)
-		}()
+		// Restart asynchronously (give client time to receive response)
+		scheduleSelfRestart(targetPath)
 	})
 }
 
@@ -640,16 +641,6 @@ func verifyFileSHA256(filePath, expectedHex string) error {
 	return nil
 }
 
-// downloadBinary downloads the binary to a temp file.
-func downloadBinary(url string) (string, error) {
-	return downloadBinaryWithProgress(url, nil)
-}
-
-// downloadBinaryWithProgress downloads the binary to a temp file with progress callback.
-func downloadBinaryWithProgress(url string, onProgress func(downloaded, total int64)) (string, error) {
-	return downloadBinaryWithProgressAndRetry(url, onProgress, nil)
-}
-
 // downloadBinaryWithProgressAndRetry downloads the binary directly and only retries
 // through an explicit opt-in proxy configured via MMW_UPDATE_PROXY.
 func downloadBinaryWithProgressAndRetry(url string, onProgress func(downloaded, total int64), onRetry func(proxyURL string)) (string, error) {
@@ -914,12 +905,4 @@ func restartSelf(execPath string) {
 		logger.Info("[系统重启] 新进程已启动，退出当前进程", "new_pid", cmd.Process.Pid)
 		os.Exit(0)
 	}
-}
-
-func writeUpdateError(w http.ResponseWriter, status int, err error) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{
-		"error": err.Error(),
-	})
 }

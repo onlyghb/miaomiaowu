@@ -10,9 +10,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"miaomiaowu/internal/version"
 )
@@ -839,4 +841,339 @@ func TestUpdateCheckHandler_GitHubUpstreamErrorsReturnBadGateway(t *testing.T) {
 			t.Fatalf("expected 502 Bad Gateway on network error, got %d: %s", rec.Code, rec.Body.String())
 		}
 	})
+}
+
+func parseSSEProgressEvents(t *testing.T, body string) []UpdateProgress {
+	t.Helper()
+	var events []UpdateProgress
+	for line := range strings.SplitSeq(body, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "data: ") {
+			continue
+		}
+		payload := strings.TrimPrefix(line, "data: ")
+		var ev UpdateProgress
+		if err := json.Unmarshal([]byte(payload), &ev); err != nil {
+			t.Fatalf("unmarshal SSE payload %q: %v", payload, err)
+		}
+		events = append(events, ev)
+	}
+	return events
+}
+
+func TestUpdateApplySSEHandler_ValidChecksumSucceeds(t *testing.T) {
+	saveAndRestoreUpdateGlobals(t)
+	t.Setenv("MMW_UPDATE_PROXY", "")
+	version.Version = "0.10.1"
+	version.Commit = ""
+
+	assetName := currentBinaryAssetName()
+	validBinary := []byte("#!/bin/sh\necho sse-ok\n")
+	expectedHash := sha256Hex(validBinary)
+
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/onlyghb/miaomiaowu/releases/latest":
+			resp := map[string]any{
+				"tag_name": "v0.10.2",
+				"html_url": "https://github.com/onlyghb/miaomiaowu/releases/tag/v0.10.2",
+				"assets": []map[string]string{
+					{"name": assetName, "browser_download_url": srv.URL + "/download/" + assetName},
+					{"name": "checksums.txt", "browser_download_url": srv.URL + "/download/checksums.txt"},
+				},
+			}
+			_ = json.NewEncoder(w).Encode(resp)
+		case "/download/" + assetName:
+			w.Header().Set("Content-Length", fmt.Sprintf("%d", len(validBinary)))
+			_, _ = w.Write(validBinary)
+		case "/download/checksums.txt":
+			fmt.Fprintf(w, "%s  %s\n", expectedHash, assetName)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	githubAPIBaseURL = srv.URL
+
+	tmpDir := t.TempDir()
+	targetPath := filepath.Join(tmpDir, "server")
+	getUpdateTargetPathFunc = func() (string, error) { return targetPath, nil }
+	backupCalled := false
+	backupBinaryFunc = func(path string) error {
+		backupCalled = true
+		return nil
+	}
+	replaceCalled := false
+	replaceBinaryFunc = func(src, dst string) error {
+		replaceCalled = true
+		return replaceBinary(src, dst)
+	}
+	restartCh := make(chan string, 1)
+	restartSelfFunc = func(execPath string) {
+		restartCh <- execPath
+	}
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/admin/update/apply-sse", nil)
+	NewUpdateApplySSEHandler().ServeHTTP(rec, req)
+
+	if got := rec.Header().Get("Content-Type"); got != "text/event-stream" {
+		t.Errorf("expected Content-Type text/event-stream, got %q", got)
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-cache" {
+		t.Errorf("expected Cache-Control no-cache, got %q", got)
+	}
+	if got := rec.Header().Get("Connection"); got != "keep-alive" {
+		t.Errorf("expected Connection keep-alive, got %q", got)
+	}
+	if got := rec.Header().Get("X-Accel-Buffering"); got != "no" {
+		t.Errorf("expected X-Accel-Buffering no, got %q", got)
+	}
+
+	events := parseSSEProgressEvents(t, rec.Body.String())
+	if len(events) == 0 {
+		t.Fatalf("expected SSE progress events, got empty body: %q", rec.Body.String())
+	}
+
+	// Verify exact step progression (collapsing consecutive downloading events).
+	var stepOrder []string
+	for _, ev := range events {
+		if ev.Step == "error" {
+			t.Fatalf("unexpected error SSE event: %+v", ev)
+		}
+		if len(stepOrder) == 0 || stepOrder[len(stepOrder)-1] != ev.Step {
+			stepOrder = append(stepOrder, ev.Step)
+		}
+	}
+	wantSteps := []string{"checking", "downloading", "verifying", "backing_up", "replacing", "restarting", "done"}
+	if len(stepOrder) != len(wantSteps) {
+		t.Fatalf("unexpected SSE step sequence: got %v, want %v (events=%+v)", stepOrder, wantSteps, events)
+	}
+	for i := range wantSteps {
+		if stepOrder[i] != wantSteps[i] {
+			t.Fatalf("step[%d] = %q, want %q (sequence=%v)", i, stepOrder[i], wantSteps[i], stepOrder)
+		}
+	}
+
+	lastEvent := events[len(events)-1]
+	if lastEvent.Step != "done" || lastEvent.Progress != 100 || lastEvent.Message != "更新完成" {
+		t.Errorf("unexpected final SSE event: %+v", lastEvent)
+	}
+	if !backupCalled {
+		t.Errorf("expected backupBinaryFunc to be called")
+	}
+	if !replaceCalled {
+		t.Fatalf("expected replaceBinaryFunc to be called")
+	}
+
+	written, err := os.ReadFile(targetPath)
+	if err != nil {
+		t.Fatalf("read replaced binary: %v", err)
+	}
+	if string(written) != string(validBinary) {
+		t.Fatalf("replaced binary content mismatch: got %q, want %q", string(written), string(validBinary))
+	}
+
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(targetPath)
+		if err != nil {
+			t.Fatalf("stat replaced binary: %v", err)
+		}
+		if perm := info.Mode().Perm(); perm != 0755 {
+			t.Errorf("expected binary permissions 0755, got %04o", perm)
+		}
+	}
+
+	select {
+	case gotPath := <-restartCh:
+		if gotPath != targetPath {
+			t.Errorf("expected restartSelfFunc(%q), got %q", targetPath, gotPath)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("timed out waiting for scheduleSelfRestart to invoke restartSelfFunc")
+	}
+}
+
+func TestUpdateApplyHandlers_AlreadyUpToDate(t *testing.T) {
+	saveAndRestoreUpdateGlobals(t)
+	t.Setenv("MMW_UPDATE_PROXY", "")
+	version.Version = "0.10.2"
+	version.Commit = ""
+
+	assetName := currentBinaryAssetName()
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/onlyghb/miaomiaowu/releases/latest" {
+			http.NotFound(w, r)
+			return
+		}
+		resp := map[string]any{
+			"tag_name": "v0.10.2",
+			"html_url": "https://github.com/onlyghb/miaomiaowu/releases/tag/v0.10.2",
+			"assets": []map[string]string{
+				{"name": assetName, "browser_download_url": srv.URL + "/download/" + assetName},
+				{"name": "checksums.txt", "browser_download_url": srv.URL + "/download/checksums.txt"},
+			},
+		}
+		_ = json.NewEncoder(w).Encode(resp)
+	}))
+	defer srv.Close()
+	githubAPIBaseURL = srv.URL
+
+	replaceCalled := false
+	replaceBinaryFunc = func(src, dst string) error {
+		replaceCalled = true
+		return nil
+	}
+	restartCalled := false
+	restartSelfFunc = func(string) {
+		restartCalled = true
+	}
+
+	t.Run("JSON endpoint returns 400", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/admin/update/apply", nil)
+		NewUpdateApplyHandler().ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400, got %d: %s", rec.Code, rec.Body.String())
+		}
+		var body map[string]string
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("decode error response: %v", err)
+		}
+		if body["error"] != "已是最新版本" {
+			t.Errorf("expected error %q, got %q", "已是最新版本", body["error"])
+		}
+	})
+
+	t.Run("SSE endpoint emits error event", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/admin/update/apply-sse", nil)
+		NewUpdateApplySSEHandler().ServeHTTP(rec, req)
+
+		events := parseSSEProgressEvents(t, rec.Body.String())
+		if len(events) != 2 {
+			t.Fatalf("expected 2 SSE events (checking, error), got %d: %+v", len(events), events)
+		}
+		if events[0].Step != "checking" {
+			t.Errorf("expected first event step checking, got %+v", events[0])
+		}
+		if events[1].Step != "error" || events[1].Message != "已是最新版本" {
+			t.Errorf("expected second event error with %q, got %+v", "已是最新版本", events[1])
+		}
+	})
+
+	if replaceCalled {
+		t.Errorf("replaceBinary must NOT be called when already up to date")
+	}
+	if restartCalled {
+		t.Errorf("restartSelf must NOT be called when already up to date")
+	}
+}
+
+func TestUpdateApplyHandlers_MissingAssetURLGuards(t *testing.T) {
+	assetName := currentBinaryAssetName()
+
+	tests := []struct {
+		name        string
+		assets      func(baseURL string) []map[string]string
+		wantMessage string
+	}{
+		{
+			name: "missing download URL",
+			assets: func(baseURL string) []map[string]string {
+				return []map[string]string{
+					{"name": "checksums.txt", "browser_download_url": baseURL + "/download/checksums.txt"},
+				}
+			},
+			wantMessage: "未找到适合当前系统的下载链接",
+		},
+		{
+			name: "missing checksum URL",
+			assets: func(baseURL string) []map[string]string {
+				return []map[string]string{
+					{"name": assetName, "browser_download_url": baseURL + "/download/" + assetName},
+				}
+			},
+			wantMessage: "发布中缺少 checksums.txt，无法校验文件完整性，已中止更新",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			saveAndRestoreUpdateGlobals(t)
+			t.Setenv("MMW_UPDATE_PROXY", "")
+			version.Version = "0.10.1"
+			version.Commit = ""
+
+			downloadCalled := false
+			var srv *httptest.Server
+			srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/repos/onlyghb/miaomiaowu/releases/latest" {
+					resp := map[string]any{
+						"tag_name": "v0.10.2",
+						"html_url": "https://github.com/onlyghb/miaomiaowu/releases/tag/v0.10.2",
+						"assets":   tc.assets(srv.URL),
+					}
+					_ = json.NewEncoder(w).Encode(resp)
+					return
+				}
+				downloadCalled = true
+				http.NotFound(w, r)
+			}))
+			defer srv.Close()
+			githubAPIBaseURL = srv.URL
+
+			replaceCalled := false
+			replaceBinaryFunc = func(src, dst string) error {
+				replaceCalled = true
+				return nil
+			}
+			restartCalled := false
+			restartSelfFunc = func(string) {
+				restartCalled = true
+			}
+
+			// JSON endpoint
+			jsonRec := httptest.NewRecorder()
+			NewUpdateApplyHandler().ServeHTTP(jsonRec, httptest.NewRequest(http.MethodPost, "/api/admin/update/apply", nil))
+			if jsonRec.Code != http.StatusInternalServerError {
+				t.Fatalf("JSON endpoint: expected 500, got %d: %s", jsonRec.Code, jsonRec.Body.String())
+			}
+			var jsonBody map[string]string
+			if err := json.Unmarshal(jsonRec.Body.Bytes(), &jsonBody); err != nil {
+				t.Fatalf("JSON endpoint: decode error response: %v", err)
+			}
+			if jsonBody["error"] != tc.wantMessage {
+				t.Errorf("JSON endpoint: expected error %q, got %q", tc.wantMessage, jsonBody["error"])
+			}
+
+			// SSE endpoint
+			sseRec := httptest.NewRecorder()
+			NewUpdateApplySSEHandler().ServeHTTP(sseRec, httptest.NewRequest(http.MethodGet, "/api/admin/update/apply-sse", nil))
+			events := parseSSEProgressEvents(t, sseRec.Body.String())
+			if len(events) != 2 {
+				t.Fatalf("SSE endpoint: expected 2 events (checking, error), got %d: %+v", len(events), events)
+			}
+			if events[0].Step != "checking" {
+				t.Errorf("SSE endpoint: expected first step checking, got %+v", events[0])
+			}
+			if events[1].Step != "error" || events[1].Message != tc.wantMessage {
+				t.Errorf("SSE endpoint: expected error %q, got %+v", tc.wantMessage, events[1])
+			}
+
+			if downloadCalled {
+				t.Errorf("download endpoint must NOT be called when guard fails")
+			}
+			if replaceCalled {
+				t.Errorf("replaceBinary must NOT be called when guard fails")
+			}
+			if restartCalled {
+				t.Errorf("restartSelf must NOT be called when guard fails")
+			}
+		})
+	}
 }
