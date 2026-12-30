@@ -101,10 +101,13 @@ jobs:
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             APP_VERSION="${GITHUB_REF_NAME#v}"
+            APP_UPDATE_CHANNEL="stable"
           else
             APP_VERSION="${GITHUB_REF_NAME}-${GITHUB_SHA:0:7}"
+            APP_UPDATE_CHANNEL="rolling"
           fi
           printf 'APP_VERSION=%s\n' "${APP_VERSION}" >> "$GITHUB_ENV"
+          printf 'APP_UPDATE_CHANNEL=%s\n' "${APP_UPDATE_CHANNEL}" >> "$GITHUB_ENV"
           printf 'APP_BUILD_TIME=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
 
       - name: Build and push
@@ -121,6 +124,7 @@ jobs:
             APP_COMMIT=${{ github.sha }}
             APP_BUILD_TIME=${{ env.APP_BUILD_TIME }}
             APP_UPDATE_REPO=${{ github.repository }}
+            APP_UPDATE_CHANNEL=${{ env.APP_UPDATE_CHANNEL }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
           provenance: mode=max
