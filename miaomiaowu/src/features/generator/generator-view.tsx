@@ -65,7 +65,6 @@ import { useProxyGroupCategories } from '@/hooks/use-proxy-groups'
 import {
   SUBSCRIPTION_QUERY_KEYS,
   useAdminNodesQuery,
-  useProbeConfigQuery,
   useProxyProviderConfigsQuery,
   useRuleTemplatesQuery,
   useUserConfigQuery,
@@ -260,7 +259,6 @@ export function GeneratorView({
 
   // 流量配置状态
   const [trafficLimit, setTrafficLimit] = useState('')
-  const [statsServerIds, setStatsServerIds] = useState<string[]>([])
 
   // 手动分组对话框状态
   const [groupDialogOpen, setGroupDialogOpen] = useState(false)
@@ -363,16 +361,6 @@ export function GeneratorView({
     refetch: refetchProxyProviders,
   } = useProxyProviderConfigsQuery(isAuthenticated && enableProxyProvider)
   const proxyProviderConfigs = proxyProviderConfigsData ?? []
-
-  // 获取探针服务器配置（用于流量统计服务器选择）
-  const {
-    data: probeConfigData,
-    isLoading: isProbeConfigLoading,
-    isError: isProbeConfigError,
-    error: probeConfigError,
-    refetch: refetchProbeConfig,
-  } = useProbeConfigQuery(isAuthenticated)
-  const probeServers = probeConfigData?.config?.servers ?? []
 
   // 获取用户订阅 token（用于代理集合 URL）
   const {
@@ -986,7 +974,6 @@ export function GeneratorView({
       selected_tags?: string[]
       all_nodes?: boolean
       traffic_limit?: number | null
-      stats_server_ids?: string
     }) => {
       const endpoint = data.all_nodes
         ? 'create-aggregate'
@@ -1073,7 +1060,6 @@ export function GeneratorView({
       selected_tags?: string[]
       all_nodes?: boolean
       traffic_limit?: number | null
-      stats_server_ids?: string
     } = {
       name: subscribeName.trim(),
       filename: subscribeFilename.trim(),
@@ -1095,9 +1081,6 @@ export function GeneratorView({
     // 流量配置
     if (trafficLimit) {
       data.traffic_limit = parseFloat(trafficLimit)
-    }
-    if (statsServerIds.length > 0) {
-      data.stats_server_ids = statsServerIds.join(',')
     }
 
     saveSubscribeMutation.mutate(data)
@@ -2715,15 +2698,6 @@ export function GeneratorView({
                                     {t}
                                   </Badge>
                                 ))}
-                                {node.probe_server && (
-                                  <Badge
-                                    variant='secondary'
-                                    className='flex items-center gap-1 text-xs'
-                                  >
-                                    <Activity className='size-3' />
-                                    {node.probe_server}
-                                  </Badge>
-                                )}
                               </div>
                             ),
                             width: '100px',
@@ -2752,9 +2726,7 @@ export function GeneratorView({
                               </div>
                             </div>
                             <div className='flex items-center gap-2 text-xs'>
-                              {(node.tags?.length ||
-                                node.tag ||
-                                node.probe_server) && (
+                              {(node.tags?.length || node.tag) && (
                                 <div className='flex shrink-0 items-center gap-1'>
                                   {(node.tags?.length
                                     ? node.tags
@@ -2770,15 +2742,6 @@ export function GeneratorView({
                                       {t}
                                     </Badge>
                                   ))}
-                                  {node.probe_server && (
-                                    <Badge
-                                      variant='secondary'
-                                      className='flex items-center gap-1 text-xs'
-                                    >
-                                      <Activity className='size-3' />
-                                      {node.probe_server}
-                                    </Badge>
-                                  )}
                                 </div>
                               )}
                               <span className='text-muted-foreground min-w-0 flex-1 truncate font-mono'>
@@ -3437,13 +3400,10 @@ export function GeneratorView({
                         流量配置
                       </CardTitle>
                       <CardDescription>
-                        设置订阅的总流量上限和统计服务器（可选，保存订阅时生效）
+                        设置订阅的总流量上限（可选，保存订阅时生效）
                       </CardDescription>
                     </CardHeader>
                     <CardContent className='space-y-4'>
-                      <p className='text-destructive text-xs'>
-                        请注意，妙妙屋不能管理节点的已用流量，已用流量来自探针的已用流量
-                      </p>
                       <div className='space-y-2'>
                         <Label htmlFor='traffic-limit-input'>
                           总流量上限 (GB)
@@ -3453,80 +3413,14 @@ export function GeneratorView({
                           type='number'
                           min='0'
                           step='0.01'
-                          placeholder='留空则跟随探针总流量'
+                          placeholder='留空则不限制'
                           value={trafficLimit}
                           onChange={(e) => setTrafficLimit(e.target.value)}
                         />
                         <p className='text-muted-foreground text-xs'>
-                          手动指定总流量上限，留空表示使用探针返回的总流量
+                          手动指定总流量上限，留空表示不限制
                         </p>
                       </div>
-                      {isProbeConfigLoading ? (
-                        <div className='space-y-2' aria-busy='true'>
-                          <Skeleton className='h-4 w-24' />
-                          <div className='flex flex-wrap gap-2'>
-                            <Skeleton className='h-8 w-24' />
-                            <Skeleton className='h-8 w-24' />
-                          </div>
-                        </div>
-                      ) : isProbeConfigError ? (
-                        <Alert variant='destructive'>
-                          <AlertCircle className='h-4 w-4' />
-                          <AlertTitle>加载探针服务器列表失败</AlertTitle>
-                          <AlertDescription className='flex flex-wrap items-center justify-between gap-2'>
-                            <span>
-                              {getQueryErrorMessage(
-                                probeConfigError,
-                                '无法获取探针统计服务器，请稍后重试。'
-                              )}
-                            </span>
-                            <Button
-                              type='button'
-                              variant='outline'
-                              size='sm'
-                              onClick={() => void refetchProbeConfig()}
-                            >
-                              <RefreshCw className='mr-1.5 h-3.5 w-3.5' />
-                              重试
-                            </Button>
-                          </AlertDescription>
-                        </Alert>
-                      ) : (
-                        probeServers.length > 0 && (
-                          <div className='space-y-2'>
-                            <Label>统计服务器</Label>
-                            <div className='flex flex-wrap gap-2'>
-                              {probeServers.map((server) => {
-                                const isSelected = statsServerIds.includes(
-                                  server.server_id
-                                )
-                                return (
-                                  <Button
-                                    key={server.server_id}
-                                    type='button'
-                                    variant={isSelected ? 'default' : 'outline'}
-                                    size='sm'
-                                    onClick={() => {
-                                      setStatsServerIds((prev) =>
-                                        isSelected
-                                          ? prev.filter(
-                                              (id) => id !== server.server_id
-                                            )
-                                          : [...prev, server.server_id]
-                                      )
-                                    }}
-                                  >
-                                    {server.name}
-                                  </Button>
-                                )
-                              })}
-                            </div>
-                            <p className='text-muted-foreground text-xs'>
-                              选择用于统计已用流量的探针服务器，不选则使用所有服务器
-                            </p>
-                          </div>
-                        )
-                      )}
                     </CardContent>
                   </Card>
                 </>

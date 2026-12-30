@@ -11,7 +11,6 @@ export type ParsedNode = {
   tag: string
   tags: string[]
   original_server: string
-  probe_server: string
   chain_proxy_node_id?: number | null
   relay_group_name?: string
   relay_group_node_ids?: number[]

@@ -65,11 +65,9 @@ interface NotifyConfig {
   notify_login: boolean
   notify_ip_ban: boolean
   notify_silent_mode: boolean
-  notify_daily_traffic: boolean
   notify_expiry: boolean
   notify_node_probe_offline: boolean
   notify_node_probe_online: boolean
-  notify_daily_traffic_time: string
 }
 
 interface UserConfig {
@@ -78,8 +76,6 @@ interface UserConfig {
   sync_scope: string
   keep_node_name: boolean
   cache_expire_minutes: number
-  sync_traffic: boolean
-  enable_probe_binding: boolean
   enable_short_link: boolean
   template_version: string
   enable_proxy_provider: boolean
@@ -131,8 +127,6 @@ function SystemSettingsPage() {
   const [syncScope, setSyncScope] = useState<'saved_only' | 'all'>('saved_only')
   const [keepNodeName, setKeepNodeName] = useState(true)
   const [cacheExpireMinutes, setCacheExpireMinutes] = useState(0)
-  const [syncTraffic, setSyncTraffic] = useState(false)
-  const [enableProbeBinding, setEnableProbeBinding] = useState(false)
   const [enableShortLink, setEnableShortLink] = useState(false)
   const [templateVersion, setTemplateVersion] = useState<'v1' | 'v2' | 'v3'>(
     'v2'
@@ -177,11 +171,9 @@ function SystemSettingsPage() {
     notify_login: true,
     notify_ip_ban: true,
     notify_silent_mode: true,
-    notify_daily_traffic: false,
     notify_expiry: true,
     notify_node_probe_offline: false,
     notify_node_probe_online: false,
-    notify_daily_traffic_time: '08:00',
   })
 
   // Sync proxy group categories mutation
@@ -263,8 +255,6 @@ function SystemSettingsPage() {
       )
       setKeepNodeName(userConfig.keep_node_name !== false) // 默认为 true
       setCacheExpireMinutes(userConfig.cache_expire_minutes)
-      setSyncTraffic(userConfig.sync_traffic)
-      setEnableProbeBinding(userConfig.enable_probe_binding || false)
       setEnableShortLink(userConfig.enable_short_link || false)
       setTemplateVersion(
         (userConfig.template_version as 'v1' | 'v2' | 'v3') || 'v2'
@@ -325,8 +315,6 @@ function SystemSettingsPage() {
       setSyncScope(variables.sync_scope as 'saved_only' | 'all')
       setKeepNodeName(variables.keep_node_name)
       setCacheExpireMinutes(variables.cache_expire_minutes)
-      setSyncTraffic(variables.sync_traffic)
-      setEnableProbeBinding(variables.enable_probe_binding)
       setEnableShortLink(variables.enable_short_link)
       setTemplateVersion(variables.template_version as 'v1' | 'v2' | 'v3')
       setEnableProxyProvider(variables.enable_proxy_provider)
@@ -373,8 +361,6 @@ function SystemSettingsPage() {
       sync_scope: syncScope,
       keep_node_name: keepNodeName,
       cache_expire_minutes: cacheExpireMinutes,
-      sync_traffic: syncTraffic,
-      enable_probe_binding: enableProbeBinding,
       enable_short_link: enableShortLink,
       template_version: templateVersion,
       enable_proxy_provider: enableProxyProvider,
@@ -452,30 +438,6 @@ function SystemSettingsPage() {
                 <CardDescription>配置外部订阅的同步行为</CardDescription>
               </CardHeader>
               <CardContent className='space-y-4'>
-                <div className='flex items-center justify-between'>
-                  <div className='flex items-center gap-2'>
-                    <Label htmlFor='sync-traffic' className='cursor-pointer'>
-                      同步外部订阅流量信息
-                    </Label>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <CircleHelp className='text-muted-foreground h-4 w-4 cursor-help' />
-                      </TooltipTrigger>
-                      <TooltipContent side='right' className='max-w-xs'>
-                        <p>开启后，流量信息数据包含外部订阅的流量信息</p>
-                      </TooltipContent>
-                    </Tooltip>
-                  </div>
-                  <Switch
-                    id='sync-traffic'
-                    checked={syncTraffic}
-                    onCheckedChange={(checked) =>
-                      updateConfig({ sync_traffic: checked })
-                    }
-                    disabled={loadingConfig || updateConfigMutation.isPending}
-                  />
-                </div>
-
                 <div className='flex items-center justify-between'>
                   <div className='flex items-center gap-2'>
                     <Label htmlFor='append-sub-info' className='cursor-pointer'>
@@ -759,36 +721,6 @@ function SystemSettingsPage() {
               </CardHeader>
               <CardContent>
                 <div className='grid grid-cols-1 gap-4 sm:grid-cols-2'>
-                  {/* 节点探针服务器绑定 */}
-                  <div className='flex items-center justify-between rounded-lg border p-3'>
-                    <div className='flex items-center gap-2'>
-                      <Label
-                        htmlFor='enable-probe-binding'
-                        className='cursor-pointer'
-                      >
-                        探针服务器绑定
-                      </Label>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <CircleHelp className='text-muted-foreground h-4 w-4 cursor-help' />
-                        </TooltipTrigger>
-                        <TooltipContent side='top' className='max-w-xs'>
-                          <p>
-                            开启后，节点列表将显示探针按钮，可为节点绑定特定的探针服务器。流量统计将只汇总绑定节点的探针流量。
-                          </p>
-                        </TooltipContent>
-                      </Tooltip>
-                    </div>
-                    <Switch
-                      id='enable-probe-binding'
-                      checked={enableProbeBinding}
-                      onCheckedChange={(checked) =>
-                        updateConfig({ enable_probe_binding: checked })
-                      }
-                      disabled={loadingConfig || updateConfigMutation.isPending}
-                    />
-                  </div>
-
                   {/* 短链接 */}
                   <div className='flex items-center justify-between rounded-lg border p-3'>
                     <div className='flex items-center gap-2'>
@@ -1129,45 +1061,6 @@ function SystemSettingsPage() {
                                 >
                                   订阅到期通知
                                 </Label>
-                              </div>
-                              <div className='flex items-center gap-2'>
-                                <Checkbox
-                                  id='notify-daily-traffic'
-                                  checked={notifyConfig.notify_daily_traffic}
-                                  onCheckedChange={(checked) =>
-                                    saveNotifyConfig({
-                                      notify_daily_traffic: checked === true,
-                                    })
-                                  }
-                                />
-                                <Label
-                                  htmlFor='notify-daily-traffic'
-                                  className='cursor-pointer text-sm'
-                                >
-                                  每日流量通知
-                                </Label>
-                                {notifyConfig.notify_daily_traffic && (
-                                  <Input
-                                    type='time'
-                                    value={
-                                      notifyConfig.notify_daily_traffic_time
-                                    }
-                                    onChange={(e) =>
-                                      setNotifyConfig({
-                                        ...notifyConfig,
-                                        notify_daily_traffic_time:
-                                          e.target.value,
-                                      })
-                                    }
-                                    onBlur={() =>
-                                      saveNotifyConfig({
-                                        notify_daily_traffic_time:
-                                          notifyConfig.notify_daily_traffic_time,
-                                      })
-                                    }
-                                    className='h-7 w-24 text-xs'
-                                  />
-                                )}
                               </div>
                               {/* 节点探测上下线:探测判定节点连不上/恢复时推送 */}
                               <div className='flex items-center gap-2'>

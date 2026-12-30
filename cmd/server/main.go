@@ -147,7 +147,6 @@ func main() {
 	proxySyncCtx, stopProxySync := context.WithCancel(context.Background())
 	go handler.StartProxyProviderCacheSync(proxySyncCtx, repo)
 
-	trafficHandler := handler.NewTrafficSummaryHandler(repo)
 	userRepo := auth.NewRepositoryAdapter(repo)
 	loginRateLimiter := handler.NewLoginRateLimiterWithConfig(sysCfg.LoginRateMaxAttempts, sysCfg.LoginRateWindow, sysCfg.LoginRateLockDuration)
 	loginRateLimiter.SetSkipLocalIP(sysCfg.SkipLocalIP)
@@ -198,8 +197,6 @@ func main() {
 	mux.Handle("/api/admin/subscriptions/", auth.RequireAdmin(tokenStore, userRepo, handler.NewSubscriptionAdminHandler(subscribeDir, repo)))
 	mux.Handle("/api/admin/subscribe-files", auth.RequireAdmin(tokenStore, userRepo, handler.NewSubscribeFilesHandler(repo)))
 	mux.Handle("/api/admin/subscribe-files/", auth.RequireAdmin(tokenStore, userRepo, handler.NewSubscribeFilesHandler(repo)))
-	mux.Handle("/api/admin/probe-config", auth.RequireAdmin(tokenStore, userRepo, handler.NewProbeConfigHandler(repo)))
-	mux.Handle("/api/admin/probe-sync", auth.RequireAdmin(tokenStore, userRepo, handler.NewProbeSyncHandler(repo)))
 	mux.Handle("/api/admin/rules/", auth.RequireAdmin(tokenStore, userRepo, http.StripPrefix("/api/admin/rules/", handler.NewRuleEditorHandler(subscribeDir, repo))))
 	mux.Handle("/api/admin/rule-templates", auth.RequireToken(tokenStore, handler.NewRuleTemplatesHandler(repo)))
 	mux.Handle("/api/admin/rule-templates/", auth.RequireToken(tokenStore, handler.NewRuleTemplatesHandler(repo)))
@@ -315,8 +312,6 @@ func main() {
 	// Debug日志相关endpoint
 	mux.Handle("/api/user/debug/", auth.RequireToken(tokenStore, handler.NewDebugHandler(repo)))
 
-	mux.Handle("/api/traffic/summary", auth.RequireToken(tokenStore, trafficHandler))
-	mux.Handle("/api/traffic/subscribe", auth.RequireToken(tokenStore, http.HandlerFunc(trafficHandler.HandleSubscribeTraffic)))
 	mux.Handle("/api/subscriptions", auth.RequireToken(tokenStore, handler.NewSubscriptionListHandler(repo)))
 	mux.Handle("/api/dns/resolve", auth.RequireToken(tokenStore, handler.NewDNSHandler()))
 	mux.Handle("/api/subscribe-files", auth.RequireToken(tokenStore, handler.NewSubscribeFilesListHandler(repo)))
@@ -427,12 +422,11 @@ func main() {
 	go startWALCheckpointTask(collectorCtx, repo)
 	go startDatabaseLogCleanup(collectorCtx, repo)
 	go bruteForceProtector.StartCleanup(collectorCtx)
-	go startTrafficCollector(collectorCtx, trafficHandler)
 	autoBackupHandler.StartScheduler(collectorCtx)
 	go handler.StartCertProbeTrustRefresher(collectorCtx, repo)
 
 	notifyCtx, stopNotify := context.WithCancel(context.Background())
-	go handler.StartNotifyScheduler(notifyCtx, repo, trafficHandler)
+	go handler.StartNotifyScheduler(notifyCtx, repo)
 
 	autoUpdateCtx, stopAutoUpdate := context.WithCancel(context.Background())
 	go handler.StartExternalSubscriptionAutoUpdateScheduler(autoUpdateCtx, repo, subscribeDir)
@@ -538,7 +532,6 @@ var reservedFrontendRoutes = map[string]bool{
 	"login":        true,
 	"rules":        true,
 	"generator":    true,
-	"probe":        true,
 	"settings":     true,
 	"templates":    true,
 	"users":        true,
@@ -577,69 +570,6 @@ func waitForShutdown(srv *http.Server, cancels ...context.CancelFunc) {
 		logger.Error("优雅关闭失败", "error", err)
 	} else {
 		logger.Info("服务器已安全关闭")
-	}
-}
-
-func startTrafficCollector(ctx context.Context, trafficHandler *handler.TrafficSummaryHandler) {
-	if trafficHandler == nil {
-		return
-	}
-
-	// 带重试的流量收集函数
-	runWithRetry := func() {
-		logger.Info("[流量收集器] 开始每日流量收集", "start_time", time.Now().Format("2006-01-02 15:04:05"))
-
-		maxRetries := 3
-		retryDelay := 30 * time.Second
-
-		for attempt := 1; attempt <= maxRetries; attempt++ {
-			runCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-			err := trafficHandler.RecordDailyUsage(runCtx)
-			cancel()
-
-			if err == nil {
-				logger.Info("[流量收集器] 每日流量收集成功")
-				return
-			}
-
-			logger.Warn("[流量收集器] 每日流量收集失败", "attempt", attempt, "max_retries", maxRetries, "error", err)
-
-			// 如果是探针配置未找到错误，不需要重试
-			if errors.Is(err, storage.ErrProbeConfigNotFound) {
-				logger.Info("[流量收集器] 探针未配置，跳过重试")
-				return
-			}
-
-			if attempt < maxRetries {
-				logger.Info("[流量收集器] 准备重试", "delay", retryDelay)
-				select {
-				case <-ctx.Done():
-					logger.Info("[流量收集器] 重试已取消（服务器关闭）")
-					return
-				case <-time.After(retryDelay):
-					// 继续重试
-				}
-			}
-		}
-
-		logger.Error("[流量收集器] 达到最大重试次数后仍失败", "max_retries", maxRetries)
-	}
-
-	runWithRetry()
-
-	ticker := time.NewTicker(24 * time.Hour)
-	defer ticker.Stop()
-
-	logger.Info("[流量收集器] 定时调度器已启动", "interval", "24小时")
-
-	for {
-		select {
-		case <-ctx.Done():
-			logger.Info("[流量收集器] 定时调度器已停止")
-			return
-		case <-ticker.C:
-			runWithRetry()
-		}
 	}
 }
 

@@ -31,15 +31,7 @@ const (
 	SubscriptionButtonImport = "import"
 )
 
-// TrafficRecord represents an aggregated traffic snapshot for a specific date.
-type TrafficRecord struct {
-	Date           time.Time
-	TotalLimit     int64
-	TotalUsed      int64
-	TotalRemaining int64
-}
-
-// TrafficRepository manages persistence of traffic usage snapshots.
+// TrafficRepository manages persistence of application data in SQLite.
 type TrafficRepository struct {
 	db *sql.DB
 }
@@ -126,22 +118,6 @@ func scanSubscriptionLink(scanner rowScanner) (SubscriptionLink, error) {
 	return link, nil
 }
 
-func scanProbeConfig(scanner rowScanner) (ProbeConfig, error) {
-	var cfg ProbeConfig
-	if err := scanner.Scan(&cfg.ID, &cfg.ProbeType, &cfg.Address, &cfg.CreatedAt, &cfg.UpdatedAt); err != nil {
-		return ProbeConfig{}, err
-	}
-	return cfg, nil
-}
-
-func scanProbeServer(scanner rowScanner) (ProbeServer, error) {
-	var srv ProbeServer
-	if err := scanner.Scan(&srv.ID, &srv.ConfigID, &srv.ServerID, &srv.Name, &srv.TrafficMethod, &srv.MonthlyTrafficBytes, &srv.Position, &srv.CreatedAt, &srv.UpdatedAt); err != nil {
-		return ProbeServer{}, err
-	}
-	return srv, nil
-}
-
 var (
 	ErrTokenNotFound                = errors.New("token not found")
 	ErrUserNotFound                 = errors.New("user not found")
@@ -149,7 +125,6 @@ var (
 	ErrRuleVersionNotFound          = errors.New("rule version not found")
 	ErrSubscriptionNotFound         = errors.New("subscription link not found")
 	ErrSubscriptionExists           = errors.New("subscription link already exists")
-	ErrProbeConfigNotFound          = errors.New("probe configuration not found")
 	ErrNodeNotFound                 = errors.New("node not found")
 	ErrSubscribeFileNotFound        = errors.New("subscribe file not found")
 	ErrSubscribeFileExists          = errors.New("subscribe file already exists")
@@ -171,38 +146,6 @@ var (
 	}
 )
 
-const (
-	ProbeTypeNezha   = "nezha"
-	ProbeTypeNezhaV0 = "nezhav0"
-	ProbeTypeDstatus = "dstatus"
-	ProbeTypeKomari  = "komari"
-
-	TrafficMethodUp   = "up"
-	TrafficMethodDown = "down"
-	TrafficMethodBoth = "both"
-)
-
-type ProbeConfig struct {
-	ID        int64
-	ProbeType string
-	Address   string
-	Servers   []ProbeServer
-	CreatedAt time.Time
-	UpdatedAt time.Time
-}
-
-type ProbeServer struct {
-	ID                  int64
-	ConfigID            int64
-	ServerID            string
-	Name                string
-	TrafficMethod       string
-	MonthlyTrafficBytes int64
-	Position            int
-	CreatedAt           time.Time
-	UpdatedAt           time.Time
-}
-
 // Node represents a proxy node stored in the database.
 type Node struct {
 	ID                int64
@@ -216,7 +159,6 @@ type Node struct {
 	Tag               string   // 向后兼容，等于 Tags[0]
 	Tags              []string // 多标签支持
 	OriginalServer    string
-	ProbeServer       string  // Probe server name for binding
 	ChainProxyNodeID  *int64  // 链式代理目标节点 ID
 	RelayGroupName    string  // 中转组名称
 	RelayGroupNodeIDs []int64 // 中转组节点 ID 列表
@@ -261,8 +203,6 @@ type UserSettings struct {
 	SyncScope                    string     // "saved_only" or "all"
 	KeepNodeName                 bool       // Keep current node name when syncing
 	CacheExpireMinutes           int        // Cache expiration time in minutes
-	SyncTraffic                  bool       // Sync traffic info from external subscriptions
-	EnableProbeBinding           bool       // Enable probe server binding for nodes
 	CustomRulesEnabled           bool       // Enable custom rules feature
 	TemplateVersion              string     // Template version: "v1" (file-based), "v2" (database/ACL), "v3" (mihomo-style)
 	EnableProxyProvider          bool       // Enable proxy provider feature
@@ -402,20 +342,6 @@ type ProxyProviderConfig struct {
 	UpdatedAt                 time.Time
 }
 
-var (
-	allowedProbeTypes = map[string]struct{}{
-		ProbeTypeNezha:   {},
-		ProbeTypeNezhaV0: {},
-		ProbeTypeDstatus: {},
-		ProbeTypeKomari:  {},
-	}
-	allowedTrafficMethods = map[string]struct{}{
-		TrafficMethodUp:   {},
-		TrafficMethodDown: {},
-		TrafficMethodBoth: {},
-	}
-)
-
 // NewTrafficRepository initializes a new SQLite-backed repository stored at the given path or DSN.
 func NewTrafficRepository(path string) (*TrafficRepository, error) {
 	if path == "" {
@@ -512,19 +438,6 @@ func (r *TrafficRepository) migrate() error {
 		updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 	)`); err != nil {
 		return fmt.Errorf("migrate system_settings: %w", err)
-	}
-	const trafficSchema = `
-CREATE TABLE IF NOT EXISTS traffic_records (
-    date TEXT PRIMARY KEY,
-    total_limit INTEGER NOT NULL,
-    total_used INTEGER NOT NULL,
-    total_remaining INTEGER NOT NULL,
-    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-`
-
-	if _, err := r.db.Exec(trafficSchema); err != nil {
-		return fmt.Errorf("migrate traffic_records: %w", err)
 	}
 
 	const userTokenSchema = `
@@ -703,49 +616,6 @@ CREATE TABLE IF NOT EXISTS subscription_links (
 		return fmt.Errorf("create short_url index: %w", err)
 	}
 
-	// Migrate existing probe_configs table to add nezhav0 support BEFORE creating with IF NOT EXISTS
-	if err := r.migrateProbeConfigsForNezhaV0(); err != nil {
-		return fmt.Errorf("migrate probe_configs for nezhav0: %w", err)
-	}
-
-	const probeConfigSchema = `
-CREATE TABLE IF NOT EXISTS probe_configs (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    probe_type TEXT NOT NULL CHECK (probe_type IN ('nezha','nezhav0','dstatus','komari')),
-    address TEXT NOT NULL,
-    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-`
-
-	if _, err := r.db.Exec(probeConfigSchema); err != nil {
-		return fmt.Errorf("migrate probe_configs: %w", err)
-	}
-
-	const probeServersSchema = `
-CREATE TABLE IF NOT EXISTS probe_servers (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    config_id INTEGER NOT NULL,
-    server_id TEXT NOT NULL,
-    name TEXT NOT NULL,
-    traffic_method TEXT NOT NULL CHECK (traffic_method IN ('up','down','both')),
-    monthly_traffic_bytes INTEGER NOT NULL DEFAULT 0 CHECK (monthly_traffic_bytes >= 0),
-    position INTEGER NOT NULL DEFAULT 0 CHECK (position >= 0),
-    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY(config_id) REFERENCES probe_configs(id) ON DELETE CASCADE,
-    UNIQUE(config_id, server_id)
-);
-`
-
-	if _, err := r.db.Exec(probeServersSchema); err != nil {
-		return fmt.Errorf("migrate probe_servers: %w", err)
-	}
-
-	if err := r.ensureDefaultProbeConfig(); err != nil {
-		return err
-	}
-
 	const nodesSchema = `
 CREATE TABLE IF NOT EXISTS nodes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -776,11 +646,6 @@ CREATE INDEX IF NOT EXISTS idx_nodes_enabled ON nodes(enabled);
 
 	// Add original_server column to existing nodes table if it doesn't exist
 	if err := r.ensureTableColumn("nodes", "original_server", "TEXT"); err != nil {
-		return err
-	}
-
-	// Add probe_server column to existing nodes table if it doesn't exist
-	if err := r.ensureTableColumn("nodes", "probe_server", "TEXT"); err != nil {
 		return err
 	}
 
@@ -885,16 +750,6 @@ CREATE TABLE IF NOT EXISTS user_settings (
 
 	// Add cache_expire_minutes column to user_settings table if it doesn't exist
 	if err := r.ensureTableColumn("user_settings", "cache_expire_minutes", "INTEGER NOT NULL DEFAULT 0"); err != nil {
-		return err
-	}
-
-	// Add sync_traffic column to user_settings table if it doesn't exist
-	if err := r.ensureTableColumn("user_settings", "sync_traffic", "INTEGER NOT NULL DEFAULT 0"); err != nil {
-		return err
-	}
-
-	// Add enable_probe_binding column to user_settings table if it doesn't exist
-	if err := r.ensureTableColumn("user_settings", "enable_probe_binding", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
 
@@ -1441,6 +1296,10 @@ CREATE TABLE IF NOT EXISTS rule_providers (
 		return err
 	}
 
+	if err := r.dropServerProbeSchema(); err != nil {
+		return err
+	}
+
 	return nil
 }
 
@@ -1700,246 +1559,47 @@ func (r *TrafficRepository) CountSubscriptionsByFilename(ctx context.Context, fi
 	return count, nil
 }
 
-// GetProbeConfig returns the current probe configuration with associated servers.
-func (r *TrafficRepository) GetProbeConfig(ctx context.Context) (ProbeConfig, error) {
-	var cfg ProbeConfig
-	if r == nil || r.db == nil {
-		return cfg, errors.New("traffic repository not initialized")
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-
-	row := r.db.QueryRowContext(ctx, `SELECT id, probe_type, address, created_at, updated_at FROM probe_configs WHERE id = 1 LIMIT 1`)
-	result, err := scanProbeConfig(row)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return cfg, ErrProbeConfigNotFound
-		}
-		return cfg, fmt.Errorf("get probe config: %w", err)
-	}
-
-	rows, err := r.db.QueryContext(ctx, `SELECT id, config_id, server_id, name, traffic_method, monthly_traffic_bytes, position, created_at, updated_at FROM probe_servers WHERE config_id = ? ORDER BY position ASC, id ASC`, result.ID)
-	if err != nil {
-		return cfg, fmt.Errorf("list probe servers: %w", err)
-	}
-	defer rows.Close()
-
-	var servers []ProbeServer
-	for rows.Next() {
-		server, err := scanProbeServer(rows)
-		if err != nil {
-			return cfg, fmt.Errorf("scan probe server: %w", err)
-		}
-		servers = append(servers, server)
-	}
-
-	if err := rows.Err(); err != nil {
-		return cfg, fmt.Errorf("iterate probe servers: %w", err)
-	}
-
-	result.Servers = servers
-
-	return result, nil
-}
-
-// UpsertProbeConfig updates the singleton probe configuration and replaces its server list.
-func (r *TrafficRepository) UpsertProbeConfig(ctx context.Context, cfg ProbeConfig) (ProbeConfig, error) {
-	if r == nil || r.db == nil {
-		return ProbeConfig{}, errors.New("traffic repository not initialized")
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-
-	type sanitizedServer struct {
-		ServerID            string
-		Name                string
-		TrafficMethod       string
-		MonthlyTrafficBytes int64
-	}
-
-	cfg.ProbeType = strings.ToLower(strings.TrimSpace(cfg.ProbeType))
-	if _, ok := allowedProbeTypes[cfg.ProbeType]; !ok {
-		return ProbeConfig{}, errors.New("unsupported probe type")
-	}
-
-	cfg.Address = strings.TrimSpace(cfg.Address)
-	if cfg.Address == "" {
-		return ProbeConfig{}, errors.New("probe address is required")
-	}
-
-	if len(cfg.Servers) == 0 {
-		return ProbeConfig{}, errors.New("at least one server is required")
-	}
-
-	sanitized := make([]sanitizedServer, 0, len(cfg.Servers))
-	for idx, srv := range cfg.Servers {
-		serverID := strings.TrimSpace(srv.ServerID)
-		if serverID == "" {
-			return ProbeConfig{}, fmt.Errorf("server %d: server id is required", idx+1)
-		}
-
-		name := strings.TrimSpace(srv.Name)
-		if name == "" {
-			return ProbeConfig{}, fmt.Errorf("server %d: server name is required", idx+1)
-		}
-
-		method := strings.ToLower(strings.TrimSpace(srv.TrafficMethod))
-		if _, ok := allowedTrafficMethods[method]; !ok {
-			return ProbeConfig{}, fmt.Errorf("server %d: unsupported traffic method", idx+1)
-		}
-
-		if srv.MonthlyTrafficBytes < 0 {
-			return ProbeConfig{}, fmt.Errorf("server %d: monthly traffic cannot be negative", idx+1)
-		}
-
-		sanitized = append(sanitized, sanitizedServer{
-			ServerID:            serverID,
-			Name:                name,
-			TrafficMethod:       method,
-			MonthlyTrafficBytes: srv.MonthlyTrafficBytes,
-		})
-	}
-
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
-		return ProbeConfig{}, fmt.Errorf("begin probe config tx: %w", err)
-	}
-	defer tx.Rollback()
-
-	if _, err := tx.ExecContext(ctx, `INSERT INTO probe_configs (id, probe_type, address) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET probe_type = excluded.probe_type, address = excluded.address, updated_at = CURRENT_TIMESTAMP`, cfg.ProbeType, cfg.Address); err != nil {
-		return ProbeConfig{}, fmt.Errorf("upsert probe config: %w", err)
-	}
-
-	if _, err := tx.ExecContext(ctx, `DELETE FROM probe_servers WHERE config_id = 1`); err != nil {
-		return ProbeConfig{}, fmt.Errorf("clear probe servers: %w", err)
-	}
-
-	stmt, err := tx.PrepareContext(ctx, `INSERT INTO probe_servers (config_id, server_id, name, traffic_method, monthly_traffic_bytes, position) VALUES (1, ?, ?, ?, ?, ?)`)
-	if err != nil {
-		return ProbeConfig{}, fmt.Errorf("prepare insert probe server: %w", err)
-	}
-	defer stmt.Close()
-
-	for idx, srv := range sanitized {
-		if _, err := stmt.ExecContext(ctx, srv.ServerID, srv.Name, srv.TrafficMethod, srv.MonthlyTrafficBytes, idx); err != nil {
-			return ProbeConfig{}, fmt.Errorf("insert probe server %d: %w", idx+1, err)
+// dropServerProbeSchema idempotently removes legacy server-probe monitoring tables and columns
+// without losing data in nodes or user_settings.
+func (r *TrafficRepository) dropServerProbeSchema() error {
+	for _, stmt := range []string{
+		`DROP TABLE IF EXISTS probe_servers`,
+		`DROP TABLE IF EXISTS probe_configs`,
+		`DROP TABLE IF EXISTS traffic_records`,
+	} {
+		if _, err := r.db.Exec(stmt); err != nil {
+			return fmt.Errorf("drop legacy server-probe table (%s): %w", stmt, err)
 		}
 	}
 
-	if err := tx.Commit(); err != nil {
-		return ProbeConfig{}, fmt.Errorf("commit probe config: %w", err)
-	}
-
-	return r.GetProbeConfig(ctx)
-}
-
-// DeleteProbeConfig deletes the probe configuration and clears all node probe bindings.
-func (r *TrafficRepository) DeleteProbeConfig(ctx context.Context) error {
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin delete probe config tx: %w", err)
-	}
-	defer tx.Rollback()
-
-	// Clear probe_server binding from all nodes
-	if _, err := tx.ExecContext(ctx, `UPDATE nodes SET probe_server = '' WHERE probe_server != ''`); err != nil {
-		return fmt.Errorf("clear node probe bindings: %w", err)
-	}
-
-	// Delete probe_servers (will cascade from probe_configs deletion, but do it explicitly for clarity)
-	if _, err := tx.ExecContext(ctx, `DELETE FROM probe_servers WHERE config_id = 1`); err != nil {
-		return fmt.Errorf("delete probe servers: %w", err)
-	}
-
-	// Delete probe config
-	if _, err := tx.ExecContext(ctx, `DELETE FROM probe_configs WHERE id = 1`); err != nil {
-		return fmt.Errorf("delete probe config: %w", err)
-	}
-
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit delete probe config: %w", err)
+	for _, col := range []struct {
+		table  string
+		column string
+	}{
+		{"nodes", "probe_server"},
+		{"user_settings", "sync_traffic"},
+		{"user_settings", "enable_probe_binding"},
+	} {
+		if err := r.dropTableColumnIfExists(col.table, col.column); err != nil {
+			return err
+		}
 	}
 
 	return nil
 }
 
-func (r *TrafficRepository) ensureDefaultProbeConfig() error {
-	// No longer creating default probe configuration
-	// Users must configure probe settings via the web interface
-	return nil
-}
-
-func (r *TrafficRepository) migrateProbeConfigsForNezhaV0() error {
-	// Check if table exists first
-	rows, err := r.db.Query(`SELECT sql FROM sqlite_master WHERE type='table' AND name='probe_configs'`)
+func (r *TrafficRepository) dropTableColumnIfExists(table, name string) error {
+	exists, err := r.tableColumnExists(table, name)
 	if err != nil {
-		return fmt.Errorf("query schema: %w", err)
+		return err
 	}
-	defer rows.Close()
-
-	var schemaSql string
-	if rows.Next() {
-		if err := rows.Scan(&schemaSql); err != nil {
-			return fmt.Errorf("scan schema: %w", err)
-		}
-	} else {
-		// Table doesn't exist yet, no migration needed
-		return nil
-	}
-	rows.Close()
-
-	// If schema already contains nezhav0, no migration needed
-	if strings.Contains(schemaSql, "nezhav0") {
+	if !exists {
 		return nil
 	}
 
-	// If old schema doesn't contain probe_type check, also skip (brand new table will be created correctly)
-	if !strings.Contains(schemaSql, "probe_type") {
-		return nil
-	}
-
-	// Need to migrate: recreate table with new CHECK constraint
-	tx, err := r.db.Begin()
-	if err != nil {
-		return fmt.Errorf("begin transaction: %w", err)
-	}
-	defer tx.Rollback()
-
-	// Create new table with updated schema
-	_, err = tx.Exec(`
-CREATE TABLE probe_configs_new (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    probe_type TEXT NOT NULL CHECK (probe_type IN ('nezha','nezhav0','dstatus','komari')),
-    address TEXT NOT NULL,
-    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-)`)
-	if err != nil {
-		return fmt.Errorf("create new table: %w", err)
-	}
-
-	// Copy data from old table
-	_, err = tx.Exec(`INSERT INTO probe_configs_new SELECT * FROM probe_configs`)
-	if err != nil {
-		return fmt.Errorf("copy data: %w", err)
-	}
-
-	// Drop old table
-	_, err = tx.Exec(`DROP TABLE probe_configs`)
-	if err != nil {
-		return fmt.Errorf("drop old table: %w", err)
-	}
-
-	// Rename new table
-	_, err = tx.Exec(`ALTER TABLE probe_configs_new RENAME TO probe_configs`)
-	if err != nil {
-		return fmt.Errorf("rename table: %w", err)
-	}
-
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit transaction: %w", err)
+	alter := fmt.Sprintf("ALTER TABLE %s DROP COLUMN %s", table, name)
+	if _, err := r.db.Exec(alter); err != nil {
+		return fmt.Errorf("drop column %s.%s: %w", table, name, err)
 	}
 
 	return nil
@@ -2087,85 +1747,6 @@ func (r *TrafficRepository) syncNicknames() error {
 	}
 
 	return nil
-}
-
-// RecordDaily upserts the aggregated traffic usage for the provided date.
-func (r *TrafficRepository) RecordDaily(ctx context.Context, date time.Time, totalLimit, totalUsed, totalRemaining int64) error {
-	if r == nil || r.db == nil {
-		return errors.New("traffic repository not initialized")
-	}
-
-	normalized := date.UTC().Format("2006-01-02")
-
-	const stmt = `
-INSERT INTO traffic_records (date, total_limit, total_used, total_remaining)
-VALUES (?, ?, ?, ?)
-ON CONFLICT(date) DO UPDATE SET
-    total_limit = excluded.total_limit,
-    total_used = excluded.total_used,
-    total_remaining = excluded.total_remaining,
-    created_at = CURRENT_TIMESTAMP;
-`
-
-	if _, err := r.db.ExecContext(ctx, stmt, normalized, totalLimit, totalUsed, totalRemaining); err != nil {
-		return fmt.Errorf("upsert traffic record: %w", err)
-	}
-
-	return nil
-}
-
-// ListRecent returns up to the requested number of most recent traffic records, ordered from newest to oldest.
-func (r *TrafficRepository) ListRecent(ctx context.Context, limit int) ([]TrafficRecord, error) {
-	if r == nil || r.db == nil {
-		return nil, errors.New("traffic repository not initialized")
-	}
-
-	if limit <= 0 {
-		limit = 30
-	}
-
-	rows, err := r.db.QueryContext(ctx, `
-SELECT date, total_limit, total_used, total_remaining
-FROM traffic_records
-ORDER BY date DESC
-LIMIT ?;
-`, limit)
-	if err != nil {
-		return nil, fmt.Errorf("list recent traffic records: %w", err)
-	}
-	defer rows.Close()
-
-	var records []TrafficRecord
-	for rows.Next() {
-		var (
-			dateStr        string
-			totalLimit     int64
-			totalUsed      int64
-			totalRemaining int64
-		)
-
-		if err := rows.Scan(&dateStr, &totalLimit, &totalUsed, &totalRemaining); err != nil {
-			return nil, fmt.Errorf("scan traffic record: %w", err)
-		}
-
-		parsed, err := time.Parse("2006-01-02", dateStr)
-		if err != nil {
-			return nil, fmt.Errorf("parse traffic record date: %w", err)
-		}
-
-		records = append(records, TrafficRecord{
-			Date:           parsed,
-			TotalLimit:     totalLimit,
-			TotalUsed:      totalUsed,
-			TotalRemaining: totalRemaining,
-		})
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate traffic records: %w", err)
-	}
-
-	return records, nil
 }
 
 // GetOrCreateUserToken returns the existing token for the given username or creates a new one.
@@ -3437,11 +3018,11 @@ func (r *TrafficRepository) GetUserSettings(ctx context.Context, username string
 		return settings, errors.New("username is required")
 	}
 
-	const stmt = `SELECT username, force_sync_external, COALESCE(match_rule, 'node_name'), COALESCE(sync_scope, 'saved_only'), COALESCE(keep_node_name, 1), COALESCE(cache_expire_minutes, 0), COALESCE(sync_traffic, 0), COALESCE(enable_probe_binding, 0), COALESCE(custom_rules_enabled, 0), COALESCE(template_version, 'v2'), COALESCE(enable_proxy_provider, 0), COALESCE(node_order, '[]'), COALESCE(node_name_filter, '剩余|流量|到期|订阅|时间|重置'), COALESCE(append_sub_info, 0), COALESCE(default_template_filename, ''), COALESCE(default_surge_template_filename, ''), COALESCE(default_loon_template_filename, ''), COALESCE(default_qx_template_filename, ''), COALESCE(default_singbox_template_filename, ''), COALESCE(debug_enabled, 0), COALESCE(debug_log_path, ''), debug_started_at, created_at, updated_at FROM user_settings WHERE username = ? LIMIT 1`
-	var forceSyncInt, keepNodeNameInt, syncTrafficInt, enableProbeBindingInt, customRulesEnabledInt, enableProxyProviderInt, appendSubInfoInt, debugEnabledInt int
+	const stmt = `SELECT username, force_sync_external, COALESCE(match_rule, 'node_name'), COALESCE(sync_scope, 'saved_only'), COALESCE(keep_node_name, 1), COALESCE(cache_expire_minutes, 0), COALESCE(custom_rules_enabled, 0), COALESCE(template_version, 'v2'), COALESCE(enable_proxy_provider, 0), COALESCE(node_order, '[]'), COALESCE(node_name_filter, '剩余|流量|到期|订阅|时间|重置'), COALESCE(append_sub_info, 0), COALESCE(default_template_filename, ''), COALESCE(default_surge_template_filename, ''), COALESCE(default_loon_template_filename, ''), COALESCE(default_qx_template_filename, ''), COALESCE(default_singbox_template_filename, ''), COALESCE(debug_enabled, 0), COALESCE(debug_log_path, ''), debug_started_at, created_at, updated_at FROM user_settings WHERE username = ? LIMIT 1`
+	var forceSyncInt, keepNodeNameInt, customRulesEnabledInt, enableProxyProviderInt, appendSubInfoInt, debugEnabledInt int
 	var nodeOrderJSON string
 	var debugStartedAt sql.NullTime
-	err := r.db.QueryRowContext(ctx, stmt, username).Scan(&settings.Username, &forceSyncInt, &settings.MatchRule, &settings.SyncScope, &keepNodeNameInt, &settings.CacheExpireMinutes, &syncTrafficInt, &enableProbeBindingInt, &customRulesEnabledInt, &settings.TemplateVersion, &enableProxyProviderInt, &nodeOrderJSON, &settings.NodeNameFilter, &appendSubInfoInt, &settings.DefaultTemplateFilename, &settings.DefaultSurgeTemplateFilename, &settings.DefaultLoonTemplateFilename, &settings.DefaultQXTemplateFilename, &settings.DefaultSingboxTemplateFilename, &debugEnabledInt, &settings.DebugLogPath, &debugStartedAt, &settings.CreatedAt, &settings.UpdatedAt)
+	err := r.db.QueryRowContext(ctx, stmt, username).Scan(&settings.Username, &forceSyncInt, &settings.MatchRule, &settings.SyncScope, &keepNodeNameInt, &settings.CacheExpireMinutes, &customRulesEnabledInt, &settings.TemplateVersion, &enableProxyProviderInt, &nodeOrderJSON, &settings.NodeNameFilter, &appendSubInfoInt, &settings.DefaultTemplateFilename, &settings.DefaultSurgeTemplateFilename, &settings.DefaultLoonTemplateFilename, &settings.DefaultQXTemplateFilename, &settings.DefaultSingboxTemplateFilename, &debugEnabledInt, &settings.DebugLogPath, &debugStartedAt, &settings.CreatedAt, &settings.UpdatedAt)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return settings, ErrUserSettingsNotFound
@@ -3451,8 +3032,6 @@ func (r *TrafficRepository) GetUserSettings(ctx context.Context, username string
 
 	settings.ForceSyncExternal = forceSyncInt == 1
 	settings.KeepNodeName = keepNodeNameInt == 1
-	settings.SyncTraffic = syncTrafficInt == 1
-	settings.EnableProbeBinding = enableProbeBindingInt == 1
 	settings.CustomRulesEnabled = customRulesEnabledInt == 1
 	settings.EnableProxyProvider = enableProxyProviderInt == 1
 	settings.AppendSubInfo = appendSubInfoInt == 1
@@ -3495,16 +3074,6 @@ func (r *TrafficRepository) UpsertUserSettings(ctx context.Context, settings Use
 	keepNodeNameInt := 1 // default to true
 	if !settings.KeepNodeName {
 		keepNodeNameInt = 0
-	}
-
-	syncTrafficInt := 0
-	if settings.SyncTraffic {
-		syncTrafficInt = 1
-	}
-
-	enableProbeBindingInt := 0
-	if settings.EnableProbeBinding {
-		enableProbeBindingInt = 1
 	}
 
 	customRulesEnabledInt := 0
@@ -3561,16 +3130,14 @@ func (r *TrafficRepository) UpsertUserSettings(ctx context.Context, settings Use
 	}
 
 	const stmt = `
-		INSERT INTO user_settings (username, force_sync_external, match_rule, sync_scope, keep_node_name, cache_expire_minutes, sync_traffic, enable_probe_binding, custom_rules_enabled, template_version, enable_proxy_provider, node_order, node_name_filter, append_sub_info, default_template_filename, default_surge_template_filename, default_loon_template_filename, default_qx_template_filename, default_singbox_template_filename, debug_enabled, debug_log_path, debug_started_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+		INSERT INTO user_settings (username, force_sync_external, match_rule, sync_scope, keep_node_name, cache_expire_minutes, custom_rules_enabled, template_version, enable_proxy_provider, node_order, node_name_filter, append_sub_info, default_template_filename, default_surge_template_filename, default_loon_template_filename, default_qx_template_filename, default_singbox_template_filename, debug_enabled, debug_log_path, debug_started_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
 		ON CONFLICT(username) DO UPDATE SET
 			force_sync_external = excluded.force_sync_external,
 			match_rule = excluded.match_rule,
 			sync_scope = excluded.sync_scope,
 			keep_node_name = excluded.keep_node_name,
 			cache_expire_minutes = excluded.cache_expire_minutes,
-			sync_traffic = excluded.sync_traffic,
-			enable_probe_binding = excluded.enable_probe_binding,
 			custom_rules_enabled = excluded.custom_rules_enabled,
 			template_version = excluded.template_version,
 			enable_proxy_provider = excluded.enable_proxy_provider,
@@ -3588,7 +3155,7 @@ func (r *TrafficRepository) UpsertUserSettings(ctx context.Context, settings Use
 			updated_at = CURRENT_TIMESTAMP
 	`
 
-	if _, err := r.db.ExecContext(ctx, stmt, username, forceSyncInt, matchRule, syncScope, keepNodeNameInt, cacheExpireMinutes, syncTrafficInt, enableProbeBindingInt, customRulesEnabledInt, templateVersion, enableProxyProviderInt, nodeOrderJSON, nodeNameFilter, appendSubInfoInt, settings.DefaultTemplateFilename, settings.DefaultSurgeTemplateFilename, settings.DefaultLoonTemplateFilename, settings.DefaultQXTemplateFilename, settings.DefaultSingboxTemplateFilename, debugEnabledInt, settings.DebugLogPath, settings.DebugStartedAt); err != nil {
+	if _, err := r.db.ExecContext(ctx, stmt, username, forceSyncInt, matchRule, syncScope, keepNodeNameInt, cacheExpireMinutes, customRulesEnabledInt, templateVersion, enableProxyProviderInt, nodeOrderJSON, nodeNameFilter, appendSubInfoInt, settings.DefaultTemplateFilename, settings.DefaultSurgeTemplateFilename, settings.DefaultLoonTemplateFilename, settings.DefaultQXTemplateFilename, settings.DefaultSingboxTemplateFilename, debugEnabledInt, settings.DebugLogPath, settings.DebugStartedAt); err != nil {
 		return fmt.Errorf("upsert user settings: %w", err)
 	}
 
@@ -4131,22 +3698,6 @@ func (r *TrafficRepository) ListEnabledCustomRules(ctx context.Context, ruleType
 	}
 
 	return rules, nil
-}
-
-// IsSyncTrafficEnabled checks if sync_traffic is enabled in any user_settings (system-level setting).
-func (r *TrafficRepository) IsSyncTrafficEnabled(ctx context.Context) (bool, error) {
-	if r == nil || r.db == nil {
-		return false, errors.New("traffic repository not initialized")
-	}
-
-	const query = `SELECT COUNT(*) FROM user_settings WHERE sync_traffic = 1 LIMIT 1`
-	var count int
-	err := r.db.QueryRowContext(ctx, query).Scan(&count)
-	if err != nil {
-		return false, fmt.Errorf("check sync traffic setting: %w", err)
-	}
-
-	return count > 0, nil
 }
 
 // ListAllExternalSubscriptions returns all external subscriptions from all users.

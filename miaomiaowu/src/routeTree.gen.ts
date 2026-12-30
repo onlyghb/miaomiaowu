@@ -17,7 +17,6 @@ import { Route as SubscribeFilesRouteImport } from './routes/subscribe-files'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as RulesRouteImport } from './routes/rules'
 import { Route as RuleProvidersRouteImport } from './routes/rule-providers'
-import { Route as ProbeRouteImport } from './routes/probe'
 import { Route as NodesRouteImport } from './routes/nodes'
 import { Route as LogsRouteImport } from './routes/logs'
 import { Route as LoginRouteImport } from './routes/login'
@@ -72,11 +71,6 @@ const RulesRoute = RulesRouteImport.update({
 const RuleProvidersRoute = RuleProvidersRouteImport.update({
   id: '/rule-providers',
   path: '/rule-providers',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ProbeRoute = ProbeRouteImport.update({
-  id: '/probe',
-  path: '/probe',
   getParentRoute: () => rootRouteImport,
 } as any)
 const NodesRoute = NodesRouteImport.update({
@@ -164,7 +158,6 @@ export interface FileRoutesByFullPath {
   '/login': typeof LoginRoute
   '/logs': typeof LogsRoute
   '/nodes': typeof NodesRouteWithChildren
-  '/probe': typeof ProbeRoute
   '/rule-providers': typeof RuleProvidersRoute
   '/rules': typeof RulesRoute
   '/settings': typeof SettingsRoute
@@ -188,7 +181,6 @@ export interface FileRoutesByTo {
   '/generator': typeof GeneratorRoute
   '/login': typeof LoginRoute
   '/logs': typeof LogsRoute
-  '/probe': typeof ProbeRoute
   '/rule-providers': typeof RuleProvidersRoute
   '/rules': typeof RulesRoute
   '/settings': typeof SettingsRoute
@@ -212,7 +204,6 @@ export interface FileRoutesById {
   '/login': typeof LoginRoute
   '/logs': typeof LogsRoute
   '/nodes': typeof NodesRouteWithChildren
-  '/probe': typeof ProbeRoute
   '/rule-providers': typeof RuleProvidersRoute
   '/rules': typeof RulesRoute
   '/settings': typeof SettingsRoute
@@ -240,7 +231,6 @@ export interface FileRouteTypes {
     | '/login'
     | '/logs'
     | '/nodes'
-    | '/probe'
     | '/rule-providers'
     | '/rules'
     | '/settings'
@@ -264,7 +254,6 @@ export interface FileRouteTypes {
     | '/generator'
     | '/login'
     | '/logs'
-    | '/probe'
     | '/rule-providers'
     | '/rules'
     | '/settings'
@@ -287,7 +276,6 @@ export interface FileRouteTypes {
     | '/login'
     | '/logs'
     | '/nodes'
-    | '/probe'
     | '/rule-providers'
     | '/rules'
     | '/settings'
@@ -314,7 +302,6 @@ export interface RootRouteChildren {
   LoginRoute: typeof LoginRoute
   LogsRoute: typeof LogsRoute
   NodesRoute: typeof NodesRouteWithChildren
-  ProbeRoute: typeof ProbeRoute
   RuleProvidersRoute: typeof RuleProvidersRoute
   RulesRoute: typeof RulesRoute
   SettingsRoute: typeof SettingsRoute
@@ -382,13 +369,6 @@ declare module '@tanstack/react-router' {
       path: '/rule-providers'
       fullPath: '/rule-providers'
       preLoaderRoute: typeof RuleProvidersRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/probe': {
-      id: '/probe'
-      path: '/probe'
-      fullPath: '/probe'
-      preLoaderRoute: typeof ProbeRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/nodes': {
@@ -568,7 +548,6 @@ const rootRouteChildren: RootRouteChildren = {
   LoginRoute: LoginRoute,
   LogsRoute: LogsRoute,
   NodesRoute: NodesRouteWithChildren,
-  ProbeRoute: ProbeRoute,
   RuleProvidersRoute: RuleProvidersRoute,
   RulesRoute: RulesRoute,
   SettingsRoute: SettingsRoute,

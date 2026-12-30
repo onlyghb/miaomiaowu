@@ -420,34 +420,10 @@ func syncSingleExternalSubscriptionWithSelection(ctx context.Context, client *ht
 		return 0, sub, nil, fmt.Errorf("unexpected status code: %d", resp.StatusCode)
 	}
 
-	// Parse subscription-userinfo header if sync_traffic is enabled
-	if settings.SyncTraffic {
-		userInfo := resp.Header.Get("subscription-userinfo")
-		if userInfo != "" {
-			logger.Info("[外部订阅同步] 发现流量信息头，开始解析...")
-			parseAndUpdateTrafficInfo(ctx, repo, &sub, userInfo)
-		} else if !strings.Contains(strings.ToLower(userAgent), "clash") {
-			// 如果使用的不是 clash UA 且没有获取到流量信息，尝试用 clash-meta UA 再请求一次
-			logger.Info("[外部订阅同步] 未获取到流量信息，尝试使用 clash-meta UA 获取", "name", sub.Name)
-			clashMetaUA := "clash-meta/2.4.0"
-			trafficReq, err := http.NewRequestWithContext(ctx, http.MethodGet, sub.URL, nil)
-			if err == nil {
-				trafficReq.Header.Set("User-Agent", clashMetaUA)
-				trafficResp, err := client.Do(trafficReq)
-				if err == nil {
-					defer trafficResp.Body.Close()
-					if trafficResp.StatusCode == http.StatusOK {
-						trafficUserInfo := trafficResp.Header.Get("subscription-userinfo")
-						if trafficUserInfo != "" {
-							logger.Info("[外部订阅同步] clash-meta UA 获取流量信息成功", "name", sub.Name)
-							parseAndUpdateTrafficInfo(ctx, repo, &sub, trafficUserInfo)
-						}
-					}
-				} else {
-					logger.Info("[外部订阅同步] clash-meta UA 请求失败", "error", err)
-				}
-			}
-		}
+	// Parse subscription-userinfo header if present
+	if userInfo := resp.Header.Get("subscription-userinfo"); userInfo != "" {
+		logger.Info("[外部订阅同步] 发现流量信息头，开始解析...")
+		parseAndUpdateTrafficInfo(ctx, repo, &sub, userInfo)
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxFetchBodyBytes+1))

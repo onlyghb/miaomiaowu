@@ -91,7 +91,6 @@ type ContextKey string
 const TokenInvalidKey ContextKey = "token_invalid"
 
 type SubscriptionHandler struct {
-	summary  *TrafficSummaryHandler
 	repo     *storage.TrafficRepository
 	baseDir  string
 	fallback string
@@ -110,8 +109,7 @@ func NewSubscriptionHandlerConcrete(repo *storage.TrafficRepository, baseDir str
 		panic("subscription handler requires repository")
 	}
 
-	summary := NewTrafficSummaryHandler(repo)
-	return newSubscriptionHandler(summary, repo, baseDir, subscriptionDefaultType)
+	return newSubscriptionHandler(repo, baseDir, subscriptionDefaultType)
 }
 
 // NewSubscriptionEndpoint returns a handler that serves subscription files, allowing either session tokens or user tokens via query parameter.
@@ -123,18 +121,11 @@ func NewSubscriptionEndpoint(tokens *auth.TokenStore, repo *storage.TrafficRepos
 		panic("subscription endpoint requires repository")
 	}
 
-	inner := newSubscriptionHandler(nil, repo, baseDir, subscriptionDefaultType)
+	inner := newSubscriptionHandler(repo, baseDir, subscriptionDefaultType)
 	return &subscriptionEndpoint{tokens: tokens, repo: repo, inner: inner}
 }
 
-func newSubscriptionHandler(summary *TrafficSummaryHandler, repo *storage.TrafficRepository, baseDir, fallback string) *SubscriptionHandler {
-	if summary == nil {
-		if repo == nil {
-			panic("subscription handler requires repository")
-		}
-		summary = NewTrafficSummaryHandler(repo)
-	}
-
+func newSubscriptionHandler(repo *storage.TrafficRepository, baseDir, fallback string) *SubscriptionHandler {
 	if repo == nil {
 		panic("subscription handler requires repository")
 	}
@@ -148,7 +139,7 @@ func newSubscriptionHandler(summary *TrafficSummaryHandler, repo *storage.Traffi
 		fallback = subscriptionDefaultType
 	}
 
-	return &SubscriptionHandler{summary: summary, repo: repo, baseDir: cleanedBase, fallback: fallback}
+	return &SubscriptionHandler{repo: repo, baseDir: cleanedBase, fallback: fallback}
 }
 
 func (s *subscriptionEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -559,15 +550,6 @@ func (h *SubscriptionHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 	}
 	logger.Info("[⏱️ 耗时监测] 外部订阅同步完成", "step", "external_sync", "duration_ms", time.Since(stepStart).Milliseconds())
 
-	// 流量信息收集
-	stepStart = time.Now()
-	// 在转换订阅格式之前，先收集探针服务器和外部订阅流量信息
-	// 这样可以确保无论订阅被转换成什么格式，都能正确收集信息
-	externalTrafficLimit, externalTrafficUsed := int64(0), int64(0)
-	usesProbeNodes := false                  // 是否使用了探针节点
-	probeBindingEnabled := false             // 是否开启了探针服务器绑定
-	var usedProbeServers map[string]struct{} // 订阅文件中使用的探针服务器列表
-
 	// 读取系统配置，判断是否启用订阅响应头流量信息
 	enableSubTrafficHeader := true
 	subscriptionOutputFormat := "yaml"
@@ -577,112 +559,6 @@ func (h *SubscriptionHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 			subscriptionOutputFormat = sysConfig.SubscriptionOutputFormat
 		}
 	}
-
-	if enableSubTrafficHeader && username != "" && h.repo != nil {
-		settings, err := h.repo.GetUserSettings(r.Context(), username)
-		if err == nil {
-			probeBindingEnabled = settings.EnableProbeBinding
-
-			// 如果开启了探针绑定或流量同步，需要解析 YAML 获取节点信息
-			if probeBindingEnabled || settings.SyncTraffic {
-				// 解析 YAML 文件，获取其中使用的节点名称
-				var yamlConfig map[string]any
-				if err := yaml.Unmarshal(data, &yamlConfig); err == nil {
-					if proxies, ok := yamlConfig["proxies"].([]any); ok {
-						logger.Info("[Subscription] 找到订阅YAML中的代理节点", "count", len(proxies))
-						// 收集所有节点名称
-						usedNodeNames := make(map[string]bool)
-						for _, proxy := range proxies {
-							if proxyMap, ok := proxy.(map[string]any); ok {
-								if name, ok := proxyMap["name"].(string); ok && name != "" {
-									usedNodeNames[name] = true
-								}
-							}
-						}
-
-						// 如果有节点名称，从数据库查询这些节点
-						if len(usedNodeNames) > 0 {
-							logger.Info("[Subscription] 查询数据库中的节点", "count", len(usedNodeNames))
-							nodes, err := h.repo.ListNodes(r.Context(), username)
-							if err == nil {
-								// 收集使用到的外部订阅URL（通过 RawURL 识别）
-								usedExternalSubURLs := make(map[string]bool)
-
-								for _, node := range nodes {
-									// 检查节点是否在订阅文件中
-									if usedNodeNames[node.NodeName] {
-										// 检测是否为探针节点（有绑定探针服务器）
-										if probeBindingEnabled && node.ProbeServer != "" {
-											usesProbeNodes = true
-											// 收集订阅文件中使用的探针服务器
-											if usedProbeServers == nil {
-												usedProbeServers = make(map[string]struct{})
-											}
-											usedProbeServers[node.ProbeServer] = struct{}{}
-											logger.Info("[Subscription] 检测到探针节点绑定服务器", "node_name", node.NodeName, "probe_server", node.ProbeServer)
-										}
-
-										// 如果开启了流量同步，通过 RawURL 收集外部订阅节点
-										if settings.SyncTraffic && node.RawURL != "" {
-											usedExternalSubURLs[node.RawURL] = true
-										}
-									}
-								}
-
-								// 如果开启了流量同步且有使用到外部订阅的节点，汇总这些订阅的流量
-								if settings.SyncTraffic && len(usedExternalSubURLs) > 0 {
-									logger.Info("[Subscription] 用户启用流量同步，找到使用中的外部订阅", "user", username, "count", len(usedExternalSubURLs))
-									externalSubs, err := h.repo.ListExternalSubscriptions(r.Context(), username)
-									if err == nil {
-										now := time.Now()
-										for _, sub := range externalSubs {
-											// 只汇总使用到的外部订阅（通过URL匹配）
-											if usedExternalSubURLs[sub.URL] {
-												// 如果有过期时间且已过期，则跳过
-												// 如果过期时间为空，表示长期订阅，不跳过
-												if sub.Expire != nil && sub.Expire.Before(now) {
-													logger.Info("[Subscription] 跳过已过期的外部订阅", "name", sub.Name, "expire", sub.Expire.Format("2006-01-02 15:04:05"))
-													continue
-												}
-												// 如果流量模式为 "none"，跳过此订阅
-												if sub.TrafficMode == "none" {
-													logger.Info("[Subscription] 跳过不统计外部订阅", "name", sub.Name)
-													continue
-												}
-												if sub.Expire == nil {
-													logger.Info("[Subscription] 添加长期外部订阅流量", "name", sub.Name, "upload", sub.Upload, "download", sub.Download, "total", sub.Total, "mode", sub.TrafficMode)
-												} else {
-													logger.Info("[Subscription] 添加外部订阅流量", "name", sub.Name, "upload", sub.Upload, "download", sub.Download, "total", sub.Total, "mode", sub.TrafficMode, "expire", sub.Expire.Format("2006-01-02 15:04:05"))
-												}
-												externalTrafficLimit += sub.Total
-												// 根据 TrafficMode 计算已用流量
-												switch sub.TrafficMode {
-												case "download":
-													externalTrafficUsed += sub.Download
-												case "upload":
-													externalTrafficUsed += sub.Upload
-												default: // "both" 或空
-													externalTrafficUsed += sub.Upload + sub.Download
-												}
-											}
-										}
-										logger.Info("[Subscription] 外部订阅流量汇总", "limit_bytes", externalTrafficLimit, "limit_gb", float64(externalTrafficLimit)/(1024*1024*1024), "used_bytes", externalTrafficUsed, "used_gb", float64(externalTrafficUsed)/(1024*1024*1024))
-									} else {
-										logger.Info("[Subscription] 获取外部订阅列表失败", "error", err)
-									}
-								} else if settings.SyncTraffic {
-									logger.Info("[Subscription] 用户启用流量同步但未找到使用中的外部订阅节点", "user", username)
-								}
-							} else {
-								logger.Info("[Subscription] 获取节点列表失败", "error", err)
-							}
-						}
-					}
-				}
-			}
-		}
-	}
-	logger.Info("[⏱️ 耗时监测] 流量信息收集完成", "step", "traffic_info", "duration_ms", time.Since(stepStart).Milliseconds())
 
 	// 节点排序
 	stepStart = time.Now()
@@ -808,16 +684,8 @@ func (h *SubscriptionHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 		if sysConfig, cfgErr := h.repo.GetSystemConfig(r.Context()); cfgErr == nil &&
 			sysConfig.EnableSubInfoNodes && sysConfig.SubInfoV2RayOnly {
 			var remainingTraffic int64
-			if enableSubTrafficHeader {
-				if tl, _, tu, terr := h.summary.fetchTotals(r.Context(), username, usedProbeServers); terr == nil {
-					if !probeBindingEnabled || usesProbeNodes {
-						remainingTraffic = (tl + externalTrafficLimit) - (tu + externalTrafficUsed)
-					} else {
-						remainingTraffic = externalTrafficLimit - externalTrafficUsed
-					}
-				}
-			} else {
-				remainingTraffic = externalTrafficLimit - externalTrafficUsed
+			if hasSubscribeFile && subscribeFile.TrafficLimit != nil {
+				remainingTraffic = int64(*subscribeFile.TrafficLimit * 1024 * 1024 * 1024)
 			}
 			var expireAt *time.Time
 			if hasSubscribeFile {
@@ -881,18 +749,6 @@ func (h *SubscriptionHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 	}
 	logger.Info("[⏱️ 耗时监测] 格式转换完成", "step", "format_convert", "duration_ms", time.Since(stepStart).Milliseconds(), "client_type", clientType)
 
-	// 流量统计获取
-	stepStart = time.Now()
-	var totalLimit, totalUsed int64
-	hasTrafficInfo := false
-	if enableSubTrafficHeader {
-		// 尝试获取流量信息，如果探针报错则跳过流量统计，不影响订阅输出
-		// 如果开启了探针绑定，只统计订阅文件中使用的节点绑定的探针服务器流量
-		totalLimit, _, totalUsed, err = h.summary.fetchTotals(r.Context(), username, usedProbeServers)
-		hasTrafficInfo = err == nil
-	}
-	logger.Info("[⏱️ 耗时监测] 流量统计获取完成", "step", "traffic_fetch", "duration_ms", time.Since(stepStart).Milliseconds())
-
 	// YAML 重排序
 	stepStart = time.Now()
 	// 对于 YAML 格式的数据，重新排序以将 rule-providers 放在最后
@@ -925,13 +781,8 @@ func (h *SubscriptionHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 								if cfgErr == nil && sysConfig.EnableSubInfoNodes && !sysConfig.SubInfoV2RayOnly {
 									// 计算剩余流量
 									var remainingTraffic int64
-									if hasTrafficInfo || externalTrafficLimit > 0 {
-										includeProbeTraffic := !probeBindingEnabled || usesProbeNodes
-										if includeProbeTraffic && hasTrafficInfo {
-											remainingTraffic = (totalLimit + externalTrafficLimit) - (totalUsed + externalTrafficUsed)
-										} else {
-											remainingTraffic = externalTrafficLimit - externalTrafficUsed
-										}
+									if hasSubscribeFile && subscribeFile.TrafficLimit != nil {
+										remainingTraffic = int64(*subscribeFile.TrafficLimit * 1024 * 1024 * 1024)
 									}
 									// 获取过期时间
 									var expireAt *time.Time
@@ -1045,54 +896,13 @@ func (h *SubscriptionHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 	}
 
 	w.Header().Set("Content-Type", contentType)
-	// 只有在启用了订阅流量响应头且有流量信息时才添加 subscription-userinfo 头
-	if enableSubTrafficHeader && (hasTrafficInfo || externalTrafficLimit > 0) {
-		var finalLimit, finalUsed int64
-
-		if hasSubscribeFile && subscribeFile.StatsServerIDs != "" {
-			// 订阅文件配置了统计服务器，按 server_id 过滤探针流量（优先级最高）
-			idList := strings.Split(subscribeFile.StatsServerIDs, ",")
-			statsLimit, _, statsUsed, statsErr := h.summary.fetchTotalsByServerIDs(r.Context(), idList)
-			if statsErr == nil {
-				if subscribeFile.TrafficLimit != nil {
-					finalLimit = int64(*subscribeFile.TrafficLimit*1024*1024*1024) + externalTrafficLimit
-				} else {
-					finalLimit = statsLimit + externalTrafficLimit
-				}
-				finalUsed = statsUsed + externalTrafficUsed
-			} else {
-				finalLimit = externalTrafficLimit
-				finalUsed = externalTrafficUsed
-			}
-		} else if hasSubscribeFile && subscribeFile.TrafficLimit != nil {
-			// 仅配置了总流量上限，已用流量走原有逻辑
-			includeProbeTraffic := !probeBindingEnabled || usesProbeNodes
-			finalLimit = int64(*subscribeFile.TrafficLimit*1024*1024*1024) + externalTrafficLimit
-			if includeProbeTraffic && hasTrafficInfo {
-				finalUsed = totalUsed + externalTrafficUsed
-			} else {
-				finalUsed = externalTrafficUsed
-			}
-		} else {
-			// 原有逻辑
-			includeProbeTraffic := !probeBindingEnabled || usesProbeNodes
-			if includeProbeTraffic && hasTrafficInfo {
-				finalLimit = totalLimit + externalTrafficLimit
-				finalUsed = totalUsed + externalTrafficUsed
-			} else {
-				finalLimit = externalTrafficLimit
-				finalUsed = externalTrafficUsed
-			}
+	// 只有在启用了订阅流量响应头且订阅文件配置了流量上限或到期时间时才添加 subscription-userinfo 头
+	if enableSubTrafficHeader && hasSubscribeFile && (subscribeFile.TrafficLimit != nil || subscribeFile.ExpireAt != nil) {
+		var finalLimit int64
+		if subscribeFile.TrafficLimit != nil {
+			finalLimit = int64(*subscribeFile.TrafficLimit * 1024 * 1024 * 1024)
 		}
-
-		logger.Info("[Subscription] 外部订阅流量", "limit_bytes", externalTrafficLimit, "limit_gb", float64(externalTrafficLimit)/(1024*1024*1024), "used_bytes", externalTrafficUsed, "used_gb", float64(externalTrafficUsed)/(1024*1024*1024))
-		logger.Info("[Subscription] 总流量", "limit_bytes", finalLimit, "limit_gb", float64(finalLimit)/(1024*1024*1024), "used_bytes", finalUsed, "used_gb", float64(finalUsed)/(1024*1024*1024))
-
-		var expireAt *time.Time
-		if hasSubscribeFile {
-			expireAt = subscribeFile.ExpireAt
-		}
-		headerValue := buildSubscriptionHeader(finalLimit, finalUsed, expireAt)
+		headerValue := buildSubscriptionHeader(finalLimit, 0, subscribeFile.ExpireAt)
 		w.Header().Set("subscription-userinfo", headerValue)
 		logger.Info("[Subscription] 设置订阅用户信息头", "header", headerValue)
 	}

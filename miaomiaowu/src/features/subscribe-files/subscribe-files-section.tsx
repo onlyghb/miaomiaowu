@@ -6,7 +6,6 @@ import {
   isPast,
   isToday,
 } from 'date-fns'
-import { useQueryClient } from '@tanstack/react-query'
 import {
   Calendar as CalendarIcon,
   Check,
@@ -24,10 +23,8 @@ import {
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
 import {
-  SUBSCRIPTION_QUERY_KEYS,
   type CustomRuleItem,
   type OverrideScriptItem,
-  type ProbeServerItem,
   type V3TemplateListItem,
 } from '@/hooks/use-subscription-queries'
 import { Badge } from '@/components/ui/badge'
@@ -47,7 +44,6 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover'
-import { Progress } from '@/components/ui/progress'
 import {
   Tooltip,
   TooltipContent,
@@ -64,10 +60,7 @@ interface SubscribeFilesSectionProps {
   isV3Mode: boolean
   v3Templates: V3TemplateListItem[]
   allNodeTags: string[]
-  probeServers: ProbeServerItem[]
   dateFormatter: Intl.DateTimeFormat
-  subscribeTrafficMap: Map<number, { limit_gb: number; used_gb: number }>
-  probeTotal?: { limit_gb: number; used_gb: number }
   enabledCustomRules: CustomRuleItem[]
   enabledOverrideScripts: OverrideScriptItem[]
   overridePopoverFileId: number | null
@@ -122,10 +115,7 @@ export function SubscribeFilesSection({
   isV3Mode,
   v3Templates,
   allNodeTags,
-  probeServers,
   dateFormatter,
-  subscribeTrafficMap,
-  probeTotal,
   enabledCustomRules,
   enabledOverrideScripts,
   overridePopoverFileId,
@@ -162,7 +152,6 @@ export function SubscribeFilesSection({
   onNavigateGenerator,
   onNavigateNodes,
 }: SubscribeFilesSectionProps) {
-  const queryClient = useQueryClient()
   const [deletingFile, setDeletingFile] = useState<SubscribeFile | null>(null)
 
   const updateMetadataMutation = {
@@ -1286,75 +1275,25 @@ export function SubscribeFilesSection({
                   {
                     header: '流量',
                     cell: (file) => {
-                      const traffic = subscribeTrafficMap.get(file.id)
-                      const isCustom =
-                        file.traffic_limit != null || !!file.stats_server_ids
-                      const displayTraffic =
-                        traffic ||
-                        (probeTotal && probeTotal.limit_gb > 0
-                          ? probeTotal
-                          : null)
-
-                      const progressBar = (() => {
-                        if (!displayTraffic || displayTraffic.limit_gb === 0) {
-                          return (
-                            <span className='text-muted-foreground text-xs'>
-                              未配置探针
-                            </span>
-                          )
-                        }
-                        const percentage = Math.min(
-                          (displayTraffic.used_gb / displayTraffic.limit_gb) *
-                            100,
-                          100
-                        )
-                        const remainingGB = Math.max(
-                          displayTraffic.limit_gb - displayTraffic.used_gb,
-                          0
-                        )
-                        return (
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <div className='w-20 cursor-pointer space-y-1'>
-                                <Progress value={percentage} className='h-2' />
-                                <div className='text-muted-foreground text-center text-xs'>
-                                  {percentage.toFixed(0)}%
-                                  {!isCustom && ' (默认)'}
-                                </div>
-                              </div>
-                            </TooltipTrigger>
-                            <TooltipContent className='space-y-1'>
-                              <div className='text-xs'>
-                                <span className='font-medium'>已用: </span>
-                                {displayTraffic.used_gb.toFixed(2)} GB
-                              </div>
-                              <div className='text-xs'>
-                                <span className='font-medium'>总量: </span>
-                                {displayTraffic.limit_gb.toFixed(2)} GB
-                              </div>
-                              <div className='text-xs'>
-                                <span className='font-medium'>剩余: </span>
-                                {remainingGB.toFixed(2)} GB
-                              </div>
-                              {!isCustom && (
-                                <div className='text-muted-foreground text-xs'>
-                                  点击可设置独立流量
-                                </div>
-                              )}
-                            </TooltipContent>
-                          </Tooltip>
-                        )
-                      })()
-
                       let trafficInputRef: HTMLInputElement | null = null
 
                       return (
                         <Popover>
                           <PopoverTrigger asChild>
-                            <div className='cursor-pointer'>{progressBar}</div>
+                            <div className='cursor-pointer'>
+                              {file.traffic_limit != null ? (
+                                <span className='text-xs font-medium'>
+                                  {file.traffic_limit} GB
+                                </span>
+                              ) : (
+                                <span className='text-muted-foreground text-xs'>
+                                  未限制
+                                </span>
+                              )}
+                            </div>
                           </PopoverTrigger>
                           <PopoverContent
-                            className='w-72 space-y-3'
+                            className='w-64 space-y-3'
                             align='center'
                           >
                             <div className='space-y-1'>
@@ -1365,7 +1304,7 @@ export function SubscribeFilesSection({
                                 type='number'
                                 min='0'
                                 step='0.01'
-                                placeholder='留空则使用探针总流量'
+                                placeholder='留空则不限制'
                                 defaultValue={
                                   file.traffic_limit != null
                                     ? String(file.traffic_limit)
@@ -1377,99 +1316,20 @@ export function SubscribeFilesSection({
                                 className='h-8 text-sm'
                               />
                             </div>
-                            <div className='space-y-1'>
-                              <Label className='text-xs'>统计服务器</Label>
-                              {probeServers.length > 0 ? (
-                                <div className='flex flex-wrap gap-1'>
-                                  {probeServers.map((srv) => {
-                                    const currentIds = file.stats_server_ids
-                                      ? file.stats_server_ids
-                                          .split(',')
-                                          .map((s) => s.trim())
-                                          .filter(Boolean)
-                                      : []
-                                    const isSelected = currentIds.includes(
-                                      srv.server_id
-                                    )
-                                    return (
-                                      <Button
-                                        key={srv.server_id}
-                                        variant={
-                                          isSelected ? 'default' : 'outline'
-                                        }
-                                        size='sm'
-                                        className='h-6 px-2 text-xs'
-                                        onClick={() => {
-                                          const newIds = isSelected
-                                            ? currentIds.filter(
-                                                (id) => id !== srv.server_id
-                                              )
-                                            : [...currentIds, srv.server_id]
-                                          updateMetadataMutation.mutate(
-                                            {
-                                              id: file.id,
-                                              data: {
-                                                name: file.name,
-                                                description: file.description,
-                                                stats_server_ids:
-                                                  newIds.join(','),
-                                                traffic_limit:
-                                                  file.traffic_limit ?? null,
-                                              },
-                                            },
-                                            {
-                                              onSuccess: () => {
-                                                queryClient.invalidateQueries({
-                                                  queryKey: [
-                                                    'subscribe-traffic',
-                                                  ],
-                                                })
-                                              },
-                                            }
-                                          )
-                                        }}
-                                        disabled={
-                                          updateMetadataMutation.isPending
-                                        }
-                                      >
-                                        {srv.name}
-                                      </Button>
-                                    )
-                                  })}
-                                </div>
-                              ) : (
-                                <p className='text-muted-foreground text-xs'>
-                                  未配置探针
-                                </p>
-                              )}
-                            </div>
                             <Button
                               size='sm'
                               className='h-7 w-full text-xs'
                               disabled={updateMetadataMutation.isPending}
                               onClick={() => {
                                 const val = trafficInputRef?.value ?? ''
-                                updateMetadataMutation.mutate(
-                                  {
-                                    id: file.id,
-                                    data: {
-                                      name: file.name,
-                                      description: file.description,
-                                      traffic_limit: val
-                                        ? parseFloat(val)
-                                        : null,
-                                      stats_server_ids: file.stats_server_ids,
-                                    },
+                                updateMetadataMutation.mutate({
+                                  id: file.id,
+                                  data: {
+                                    name: file.name,
+                                    description: file.description,
+                                    traffic_limit: val ? parseFloat(val) : null,
                                   },
-                                  {
-                                    onSuccess: () => {
-                                      queryClient.invalidateQueries({
-                                        queryKey:
-                                          SUBSCRIPTION_QUERY_KEYS.subscribeTraffic,
-                                      })
-                                    },
-                                  }
-                                )
+                                })
                               }}
                             >
                               {updateMetadataMutation.isPending

@@ -101,7 +101,6 @@ const EVENT_LABELS: Record<string, string> = {
   login: '登录',
   ip_ban: 'IP 封禁',
   silent_mode: '静默模式',
-  daily_traffic: '每日流量',
   expiry: '订阅到期',
   node_probe_offline: '节点探测离线',
   node_probe_online: '节点探测恢复',
