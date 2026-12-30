@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -178,21 +179,27 @@ func TestGenerateFromSelectedTagsDropsIncompleteAndFallsBackToPlaceholder(t *tes
 	}
 }
 
-// 模板订阅:同一道闸。用仓库自带的 V3 模板跑一遍。
+// 模板订阅:同一道闸。使用 sing-box (.json) 模板验证。
 func TestGenerateFromTemplateDropsIncompleteAndFallsBackToPlaceholder(t *testing.T) {
-	t.Chdir("../..")
+	t.Chdir(t.TempDir())
+	if err := os.MkdirAll("rule_templates", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join("rule_templates", "test.json"), []byte(sbTestTemplate), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	repo := newProxyCompleteTestRepo(t)
 	h := NewSubscriptionHandlerConcrete(repo, t.TempDir())
-	file := storage.SubscribeFile{Name: "tpl", TemplateFilename: "redirhost__v3.yaml"}
+	file := storage.SubscribeFile{Name: "tpl", TemplateFilename: "test.json"}
 
 	createProxyCompleteTestNode(t, repo, "Broken", `{"server":"5.6.7.8"}`)
 	out, err := h.generateFromTemplate(context.Background(), "admin", file)
 	if err != nil {
 		t.Fatalf("generateFromTemplate: %v", err)
 	}
-	names, _ := parseProxiesAndGroups(t, out)
-	if !reflect.DeepEqual(names, []string{noAvailableNodeName}) {
-		t.Fatalf("全是残缺节点时应只剩占位节点,得到 %v", names)
+	doc := parseSBTestDoc(t, string(out))
+	if sbFind(doc, noAvailableNodeName) == nil || sbFind(doc, "Broken") != nil {
+		t.Fatalf("全是残缺节点时应只剩占位节点:\n%s", out)
 	}
 
 	createProxyCompleteTestNode(t, repo, "HK", `{"name":"HK","type":"ss","server":"1.2.3.4","port":443,"cipher":"aes-128-gcm","password":"a"}`)
@@ -200,9 +207,9 @@ func TestGenerateFromTemplateDropsIncompleteAndFallsBackToPlaceholder(t *testing
 	if err != nil {
 		t.Fatalf("generateFromTemplate: %v", err)
 	}
-	names, _ = parseProxiesAndGroups(t, out)
-	if !reflect.DeepEqual(names, []string{"HK"}) {
-		t.Fatalf("有完整节点时残缺节点不发、也不该有占位节点,得到 %v", names)
+	doc = parseSBTestDoc(t, string(out))
+	if sbFind(doc, "HK") == nil || sbFind(doc, noAvailableNodeName) != nil {
+		t.Fatalf("有完整节点时残缺节点不发、也不该有占位节点:\n%s", out)
 	}
 	if strings.Contains(string(out), "Broken") {
 		t.Fatalf("残缺节点不该出现在任何地方:\n%s", out)

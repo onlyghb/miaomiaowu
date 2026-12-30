@@ -122,7 +122,6 @@ var (
 	ErrTokenNotFound                = errors.New("token not found")
 	ErrUserNotFound                 = errors.New("user not found")
 	ErrUserExists                   = errors.New("user already exists")
-	ErrRuleVersionNotFound          = errors.New("rule version not found")
 	ErrSubscriptionNotFound         = errors.New("subscription link not found")
 	ErrSubscriptionExists           = errors.New("subscription link already exists")
 	ErrNodeNotFound                 = errors.New("node not found")
@@ -288,58 +287,6 @@ type ExternalSubscription struct {
 	AppliedNamePrefix     string     // 已经写在节点名上的展示前缀。保存并完成即时改名后与 NamePrefix 对齐；同步仍用它把旧展示名还原成机场原始名
 	CreatedAt             time.Time
 	UpdatedAt             time.Time
-}
-
-// OverrideScript represents a JavaScript override script.
-type OverrideScript struct {
-	ID        int64
-	Username  string
-	Name      string
-	Hook      string // "post_fetch" | "pre_save_nodes"
-	Content   string
-	Enabled   bool
-	SortOrder int
-	CreatedAt time.Time
-	UpdatedAt time.Time
-}
-
-// CustomRule represents a custom rule for DNS, rules, or rule-providers.
-type CustomRule struct {
-	ID        int64
-	Name      string
-	Type      string // "dns", "rules", "rule-providers"
-	Mode      string // "replace", "prepend"
-	Content   string
-	Enabled   bool
-	CreatedAt time.Time
-	UpdatedAt time.Time
-}
-
-// ProxyProviderConfig represents a proxy-provider configuration for external subscription
-type ProxyProviderConfig struct {
-	ID                        int64
-	Username                  string
-	ExternalSubscriptionID    int64
-	Name                      string // 代理集合名称
-	Type                      string // http/file
-	Interval                  int    // 更新间隔(秒)
-	Proxy                     string // 下载代理
-	SizeLimit                 int    // 文件大小限制
-	Header                    string // JSON: {"User-Agent": [...], "Authorization": [...]}
-	HealthCheckEnabled        bool
-	HealthCheckURL            string
-	HealthCheckInterval       int
-	HealthCheckTimeout        int
-	HealthCheckLazy           bool
-	HealthCheckExpectedStatus int
-	Filter                    string // 正则: 保留匹配的节点
-	ExcludeFilter             string // 正则: 排除匹配的节点
-	ExcludeType               string // 排除的协议类型，逗号分隔
-	GeoIPFilter               string // 地理位置过滤，国家代码如 "HK" 或 "HK,TW"（仅 MMW 模式生效）
-	Override                  string // JSON: 覆写配置
-	ProcessMode               string // 'client'=客户端处理, 'mmw'=妙妙屋处理
-	CreatedAt                 time.Time
-	UpdatedAt                 time.Time
 }
 
 // NewTrafficRepository initializes a new SQLite-backed repository stored at the given path or DSN.
@@ -570,22 +517,6 @@ CREATE INDEX IF NOT EXISTS idx_webauthn_credentials_username ON webauthn_credent
 `
 	if _, err := r.db.Exec(webauthnCredentialsSchema); err != nil {
 		return fmt.Errorf("migrate webauthn credentials: %w", err)
-	}
-
-	const historySchema = `
-CREATE TABLE IF NOT EXISTS rule_versions (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    filename TEXT NOT NULL,
-    version INTEGER NOT NULL,
-    content TEXT NOT NULL,
-    created_by TEXT NOT NULL,
-    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE(filename, version)
-);
-`
-
-	if _, err := r.db.Exec(historySchema); err != nil {
-		return fmt.Errorf("migrate rule_versions: %w", err)
 	}
 
 	const subscriptionSchema = `
@@ -1074,31 +1005,6 @@ WHERE NOT EXISTS (SELECT 1 FROM system_config WHERE id = 1);
 		}
 	}
 
-	const customRulesSchema = `
-CREATE TABLE IF NOT EXISTS custom_rules (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL,
-    type TEXT NOT NULL CHECK (type IN ('dns','rules','rule-providers')),
-    mode TEXT NOT NULL CHECK (mode IN ('replace','prepend','append')),
-    content TEXT NOT NULL,
-    enabled INTEGER NOT NULL DEFAULT 1,
-    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE(name, type)
-);
-CREATE INDEX IF NOT EXISTS idx_custom_rules_type ON custom_rules(type);
-CREATE INDEX IF NOT EXISTS idx_custom_rules_enabled ON custom_rules(enabled);
-`
-
-	if _, err := r.db.Exec(customRulesSchema); err != nil {
-		return fmt.Errorf("migrate custom_rules: %w", err)
-	}
-
-	// Migrate existing custom_rules table to support 'append' mode
-	if err := r.migrateCustomRulesAppendMode(); err != nil {
-		return fmt.Errorf("migrate custom_rules append mode: %w", err)
-	}
-
 	// Add auto_sync_custom_rules column to subscribe_files table
 	if err := r.ensureTableColumn("subscribe_files", "auto_sync_custom_rules", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
@@ -1131,110 +1037,6 @@ CREATE INDEX IF NOT EXISTS idx_custom_rules_enabled ON custom_rules(enabled);
 	// 添加 sort_order 字段，用于自定义排序
 	if err := r.ensureTableColumn("subscribe_files", "sort_order", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
-	}
-
-	// Create custom_rule_applications table for tracking applied content
-	const customRuleApplicationsSchema = `
-CREATE TABLE IF NOT EXISTS custom_rule_applications (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    subscribe_file_id INTEGER NOT NULL,
-    custom_rule_id INTEGER NOT NULL,
-    rule_type TEXT NOT NULL,
-    rule_mode TEXT NOT NULL,
-    applied_content TEXT NOT NULL,
-    content_hash TEXT NOT NULL,
-    applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (subscribe_file_id) REFERENCES subscribe_files(id) ON DELETE CASCADE,
-    FOREIGN KEY (custom_rule_id) REFERENCES custom_rules(id) ON DELETE CASCADE,
-    UNIQUE(subscribe_file_id, custom_rule_id, rule_type)
-);
-CREATE INDEX IF NOT EXISTS idx_custom_rule_applications_file ON custom_rule_applications(subscribe_file_id);
-CREATE INDEX IF NOT EXISTS idx_custom_rule_applications_rule ON custom_rule_applications(custom_rule_id);
-`
-
-	if _, err := r.db.Exec(customRuleApplicationsSchema); err != nil {
-		return fmt.Errorf("migrate custom_rule_applications: %w", err)
-	}
-
-	// Override scripts table
-	const overrideScriptsSchema = `
-CREATE TABLE IF NOT EXISTS override_scripts (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    username TEXT NOT NULL,
-    name TEXT NOT NULL,
-    hook TEXT NOT NULL,
-    content TEXT NOT NULL,
-    enabled INTEGER NOT NULL DEFAULT 1,
-    sort_order INTEGER NOT NULL DEFAULT 0,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
-CREATE INDEX IF NOT EXISTS idx_override_scripts_username ON override_scripts(username);
-CREATE INDEX IF NOT EXISTS idx_override_scripts_hook ON override_scripts(hook);
-`
-	if _, err := r.db.Exec(overrideScriptsSchema); err != nil {
-		return fmt.Errorf("migrate override_scripts: %w", err)
-	}
-
-	// Templates table for ACL4SSR rule configuration
-	const templatesSchema = `
-CREATE TABLE IF NOT EXISTS templates (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL,
-    category TEXT NOT NULL DEFAULT 'clash' CHECK (category IN ('clash','surge')),
-    template_url TEXT NOT NULL DEFAULT '',
-    rule_source TEXT NOT NULL DEFAULT '',
-    use_proxy INTEGER NOT NULL DEFAULT 0,
-    enable_include_all INTEGER NOT NULL DEFAULT 0,
-    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE(name)
-);
-CREATE INDEX IF NOT EXISTS idx_templates_category ON templates(category);
-`
-
-	if _, err := r.db.Exec(templatesSchema); err != nil {
-		return fmt.Errorf("migrate templates: %w", err)
-	}
-
-	// Proxy provider configs table
-	const proxyProviderConfigsSchema = `
-CREATE TABLE IF NOT EXISTS proxy_provider_configs (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    username TEXT NOT NULL,
-    external_subscription_id INTEGER NOT NULL,
-    name TEXT NOT NULL,
-    type TEXT NOT NULL DEFAULT 'http',
-    interval INTEGER DEFAULT 3600,
-    proxy TEXT DEFAULT 'DIRECT',
-    size_limit INTEGER DEFAULT 0,
-    header TEXT,
-    health_check_enabled INTEGER DEFAULT 1,
-    health_check_url TEXT DEFAULT 'https://www.gstatic.com/generate_204',
-    health_check_interval INTEGER DEFAULT 300,
-    health_check_timeout INTEGER DEFAULT 5000,
-    health_check_lazy INTEGER DEFAULT 1,
-    health_check_expected_status INTEGER DEFAULT 204,
-    filter TEXT,
-    exclude_filter TEXT,
-    exclude_type TEXT,
-    geo_ip_filter TEXT,
-    override TEXT,
-    process_mode TEXT DEFAULT 'client',
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (external_subscription_id) REFERENCES external_subscriptions(id) ON DELETE CASCADE
-);
-CREATE INDEX IF NOT EXISTS idx_proxy_provider_configs_username ON proxy_provider_configs(username);
-CREATE INDEX IF NOT EXISTS idx_proxy_provider_configs_external_subscription_id ON proxy_provider_configs(external_subscription_id);
-`
-	if _, err := r.db.Exec(proxyProviderConfigsSchema); err != nil {
-		return fmt.Errorf("migrate proxy_provider_configs: %w", err)
-	}
-
-	// 添加 geo_ip_filter 列（为旧数据库迁移）
-	if err := r.ensureTableColumn("proxy_provider_configs", "geo_ip_filter", "TEXT"); err != nil {
-		return fmt.Errorf("ensure geo_ip_filter column: %w", err)
 	}
 
 	const speedTestResultsSchema = `
@@ -1272,31 +1074,15 @@ CREATE TABLE IF NOT EXISTS speed_testers (
 		return fmt.Errorf("migrate speed_testers: %w", err)
 	}
 
-	// 规则集(clash rule-providers)托管。存库而不落盘,内容随自动备份一起走。详见 rule_providers.go。
-	ruleProvidersSchema := `
-CREATE TABLE IF NOT EXISTS rule_providers (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL UNIQUE,
-    display_name TEXT NOT NULL DEFAULT '',
-    source TEXT NOT NULL DEFAULT 'manual',
-    remote_url TEXT NOT NULL DEFAULT '',
-    refresh_minutes INTEGER NOT NULL DEFAULT 1440,
-    content TEXT NOT NULL DEFAULT '',
-    last_fetch_at TIMESTAMP,
-    last_fetch_error TEXT NOT NULL DEFAULT '',
-    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-`
-	if _, err := r.db.Exec(ruleProvidersSchema); err != nil {
-		return fmt.Errorf("migrate rule_providers: %w", err)
-	}
-
 	if err := r.migrateLogTables(); err != nil {
 		return err
 	}
 
 	if err := r.dropServerProbeSchema(); err != nil {
+		return err
+	}
+
+	if err := r.dropLegacyClashSchema(); err != nil {
 		return err
 	}
 
@@ -1588,6 +1374,27 @@ func (r *TrafficRepository) dropServerProbeSchema() error {
 	return nil
 }
 
+// dropLegacyClashSchema idempotently removes the 9 legacy Clash-specific SQLite tables
+// while preserving users, nodes, subscribe_files, probe, logs, backup, and user_settings tables.
+func (r *TrafficRepository) dropLegacyClashSchema() error {
+	for _, stmt := range []string{
+		`DROP TABLE IF EXISTS custom_rule_applications`,
+		`DROP TABLE IF EXISTS custom_rules`,
+		`DROP TABLE IF EXISTS override_scripts`,
+		`DROP TABLE IF EXISTS proxy_provider_configs`,
+		`DROP TABLE IF EXISTS rule_providers`,
+		`DROP TABLE IF EXISTS rule_template_owners`,
+		`DROP TABLE IF EXISTS rule_template_sources`,
+		`DROP TABLE IF EXISTS rule_versions`,
+		`DROP TABLE IF EXISTS templates`,
+	} {
+		if _, err := r.db.Exec(stmt); err != nil {
+			return fmt.Errorf("drop legacy clash table (%s): %w", stmt, err)
+		}
+	}
+	return nil
+}
+
 func (r *TrafficRepository) dropTableColumnIfExists(table, name string) error {
 	exists, err := r.tableColumnExists(table, name)
 	if err != nil {
@@ -1667,71 +1474,6 @@ func (r *TrafficRepository) migrateTemplateVersionFromBool() error {
 	_, err = r.db.Exec(`UPDATE user_settings SET template_version = CASE WHEN use_new_template_system = 1 THEN 'v2' ELSE 'v1' END WHERE template_version = 'v2'`)
 	if err != nil {
 		return fmt.Errorf("migrate template_version values: %w", err)
-	}
-
-	return nil
-}
-
-func (r *TrafficRepository) migrateCustomRulesAppendMode() error {
-	// Check if table already supports 'append' mode by trying to insert a dummy row
-	// If it fails, we need to recreate the table
-	tx, err := r.db.Begin()
-	if err != nil {
-		return fmt.Errorf("begin transaction: %w", err)
-	}
-	defer tx.Rollback()
-
-	// Check if append mode is already supported
-	_, err = tx.Exec(`INSERT INTO custom_rules (name, type, mode, content) VALUES ('__test_append__', 'rules', 'append', 'test')`)
-	if err == nil {
-		// append mode is supported, clean up test row
-		tx.Exec(`DELETE FROM custom_rules WHERE name = '__test_append__'`)
-		tx.Commit()
-		return nil
-	}
-
-	// Need to migrate - recreate table with new constraint
-	// 1. Rename old table
-	if _, err := tx.Exec(`ALTER TABLE custom_rules RENAME TO custom_rules_old`); err != nil {
-		return fmt.Errorf("rename old table: %w", err)
-	}
-
-	// 2. Create new table with updated constraint
-	const newTableSchema = `
-CREATE TABLE custom_rules (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL,
-    type TEXT NOT NULL CHECK (type IN ('dns','rules','rule-providers')),
-    mode TEXT NOT NULL CHECK (mode IN ('replace','prepend','append')),
-    content TEXT NOT NULL,
-    enabled INTEGER NOT NULL DEFAULT 1,
-    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE(name, type)
-);
-CREATE INDEX IF NOT EXISTS idx_custom_rules_type ON custom_rules(type);
-CREATE INDEX IF NOT EXISTS idx_custom_rules_enabled ON custom_rules(enabled);
-`
-	if _, err := tx.Exec(newTableSchema); err != nil {
-		return fmt.Errorf("create new table: %w", err)
-	}
-
-	// 3. Copy data from old table
-	if _, err := tx.Exec(`
-		INSERT INTO custom_rules (id, name, type, mode, content, enabled, created_at, updated_at)
-		SELECT id, name, type, mode, content, enabled, created_at, updated_at
-		FROM custom_rules_old
-	`); err != nil {
-		return fmt.Errorf("copy data: %w", err)
-	}
-
-	// 4. Drop old table
-	if _, err := tx.Exec(`DROP TABLE custom_rules_old`); err != nil {
-		return fmt.Errorf("drop old table: %w", err)
-	}
-
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit transaction: %w", err)
 	}
 
 	return nil
@@ -2169,109 +1911,6 @@ func (r *TrafficRepository) GetUserCustomShortCode(ctx context.Context, username
 		return "", fmt.Errorf("query user custom short code: %w", err)
 	}
 	return code, nil
-}
-
-// SaveRuleVersion persists a new rule version for the provided filename and returns the new version number.
-func (r *TrafficRepository) SaveRuleVersion(ctx context.Context, filename, content, createdBy string) (int64, error) {
-	if r == nil || r.db == nil {
-		return 0, errors.New("traffic repository not initialized")
-	}
-
-	filename = strings.TrimSpace(filename)
-	createdBy = strings.TrimSpace(createdBy)
-	if filename == "" {
-		return 0, errors.New("filename is required")
-	}
-	if createdBy == "" {
-		return 0, errors.New("createdBy is required")
-	}
-
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, fmt.Errorf("begin tx: %w", err)
-	}
-	defer func() {
-		if err != nil {
-			_ = tx.Rollback()
-		} else {
-			_ = tx.Commit()
-		}
-	}()
-
-	var currentVersion sql.NullInt64
-	if err = tx.QueryRowContext(ctx, `SELECT MAX(version) FROM rule_versions WHERE filename = ?`, filename).Scan(&currentVersion); err != nil {
-		return 0, fmt.Errorf("query max version: %w", err)
-	}
-
-	newVersion := int64(1)
-	if currentVersion.Valid {
-		newVersion = currentVersion.Int64 + 1
-	}
-
-	if _, err = tx.ExecContext(ctx, `INSERT INTO rule_versions (filename, version, content, created_by) VALUES (?, ?, ?, ?)`, filename, newVersion, content, createdBy); err != nil {
-		return 0, fmt.Errorf("insert rule version: %w", err)
-	}
-
-	return newVersion, nil
-}
-
-// ListRuleVersions returns the most recent rule versions for a file.
-func (r *TrafficRepository) ListRuleVersions(ctx context.Context, filename string, limit int) ([]RuleVersion, error) {
-	if r == nil || r.db == nil {
-		return nil, errors.New("traffic repository not initialized")
-	}
-
-	filename = strings.TrimSpace(filename)
-	if filename == "" {
-		return nil, errors.New("filename is required")
-	}
-
-	if limit <= 0 {
-		limit = 10
-	}
-
-	rows, err := r.db.QueryContext(ctx, `SELECT version, content, created_by, created_at FROM rule_versions WHERE filename = ? ORDER BY version DESC LIMIT ?`, filename, limit)
-	if err != nil {
-		return nil, fmt.Errorf("query rule versions: %w", err)
-	}
-	defer rows.Close()
-
-	var versions []RuleVersion
-	for rows.Next() {
-		var rv RuleVersion
-		rv.Filename = filename
-		if err := rows.Scan(&rv.Version, &rv.Content, &rv.CreatedBy, &rv.CreatedAt); err != nil {
-			return nil, fmt.Errorf("scan rule version: %w", err)
-		}
-		versions = append(versions, rv)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate rule versions: %w", err)
-	}
-
-	return versions, nil
-}
-
-// LatestRuleVersion returns the most recent stored version for the provided rule file.
-func (r *TrafficRepository) LatestRuleVersion(ctx context.Context, filename string) (RuleVersion, error) {
-	versions, err := r.ListRuleVersions(ctx, filename, 1)
-	if err != nil {
-		return RuleVersion{}, err
-	}
-	if len(versions) == 0 {
-		return RuleVersion{}, ErrRuleVersionNotFound
-	}
-	return versions[0], nil
-}
-
-// RuleVersion represents an archived version of a YAML rule file.
-type RuleVersion struct {
-	Filename  string
-	Version   int64
-	Content   string
-	CreatedBy string
-	CreatedAt time.Time
 }
 
 // User represents an authenticated account stored in the repository.
@@ -3407,12 +3046,6 @@ func (r *TrafficRepository) DeleteExternalSubscription(ctx context.Context, id i
 		return errors.New("username is required")
 	}
 
-	// 先删除关联的代理集合配置
-	const deleteProvidersStmt = `DELETE FROM proxy_provider_configs WHERE external_subscription_id = ?`
-	if _, err := r.db.ExecContext(ctx, deleteProvidersStmt, id); err != nil {
-		return fmt.Errorf("delete related proxy provider configs: %w", err)
-	}
-
 	const stmt = `DELETE FROM external_subscriptions WHERE id = ? AND username = ?`
 	result, err := r.db.ExecContext(ctx, stmt, id, username)
 	if err != nil {
@@ -3429,275 +3062,6 @@ func (r *TrafficRepository) DeleteExternalSubscription(ctx context.Context, id i
 	}
 
 	return nil
-}
-
-// Custom Rules CRUD operations
-
-var (
-	ErrCustomRuleNotFound = errors.New("custom rule not found")
-)
-
-// ListCustomRules returns all custom rules, optionally filtered by type.
-func (r *TrafficRepository) ListCustomRules(ctx context.Context, ruleType string) ([]CustomRule, error) {
-	if r == nil || r.db == nil {
-		return nil, errors.New("traffic repository not initialized")
-	}
-
-	var query string
-	var args []any
-
-	if ruleType != "" {
-		query = `SELECT id, name, type, mode, content, enabled, created_at, updated_at FROM custom_rules WHERE type = ? ORDER BY created_at DESC`
-		args = append(args, ruleType)
-	} else {
-		query = `SELECT id, name, type, mode, content, enabled, created_at, updated_at FROM custom_rules ORDER BY created_at DESC`
-	}
-
-	rows, err := r.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("list custom rules: %w", err)
-	}
-	defer rows.Close()
-
-	var rules []CustomRule
-	for rows.Next() {
-		var rule CustomRule
-		var enabled int
-		if err := rows.Scan(&rule.ID, &rule.Name, &rule.Type, &rule.Mode, &rule.Content, &enabled, &rule.CreatedAt, &rule.UpdatedAt); err != nil {
-			return nil, fmt.Errorf("scan custom rule: %w", err)
-		}
-		rule.Enabled = enabled != 0
-		rules = append(rules, rule)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate custom rules: %w", err)
-	}
-
-	return rules, nil
-}
-
-// GetCustomRule returns a custom rule by ID.
-func (r *TrafficRepository) GetCustomRule(ctx context.Context, id int64) (*CustomRule, error) {
-	if r == nil || r.db == nil {
-		return nil, errors.New("traffic repository not initialized")
-	}
-
-	if id <= 0 {
-		return nil, errors.New("custom rule id is required")
-	}
-
-	const query = `SELECT id, name, type, mode, content, enabled, created_at, updated_at FROM custom_rules WHERE id = ?`
-
-	var rule CustomRule
-	var enabled int
-	err := r.db.QueryRowContext(ctx, query, id).Scan(&rule.ID, &rule.Name, &rule.Type, &rule.Mode, &rule.Content, &enabled, &rule.CreatedAt, &rule.UpdatedAt)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, ErrCustomRuleNotFound
-		}
-		return nil, fmt.Errorf("get custom rule: %w", err)
-	}
-
-	rule.Enabled = enabled != 0
-	return &rule, nil
-}
-
-// CreateCustomRule creates a new custom rule.
-func (r *TrafficRepository) CreateCustomRule(ctx context.Context, rule *CustomRule) error {
-	if r == nil || r.db == nil {
-		return errors.New("traffic repository not initialized")
-	}
-
-	if rule == nil {
-		return errors.New("custom rule is required")
-	}
-
-	rule.Name = strings.TrimSpace(rule.Name)
-	if rule.Name == "" {
-		return errors.New("custom rule name is required")
-	}
-
-	rule.Type = strings.TrimSpace(rule.Type)
-	if rule.Type != "dns" && rule.Type != "rules" && rule.Type != "rule-providers" {
-		return errors.New("custom rule type must be 'dns', 'rules', or 'rule-providers'")
-	}
-
-	rule.Mode = strings.TrimSpace(rule.Mode)
-	if rule.Type == "dns" {
-		rule.Mode = "replace"
-	} else if rule.Type == "rules" {
-		// rules type supports replace, prepend, and append
-		if rule.Mode != "replace" && rule.Mode != "prepend" && rule.Mode != "append" {
-			return errors.New("custom rule mode must be 'replace', 'prepend', or 'append' for rules type")
-		}
-	} else if rule.Mode != "replace" && rule.Mode != "prepend" {
-		return errors.New("custom rule mode must be 'replace' or 'prepend'")
-	}
-
-	rule.Content = strings.TrimSpace(rule.Content)
-	if rule.Content == "" {
-		return errors.New("custom rule content is required")
-	}
-
-	const stmt = `INSERT INTO custom_rules (name, type, mode, content, enabled, created_at, updated_at) VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
-
-	enabled := 0
-	if rule.Enabled {
-		enabled = 1
-	}
-
-	result, err := r.db.ExecContext(ctx, stmt, rule.Name, rule.Type, rule.Mode, rule.Content, enabled)
-	if err != nil {
-		if strings.Contains(strings.ToLower(err.Error()), "unique") {
-			return errors.New("custom rule with this name and type already exists")
-		}
-		return fmt.Errorf("create custom rule: %w", err)
-	}
-
-	id, err := result.LastInsertId()
-	if err != nil {
-		return fmt.Errorf("get last insert id: %w", err)
-	}
-
-	rule.ID = id
-	return nil
-}
-
-// UpdateCustomRule updates an existing custom rule.
-func (r *TrafficRepository) UpdateCustomRule(ctx context.Context, rule *CustomRule) error {
-	if r == nil || r.db == nil {
-		return errors.New("traffic repository not initialized")
-	}
-
-	if rule == nil {
-		return errors.New("custom rule is required")
-	}
-
-	if rule.ID <= 0 {
-		return errors.New("custom rule id is required")
-	}
-
-	rule.Name = strings.TrimSpace(rule.Name)
-	if rule.Name == "" {
-		return errors.New("custom rule name is required")
-	}
-
-	rule.Type = strings.TrimSpace(rule.Type)
-	if rule.Type != "dns" && rule.Type != "rules" && rule.Type != "rule-providers" {
-		return errors.New("custom rule type must be 'dns', 'rules', or 'rule-providers'")
-	}
-
-	rule.Mode = strings.TrimSpace(rule.Mode)
-	if rule.Type == "dns" {
-		rule.Mode = "replace"
-	} else if rule.Type == "rules" {
-		// rules type supports replace, prepend, and append
-		if rule.Mode != "replace" && rule.Mode != "prepend" && rule.Mode != "append" {
-			return errors.New("custom rule mode must be 'replace', 'prepend', or 'append' for rules type")
-		}
-	} else if rule.Mode != "replace" && rule.Mode != "prepend" {
-		return errors.New("custom rule mode must be 'replace' or 'prepend'")
-	}
-
-	rule.Content = strings.TrimSpace(rule.Content)
-	if rule.Content == "" {
-		return errors.New("custom rule content is required")
-	}
-
-	const stmt = `UPDATE custom_rules SET name = ?, type = ?, mode = ?, content = ?, enabled = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`
-
-	enabled := 0
-	if rule.Enabled {
-		enabled = 1
-	}
-
-	result, err := r.db.ExecContext(ctx, stmt, rule.Name, rule.Type, rule.Mode, rule.Content, enabled, rule.ID)
-	if err != nil {
-		if strings.Contains(strings.ToLower(err.Error()), "unique") {
-			return errors.New("custom rule with this name and type already exists")
-		}
-		return fmt.Errorf("update custom rule: %w", err)
-	}
-
-	rows2, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("get rows affected: %w", err)
-	}
-
-	if rows2 == 0 {
-		return ErrCustomRuleNotFound
-	}
-
-	return nil
-}
-
-// DeleteCustomRule deletes a custom rule by ID.
-func (r *TrafficRepository) DeleteCustomRule(ctx context.Context, id int64) error {
-	if r == nil || r.db == nil {
-		return errors.New("traffic repository not initialized")
-	}
-
-	if id <= 0 {
-		return errors.New("custom rule id is required")
-	}
-
-	const stmt = `DELETE FROM custom_rules WHERE id = ?`
-	result, err := r.db.ExecContext(ctx, stmt, id)
-	if err != nil {
-		return fmt.Errorf("delete custom rule: %w", err)
-	}
-
-	rows3, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("get rows affected: %w", err)
-	}
-
-	if rows3 == 0 {
-		return ErrCustomRuleNotFound
-	}
-
-	return nil
-}
-
-// ListEnabledCustomRules returns all enabled custom rules, optionally filtered by type.
-func (r *TrafficRepository) ListEnabledCustomRules(ctx context.Context, ruleType string) ([]CustomRule, error) {
-	if r == nil || r.db == nil {
-		return nil, errors.New("traffic repository not initialized")
-	}
-
-	var query string
-	var args []any
-
-	if ruleType != "" {
-		query = `SELECT id, name, type, mode, content, enabled, created_at, updated_at FROM custom_rules WHERE type = ? AND enabled = 1 ORDER BY created_at DESC`
-		args = append(args, ruleType)
-	} else {
-		query = `SELECT id, name, type, mode, content, enabled, created_at, updated_at FROM custom_rules WHERE enabled = 1 ORDER BY created_at DESC`
-	}
-
-	rows4, err := r.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("list enabled custom rules: %w", err)
-	}
-	defer rows4.Close()
-
-	var rules []CustomRule
-	for rows4.Next() {
-		var rule CustomRule
-		var enabled int
-		if err := rows4.Scan(&rule.ID, &rule.Name, &rule.Type, &rule.Mode, &rule.Content, &enabled, &rule.CreatedAt, &rule.UpdatedAt); err != nil {
-			return nil, fmt.Errorf("scan custom rule: %w", err)
-		}
-		rule.Enabled = enabled != 0
-		rules = append(rules, rule)
-	}
-
-	if err := rows4.Err(); err != nil {
-		return nil, fmt.Errorf("iterate custom rules: %w", err)
-	}
-
-	return rules, nil
 }
 
 // ListAllExternalSubscriptions returns all external subscriptions from all users.
@@ -3737,254 +3101,6 @@ func (r *TrafficRepository) ListAllExternalSubscriptions(ctx context.Context) ([
 	}
 
 	return subs, nil
-}
-
-// ==================== ProxyProviderConfig CRUD ====================
-
-// CreateProxyProviderConfig creates a new proxy provider config
-func (r *TrafficRepository) CreateProxyProviderConfig(ctx context.Context, config *ProxyProviderConfig) (int64, error) {
-	if r == nil || r.db == nil {
-		return 0, errors.New("traffic repository not initialized")
-	}
-
-	healthCheckEnabled := 0
-	if config.HealthCheckEnabled {
-		healthCheckEnabled = 1
-	}
-	healthCheckLazy := 0
-	if config.HealthCheckLazy {
-		healthCheckLazy = 1
-	}
-
-	result, err := r.db.ExecContext(ctx, `
-		INSERT INTO proxy_provider_configs (
-			username, external_subscription_id, name, type, interval, proxy, size_limit, header,
-			health_check_enabled, health_check_url, health_check_interval, health_check_timeout,
-			health_check_lazy, health_check_expected_status,
-			filter, exclude_filter, exclude_type, geo_ip_filter, override, process_mode
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`,
-		config.Username, config.ExternalSubscriptionID, config.Name, config.Type,
-		config.Interval, config.Proxy, config.SizeLimit, config.Header,
-		healthCheckEnabled, config.HealthCheckURL, config.HealthCheckInterval, config.HealthCheckTimeout,
-		healthCheckLazy, config.HealthCheckExpectedStatus,
-		config.Filter, config.ExcludeFilter, config.ExcludeType, config.GeoIPFilter, config.Override, config.ProcessMode,
-	)
-	if err != nil {
-		return 0, fmt.Errorf("create proxy provider config: %w", err)
-	}
-
-	return result.LastInsertId()
-}
-
-const proxyProviderConfigColumns = `id, username, external_subscription_id, name, type, interval, proxy, size_limit,
-	COALESCE(header, ''), health_check_enabled, health_check_url, health_check_interval,
-	health_check_timeout, health_check_lazy, health_check_expected_status,
-	COALESCE(filter, ''), COALESCE(exclude_filter, ''), COALESCE(exclude_type, ''),
-	COALESCE(geo_ip_filter, ''), COALESCE(override, ''), process_mode, created_at, updated_at`
-
-func scanProxyProviderConfig(scan func(...any) error) (ProxyProviderConfig, error) {
-	var config ProxyProviderConfig
-	var healthCheckEnabled, healthCheckLazy int
-	err := scan(
-		&config.ID, &config.Username, &config.ExternalSubscriptionID, &config.Name, &config.Type,
-		&config.Interval, &config.Proxy, &config.SizeLimit, &config.Header,
-		&healthCheckEnabled, &config.HealthCheckURL, &config.HealthCheckInterval,
-		&config.HealthCheckTimeout, &healthCheckLazy, &config.HealthCheckExpectedStatus,
-		&config.Filter, &config.ExcludeFilter, &config.ExcludeType,
-		&config.GeoIPFilter, &config.Override, &config.ProcessMode, &config.CreatedAt, &config.UpdatedAt,
-	)
-	if err != nil {
-		return config, err
-	}
-
-	config.HealthCheckEnabled = healthCheckEnabled != 0
-	config.HealthCheckLazy = healthCheckLazy != 0
-	return config, nil
-}
-
-func (r *TrafficRepository) listProxyProviderConfigs(ctx context.Context, query string, args ...any) ([]ProxyProviderConfig, error) {
-	if r == nil || r.db == nil {
-		return nil, errors.New("traffic repository not initialized")
-	}
-
-	rows, err := r.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var configs []ProxyProviderConfig
-	for rows.Next() {
-		config, err := scanProxyProviderConfig(rows.Scan)
-		if err != nil {
-			return nil, fmt.Errorf("scan proxy provider config: %w", err)
-		}
-		configs = append(configs, config)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate proxy provider configs: %w", err)
-	}
-
-	return configs, nil
-}
-
-// GetProxyProviderConfig retrieves a proxy provider config by ID
-func (r *TrafficRepository) GetProxyProviderConfig(ctx context.Context, id int64) (*ProxyProviderConfig, error) {
-	if r == nil || r.db == nil {
-		return nil, errors.New("traffic repository not initialized")
-	}
-
-	row := r.db.QueryRowContext(ctx, `SELECT `+proxyProviderConfigColumns+` FROM proxy_provider_configs WHERE id = ?`, id)
-	config, err := scanProxyProviderConfig(row.Scan)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("get proxy provider config: %w", err)
-	}
-
-	return &config, nil
-}
-
-// GetProxyProviderConfigByName retrieves a proxy provider config by name
-func (r *TrafficRepository) GetProxyProviderConfigByName(ctx context.Context, name string) (*ProxyProviderConfig, error) {
-	if r == nil || r.db == nil {
-		return nil, errors.New("traffic repository not initialized")
-	}
-
-	row := r.db.QueryRowContext(ctx, `SELECT `+proxyProviderConfigColumns+` FROM proxy_provider_configs WHERE name = ?`, name)
-	config, err := scanProxyProviderConfig(row.Scan)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("get proxy provider config by name: %w", err)
-	}
-
-	return &config, nil
-}
-
-// ListProxyProviderConfigs returns all proxy provider configs for a user
-func (r *TrafficRepository) ListProxyProviderConfigs(ctx context.Context, username string) ([]ProxyProviderConfig, error) {
-	if r == nil || r.db == nil {
-		return nil, errors.New("traffic repository not initialized")
-	}
-
-	configs, err := r.listProxyProviderConfigs(ctx,
-		`SELECT `+proxyProviderConfigColumns+` FROM proxy_provider_configs WHERE username = ? ORDER BY id ASC`,
-		username,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("list proxy provider configs: %w", err)
-	}
-
-	return configs, nil
-}
-
-// ListProxyProviderConfigsBySubscription returns all proxy provider configs for an external subscription.
-//
-// 必须同时按 username 过滤:外部订阅 ID 是全局自增的,只按 ID 查会让任何登录用户
-// 枚举到别人的代理集合配置(含上游请求头)—— GitHub issue #131 报告的越权读取。
-func (r *TrafficRepository) ListProxyProviderConfigsBySubscription(ctx context.Context, externalSubscriptionID int64, username string) ([]ProxyProviderConfig, error) {
-	if r == nil || r.db == nil {
-		return nil, errors.New("traffic repository not initialized")
-	}
-
-	configs, err := r.listProxyProviderConfigs(ctx,
-		`SELECT `+proxyProviderConfigColumns+` FROM proxy_provider_configs WHERE external_subscription_id = ? AND username = ? ORDER BY id ASC`,
-		externalSubscriptionID, username,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("list proxy provider configs by subscription: %w", err)
-	}
-
-	return configs, nil
-}
-
-// ListMMWProxyProviderConfigs 返回所有妙妙屋模式的代理集合配置
-// 该方法用于定时同步器获取需要自动刷新的代理集合列表
-func (r *TrafficRepository) ListMMWProxyProviderConfigs(ctx context.Context) ([]ProxyProviderConfig, error) {
-	if r == nil || r.db == nil {
-		return nil, errors.New("traffic repository not initialized")
-	}
-
-	configs, err := r.listProxyProviderConfigs(ctx,
-		`SELECT `+proxyProviderConfigColumns+` FROM proxy_provider_configs WHERE process_mode = 'mmw' ORDER BY id ASC`,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("list mmw proxy provider configs: %w", err)
-	}
-
-	return configs, nil
-}
-
-// UpdateProxyProviderConfig updates an existing proxy provider config
-func (r *TrafficRepository) UpdateProxyProviderConfig(ctx context.Context, config *ProxyProviderConfig) error {
-	if r == nil || r.db == nil {
-		return errors.New("traffic repository not initialized")
-	}
-
-	healthCheckEnabled := 0
-	if config.HealthCheckEnabled {
-		healthCheckEnabled = 1
-	}
-	healthCheckLazy := 0
-	if config.HealthCheckLazy {
-		healthCheckLazy = 1
-	}
-
-	result, err := r.db.ExecContext(ctx, `
-		UPDATE proxy_provider_configs SET
-			name = ?, type = ?, interval = ?, proxy = ?, size_limit = ?, header = ?,
-			health_check_enabled = ?, health_check_url = ?, health_check_interval = ?,
-			health_check_timeout = ?, health_check_lazy = ?, health_check_expected_status = ?,
-			filter = ?, exclude_filter = ?, exclude_type = ?, geo_ip_filter = ?, override = ?, process_mode = ?,
-			updated_at = CURRENT_TIMESTAMP
-		WHERE id = ? AND username = ?
-	`,
-		config.Name, config.Type, config.Interval, config.Proxy, config.SizeLimit, config.Header,
-		healthCheckEnabled, config.HealthCheckURL, config.HealthCheckInterval,
-		config.HealthCheckTimeout, healthCheckLazy, config.HealthCheckExpectedStatus,
-		config.Filter, config.ExcludeFilter, config.ExcludeType, config.GeoIPFilter, config.Override, config.ProcessMode,
-		config.ID, config.Username,
-	)
-	if err != nil {
-		return fmt.Errorf("update proxy provider config: %w", err)
-	}
-
-	rowsAffected, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("get rows affected: %w", err)
-	}
-	if rowsAffected == 0 {
-		return errors.New("proxy provider config not found or not owned by user")
-	}
-
-	return nil
-}
-
-// DeleteProxyProviderConfig deletes a proxy provider config
-func (r *TrafficRepository) DeleteProxyProviderConfig(ctx context.Context, id int64, username string) error {
-	if r == nil || r.db == nil {
-		return errors.New("traffic repository not initialized")
-	}
-
-	result, err := r.db.ExecContext(ctx, `DELETE FROM proxy_provider_configs WHERE id = ? AND username = ?`, id, username)
-	if err != nil {
-		return fmt.Errorf("delete proxy provider config: %w", err)
-	}
-
-	rowsAffected, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("get rows affected: %w", err)
-	}
-	if rowsAffected == 0 {
-		return errors.New("proxy provider config not found or not owned by user")
-	}
-
-	return nil
 }
 
 // GetSystemConfig retrieves the global system configuration.
@@ -4239,70 +3355,4 @@ VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	}
 
 	return nil
-}
-
-// --- Override Scripts CRUD ---
-
-func (r *TrafficRepository) ListOverrideScripts(ctx context.Context, username string, hook string) ([]OverrideScript, error) {
-	query := `SELECT id, username, name, hook, content, enabled, sort_order, created_at, updated_at
-		FROM override_scripts WHERE username = ?`
-	args := []any{username}
-
-	if hook != "" {
-		query += " AND hook = ?"
-		args = append(args, hook)
-	}
-	query += " ORDER BY sort_order ASC, id ASC"
-
-	rows, err := r.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var scripts []OverrideScript
-	for rows.Next() {
-		var s OverrideScript
-		if err := rows.Scan(&s.ID, &s.Username, &s.Name, &s.Hook, &s.Content, &s.Enabled, &s.SortOrder, &s.CreatedAt, &s.UpdatedAt); err != nil {
-			return nil, err
-		}
-		scripts = append(scripts, s)
-	}
-	return scripts, rows.Err()
-}
-
-func (r *TrafficRepository) GetOverrideScript(ctx context.Context, id int64, username string) (*OverrideScript, error) {
-	var s OverrideScript
-	err := r.db.QueryRowContext(ctx,
-		`SELECT id, username, name, hook, content, enabled, sort_order, created_at, updated_at
-		FROM override_scripts WHERE id = ? AND username = ?`, id, username).Scan(
-		&s.ID, &s.Username, &s.Name, &s.Hook, &s.Content, &s.Enabled, &s.SortOrder, &s.CreatedAt, &s.UpdatedAt)
-	if err != nil {
-		return nil, err
-	}
-	return &s, nil
-}
-
-func (r *TrafficRepository) CreateOverrideScript(ctx context.Context, s *OverrideScript) (int64, error) {
-	result, err := r.db.ExecContext(ctx,
-		`INSERT INTO override_scripts (username, name, hook, content, enabled, sort_order) VALUES (?, ?, ?, ?, ?, ?)`,
-		s.Username, s.Name, s.Hook, s.Content, s.Enabled, s.SortOrder)
-	if err != nil {
-		return 0, err
-	}
-	return result.LastInsertId()
-}
-
-func (r *TrafficRepository) UpdateOverrideScript(ctx context.Context, s *OverrideScript) error {
-	_, err := r.db.ExecContext(ctx,
-		`UPDATE override_scripts SET name = ?, hook = ?, content = ?, enabled = ?, sort_order = ?, updated_at = CURRENT_TIMESTAMP
-		WHERE id = ? AND username = ?`,
-		s.Name, s.Hook, s.Content, s.Enabled, s.SortOrder, s.ID, s.Username)
-	return err
-}
-
-func (r *TrafficRepository) DeleteOverrideScript(ctx context.Context, id int64, username string) error {
-	_, err := r.db.ExecContext(ctx,
-		`DELETE FROM override_scripts WHERE id = ? AND username = ?`, id, username)
-	return err
 }

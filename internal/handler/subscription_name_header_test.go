@@ -114,14 +114,6 @@ func TestSubscriptionNameHeadersAndAutoFormat(t *testing.T) {
 		return w
 	}
 
-	t.Run("clash", func(t *testing.T) {
-		w := fetch("?t=auto", "clash-verge/v2.2.3")
-		if !strings.Contains(w.Body.String(), "proxy-groups") {
-			t.Errorf("Clash 客户端应拿到 Clash 配置:\n%s", w.Body.String())
-		}
-		assertSubscriptionNameHeaders(t, w, true)
-	})
-
 	t.Run("sing-box", func(t *testing.T) {
 		w := fetch("?t=auto", "SFA/1.12.0 (34; sing-box 1.12.0)")
 		var cfg map[string]json.RawMessage
@@ -136,13 +128,11 @@ func TestSubscriptionNameHeadersAndAutoFormat(t *testing.T) {
 		assertSubscriptionNameHeaders(t, w, true)
 	})
 
-	// Shadowrocket 的订阅加在首页「订阅」里,那里只认节点列表;以前下发整份 .conf,一个节点都识别不到。
-	t.Run("shadowrocket", func(t *testing.T) {
-		for _, query := range []string{"?t=auto", "?t=shadowrocket"} {
-			w := fetch(query, "Shadowrocket/2070 CFNetwork/1410.0.3 Darwin/22.6.0")
-			body := w.Body.String()
-			if !strings.HasPrefix(body, "proxies:\n") || !strings.Contains(body, `"name":"HK"`) || strings.Contains(body, "[General]") {
-				t.Errorf("%s: Shadowrocket 应拿到节点列表,实际:\n%s", query, body)
+	t.Run("v2ray", func(t *testing.T) {
+		for _, query := range []string{"?t=auto", "?t=v2ray"} {
+			w := fetch(query, "v2rayNG/1.8.19")
+			if strings.TrimSpace(w.Body.String()) == "" {
+				t.Errorf("%s: v2ray 应拿到非空订阅内容", query)
 			}
 			assertSubscriptionNameHeaders(t, w, true)
 		}

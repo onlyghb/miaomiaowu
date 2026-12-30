@@ -17,7 +17,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/MMWOrg/mmwX-plugins/proxyparser/substore"
 	"miaomiaowu/internal/storage"
 	"miaomiaowu/internal/validator"
 
@@ -649,8 +648,8 @@ func (h *subscribeFilesHandler) handleUpdate(w http.ResponseWriter, r *http.Requ
 		// 如果旧文件不存在，只更新数据库记录，不报错
 	}
 
-	// 如果绑定了V3模板或标签变化，从模板重新生成订阅文件
-	if (templateJustBound || tagsChanged) && updated.TemplateFilename != "" {
+	// 如果绑定了 sing-box 模板或标签变化，从模板重新生成订阅文件
+	if (templateJustBound || tagsChanged) && isSingboxTemplateFile(updated.TemplateFilename) {
 		go func() {
 			ctx := context.Background()
 			username := auth.UsernameFromContext(r.Context())
@@ -818,17 +817,10 @@ func convertSubscribeFile(file storage.SubscribeFile) subscribeFileDTO {
 	}
 }
 
-func (h *subscribeFilesHandler) convertSubscribeFilesWithVersions(ctx context.Context, files []storage.SubscribeFile) []subscribeFileDTO {
+func (h *subscribeFilesHandler) convertSubscribeFilesWithVersions(_ context.Context, files []storage.SubscribeFile) []subscribeFileDTO {
 	result := make([]subscribeFileDTO, 0, len(files))
 	for _, file := range files {
-		dto := convertSubscribeFile(file)
-
-		// 获取最新版本号
-		if versions, err := h.repo.ListRuleVersions(ctx, file.Filename, 1); err == nil && len(versions) > 0 {
-			dto.LatestVersion = versions[0].Version
-		}
-
-		result = append(result, dto)
+		result = append(result, convertSubscribeFile(file))
 	}
 	return result
 }
@@ -1028,10 +1020,6 @@ func (h *subscribeFilesHandler) handleCreateFromConfig(w http.ResponseWriter, r 
 		return
 	}
 
-	// 同步 MMW 模式代理集合的节点到配置文件
-	// 使用 goroutine 异步执行，不阻塞响应
-	go h.syncMMWProxyProvidersToFile(subscribesDir, filename)
-
 	respondJSON(w, http.StatusCreated, map[string]any{
 		"file": convertSubscribeFile(created),
 	})
@@ -1168,14 +1156,6 @@ func (h *subscribeFilesHandler) handleUpdateContent(w http.ResponseWriter, r *ht
 		return
 	}
 
-	// 保存版本记录
-	version, err := h.repo.SaveRuleVersion(r.Context(), filename, contentToSave, "admin")
-	if err != nil {
-		// 版本保存失败不影响文件保存，只记录错误
-		writeError(w, http.StatusInternalServerError, errors.New("保存版本记录失败"))
-		return
-	}
-
 	// 更新数据库中的updated_at字段
 	subscribeFile.UpdatedAt = time.Now()
 	_, err = h.repo.UpdateSubscribeFile(r.Context(), subscribeFile)
@@ -1186,262 +1166,8 @@ func (h *subscribeFilesHandler) handleUpdateContent(w http.ResponseWriter, r *ht
 	}
 
 	respondJSON(w, http.StatusOK, map[string]any{
-		"status":  "updated",
-		"version": version,
+		"status": "updated",
 	})
-}
-
-// syncMMWProxyProvidersToFile 同步 MMW 模式代理集合的节点到指定文件
-// 保存配置文件后调用，将 proxy-groups 中 use 引用的 MMW 模式代理集合节点直接写入配置
-func (h *subscribeFilesHandler) syncMMWProxyProvidersToFile(subscribeDir, filename string) {
-	SyncMMWProxyProvidersToFile(h.repo, subscribeDir, filename)
-}
-
-// SyncMMWProxyProvidersToFile 同步 MMW 模式代理集合的节点到指定文件（公共版本）
-// 可由 subscription.go 调用，确保获取订阅时包含最新的代理集合节点
-func SyncMMWProxyProvidersToFile(repo *storage.TrafficRepository, subscribeDir, filename string) {
-	filePath := filepath.Join(subscribeDir, filename)
-
-	// 1. 读取刚保存的 YAML 文件
-	content, err := os.ReadFile(filePath)
-	if err != nil {
-		logger.Info("[MMW同步] 读取文件失败", "error", err)
-		return
-	}
-
-	// 2. 解析 YAML
-	var rootNode yaml.Node
-	if err := yaml.Unmarshal(content, &rootNode); err != nil {
-		logger.Info("[MMW同步] 解析YAML失败", "error", err)
-		return
-	}
-
-	// 3. 查找 proxy-groups，收集 use 引用的代理集合名称
-	providerNames := collectUsedProviderNames(&rootNode)
-	if len(providerNames) == 0 {
-		return
-	}
-
-	// 获取现有节点数量用于比较
-	existingNodes := collectExistingProxyNodes(&rootNode)
-	logger.Info("[MMW同步] 文件使用代理集合", "filename", filename, "count", len(providerNames), "providers", providerNames, "existing_nodes", len(existingNodes))
-
-	ctx := context.Background()
-	syncedCount := 0
-
-	// 4. 根据名称查找代理集合配置，筛选 MMW 模式
-	for _, providerName := range providerNames {
-		config, err := repo.GetProxyProviderConfigByName(ctx, providerName)
-		if err != nil {
-			logger.Info("[MMW同步] 查询代理集合配置失败", "provider_name", providerName, "error", err)
-			continue
-		}
-		if config == nil {
-			continue
-		}
-		if config.ProcessMode != "mmw" {
-			continue
-		}
-
-		// 5. 从缓存获取节点数据
-		cache := GetProxyProviderCache()
-		entry, ok := cache.Get(config.ID)
-		if !ok || cache.IsExpired(entry) {
-			// 缓存不存在或过期，尝试刷新
-			sub, err := repo.GetExternalSubscription(ctx, config.ExternalSubscriptionID, config.Username)
-			if err != nil || sub.ID == 0 {
-				logger.Info("[MMW同步] 获取代理集合的外部订阅失败", "provider_name", providerName, "error", err)
-				continue
-			}
-			entry, err = RefreshProxyProviderCache(&sub, config)
-			if err != nil {
-				logger.Info("[MMW同步] 刷新代理集合缓存失败", "provider_name", providerName, "error", err)
-				continue
-			}
-		}
-
-		if len(entry.Nodes) == 0 {
-			logger.Info("[MMW同步] 代理集合没有节点", "provider_name", providerName)
-			continue
-		}
-
-		// 6. 为节点添加前缀（使用名称前缀，即第一个 - 之前的部分）
-		namePrefix := config.Name
-		if idx := strings.Index(config.Name, "-"); idx > 0 {
-			namePrefix = config.Name[:idx]
-		}
-		prefix := fmt.Sprintf("〖%s〗", namePrefix)
-
-		// 复制节点并添加前缀
-		proxiesRaw := make([]any, len(entry.Nodes))
-		nodeNames := make([]string, 0, len(entry.Nodes))
-		for i, node := range entry.Nodes {
-			nodeCopy := copyMap(node.(map[string]any))
-			if name, ok := nodeCopy["name"].(string); ok {
-				newName := prefix + name
-				nodeCopy["name"] = newName
-				nodeNames = append(nodeNames, newName)
-			}
-			proxiesRaw[i] = nodeCopy
-		}
-
-		// 7. 调用已有的同步函数写入节点
-		if err := updateYAMLFileWithProxyProviderNodes(subscribeDir, filename, config.Name, prefix, proxiesRaw, nodeNames); err != nil {
-			logger.Info("[MMW同步] 更新文件失败", "filename", filename, "error", err)
-			continue
-		}
-
-		// 记录同步完成（详细的 old_count/new_count 日志已在 external_sync.go 中输出）
-		logger.Info("[MMW同步] 代理集合同步完成", "provider_name", providerName, "node_count", len(nodeNames))
-
-		syncedCount++
-	}
-
-	if syncedCount > 0 {
-		logger.Info("[MMW同步] 文件同步完成", "filename", filename, "synced_count", syncedCount)
-	}
-}
-
-// collectExistingProxyNodes 从 YAML 中收集现有的 proxies 节点名称
-func collectExistingProxyNodes(rootNode *yaml.Node) []string {
-	nodeNames := make([]string, 0)
-
-	if rootNode.Kind != yaml.DocumentNode || len(rootNode.Content) == 0 {
-		return nodeNames
-	}
-
-	docContent := rootNode.Content[0]
-	if docContent.Kind != yaml.MappingNode {
-		return nodeNames
-	}
-
-	// 查找 proxies 节点
-	var proxiesNode *yaml.Node
-	for i := 0; i < len(docContent.Content)-1; i += 2 {
-		keyNode := docContent.Content[i]
-		valueNode := docContent.Content[i+1]
-		if keyNode.Kind == yaml.ScalarNode && keyNode.Value == "proxies" {
-			proxiesNode = valueNode
-			break
-		}
-	}
-
-	if proxiesNode == nil || proxiesNode.Kind != yaml.SequenceNode {
-		return nodeNames
-	}
-
-	// 遍历 proxies，收集 name 字段
-	for _, proxyNode := range proxiesNode.Content {
-		if proxyNode.Kind != yaml.MappingNode {
-			continue
-		}
-		for i := 0; i < len(proxyNode.Content)-1; i += 2 {
-			keyNode := proxyNode.Content[i]
-			valueNode := proxyNode.Content[i+1]
-			if keyNode.Kind == yaml.ScalarNode && keyNode.Value == "name" && valueNode.Kind == yaml.ScalarNode {
-				nodeNames = append(nodeNames, valueNode.Value)
-				break
-			}
-		}
-	}
-
-	return nodeNames
-}
-
-// collectUsedProviderNames 从 YAML 中收集所有 proxy-groups 的代理集合引用
-// 支持两种模式：
-// 1. 客户端模式：从 use 字段收集 provider 名称
-// 2. 妙妙屋模式：从 proxy-group 的 name 字段收集（MMW模式下 proxy-group 名称与代理集合名称相同）
-func collectUsedProviderNames(rootNode *yaml.Node) []string {
-	providerNames := make([]string, 0)
-	seen := make(map[string]bool)
-
-	if rootNode.Kind != yaml.DocumentNode || len(rootNode.Content) == 0 {
-		return providerNames
-	}
-
-	docContent := rootNode.Content[0]
-	if docContent.Kind != yaml.MappingNode {
-		return providerNames
-	}
-
-	// 查找 proxy-groups 节点
-	var proxyGroupsNode *yaml.Node
-	for i := 0; i < len(docContent.Content)-1; i += 2 {
-		keyNode := docContent.Content[i]
-		valueNode := docContent.Content[i+1]
-		if keyNode.Kind == yaml.ScalarNode && keyNode.Value == "proxy-groups" {
-			proxyGroupsNode = valueNode
-			break
-		}
-	}
-
-	if proxyGroupsNode == nil || proxyGroupsNode.Kind != yaml.SequenceNode {
-		return providerNames
-	}
-
-	// 遍历 proxy-groups
-	for _, groupNode := range proxyGroupsNode.Content {
-		if groupNode.Kind != yaml.MappingNode {
-			continue
-		}
-
-		var groupName string
-		var hasUse bool
-
-		for i := 0; i < len(groupNode.Content)-1; i += 2 {
-			keyNode := groupNode.Content[i]
-			valueNode := groupNode.Content[i+1]
-
-			if keyNode.Kind == yaml.ScalarNode {
-				switch keyNode.Value {
-				case "name":
-					if valueNode.Kind == yaml.ScalarNode {
-						groupName = valueNode.Value
-					}
-				case "use":
-					hasUse = true
-					// 客户端模式：收集 use 字段的值
-					if valueNode.Kind == yaml.SequenceNode {
-						for _, useItem := range valueNode.Content {
-							if useItem.Kind == yaml.ScalarNode && useItem.Value != "" {
-								if !seen[useItem.Value] {
-									seen[useItem.Value] = true
-									providerNames = append(providerNames, useItem.Value)
-								}
-							}
-						}
-					}
-				}
-			}
-		}
-
-		// 妙妙屋模式：如果没有 use 字段，使用 proxy-group 的 name
-		if !hasUse && groupName != "" && !seen[groupName] {
-			seen[groupName] = true
-			providerNames = append(providerNames, groupName)
-		}
-	}
-
-	return providerNames
-}
-
-// copyMap 深拷贝 map
-func copyMap(m map[string]any) map[string]any {
-	result := make(map[string]any)
-	for k, v := range m {
-		switch vv := v.(type) {
-		case map[string]any:
-			result[k] = copyMap(vv)
-		case []any:
-			newSlice := make([]any, len(vv))
-			copy(newSlice, vv)
-			result[k] = newSlice
-		default:
-			result[k] = v
-		}
-	}
-	return result
 }
 
 // handleCreateAggregate 聚合多个标签(通常为外部订阅名称)为一个新订阅。
@@ -1573,8 +1299,8 @@ func (h *subscribeFilesHandler) handleCreateAggregate(w http.ResponseWriter, r *
 		return
 	}
 
-	// 若绑定了模板，异步再刷一次确保与 regenerateFromTemplate 一致
-	if created.TemplateFilename != "" {
+	// 若绑定了 sing-box 模板，异步再刷一次确保与 regenerateFromTemplate 一致
+	if isSingboxTemplateFile(created.TemplateFilename) {
 		go func() {
 			ctx := context.Background()
 			if err := h.regenerateFromTemplate(ctx, username, created); err != nil {
@@ -1588,9 +1314,17 @@ func (h *subscribeFilesHandler) handleCreateAggregate(w http.ResponseWriter, r *
 	})
 }
 
-// buildAggregateConfigContent 生成聚合订阅的初始 YAML 内容。
-// 有模板时走模板处理；无模板时生成精简 Clash 配置(proxies + 默认选择组)。
+// buildAggregateConfigContent 生成聚合订阅的初始内容。
+// 有 sing-box 模板时走 sing-box 模板处理；无模板时生成包含节点的配置。
 func buildAggregateConfigContent(ctx context.Context, repo *storage.TrafficRepository, username string, tags []string, templateFilename string) ([]byte, error) {
+	if isSingboxTemplateFile(templateFilename) {
+		subHandler := NewSubscriptionHandlerConcrete(repo, "subscribes")
+		return subHandler.generateFromTemplate(ctx, username, storage.SubscribeFile{
+			SelectedTags:     tags,
+			TemplateFilename: templateFilename,
+		})
+	}
+
 	nodes, err := repo.ListNodes(ctx, username)
 	if err != nil {
 		return nil, fmt.Errorf("获取节点列表失败: %w", err)
@@ -1620,44 +1354,16 @@ func buildAggregateConfigContent(ctx context.Context, repo *storage.TrafficRepos
 		proxyNames = append(proxyNames, node.NodeName)
 	}
 
-	if templateFilename != "" {
-		templatePath := filepath.Join("rule_templates", templateFilename)
-		templateContent, err := os.ReadFile(templatePath)
-		if err != nil {
-			return nil, fmt.Errorf("读取模板文件失败: %w", err)
-		}
-		// providers map 留空即可；模板处理器主要消费 proxies
-		processor := substore.NewTemplateV3Processor(nil, map[string][]string{})
-		result, err := processor.ProcessTemplate(string(templateContent), proxies)
-		if err != nil {
-			return nil, fmt.Errorf("处理模板失败: %w", err)
-		}
-		result, err = injectProxiesIntoTemplate(result, proxies)
-		if err != nil {
-			return nil, fmt.Errorf("注入代理节点失败: %w", err)
-		}
-		return []byte(result), nil
-	}
-
-	// 无模板：精简配置，客户端可直接使用
 	groupProxies := append([]string{}, proxyNames...)
 	groupProxies = append(groupProxies, "DIRECT")
 	cfg := map[string]any{
-		"mixed-port":          7890,
-		"allow-lan":           true,
-		"mode":                "rule",
-		"log-level":           "info",
-		"external-controller": "127.0.0.1:9090",
-		"proxies":             proxies,
+		"proxies": proxies,
 		"proxy-groups": []map[string]any{
 			{
 				"name":    "PROXY",
 				"type":    "select",
 				"proxies": groupProxies,
 			},
-		},
-		"rules": []string{
-			"MATCH,PROXY",
 		},
 	}
 	out, err := yaml.Marshal(cfg)
@@ -1667,207 +1373,25 @@ func buildAggregateConfigContent(ctx context.Context, repo *storage.TrafficRepos
 	return out, nil
 }
 
-// regenerateFromTemplate 从V3模板重新生成订阅文件
+// regenerateFromTemplate 从 sing-box 模板重新生成订阅文件
 func (h *subscribeFilesHandler) regenerateFromTemplate(ctx context.Context, username string, subscribeFile storage.SubscribeFile) error {
-	if subscribeFile.TemplateFilename == "" {
-		return errors.New("订阅未绑定模板")
+	if !isSingboxTemplateFile(subscribeFile.TemplateFilename) {
+		return errors.New("仅支持 sing-box (.json) 模板")
 	}
 
-	// 1. 读取模板文件
-	templatePath := filepath.Join("rule_templates", subscribeFile.TemplateFilename)
-	templateContent, err := os.ReadFile(templatePath)
+	subHandler := NewSubscriptionHandlerConcrete(h.repo, "subscribes")
+	result, err := subHandler.generateFromTemplate(ctx, username, subscribeFile)
 	if err != nil {
-		return fmt.Errorf("读取模板文件失败: %w", err)
-	}
-	logger.Info("[模板生成] 读取模板文件", "template", subscribeFile.TemplateFilename, "bytes", len(templateContent))
-
-	// 2. 从节点表获取用户的所有代理节点
-	nodes, err := h.repo.ListNodes(ctx, username)
-	if err != nil {
-		return fmt.Errorf("获取节点列表失败: %w", err)
+		return err
 	}
 
-	// 优先按节点 ID 过滤(新模式);为空回退按标签过滤(legacy 兼容)
-	selectedNodeIDsMap := make(map[int64]bool, len(subscribeFile.SelectedNodeIDs))
-	for _, id := range subscribeFile.SelectedNodeIDs {
-		selectedNodeIDsMap[id] = true
-	}
-	hasNodeFilter := !subscribeFile.AllNodes && len(selectedNodeIDsMap) > 0
-
-	selectedTagsMap := make(map[string]bool)
-	for _, tag := range subscribeFile.SelectedTags {
-		selectedTagsMap[tag] = true
-	}
-	hasTagFilter := !subscribeFile.AllNodes && !hasNodeFilter && len(selectedTagsMap) > 0
-
-	if hasNodeFilter {
-		logger.Info("[模板生成] 启用节点过滤", "selected_node_ids", subscribeFile.SelectedNodeIDs, "count", len(subscribeFile.SelectedNodeIDs))
-	} else if hasTagFilter {
-		logger.Info("[模板生成] 启用标签过滤(legacy)", "selected_tags", subscribeFile.SelectedTags, "tag_count", len(subscribeFile.SelectedTags))
-	}
-
-	// 构建节点 ID -> 名称映射（用于链式代理解析）
-	nodeIDToName := make(map[int64]string, len(nodes))
-	for _, node := range nodes {
-		nodeIDToName[node.ID] = node.NodeName
-	}
-
-	// 将节点转换为 proxies 格式（[]map[string]any）
-	var proxies []map[string]any
-	enabledCount := 0
-	filteredByTagCount := 0
-	for _, node := range nodes {
-		if !node.Enabled {
-			continue // 跳过禁用的节点
-		}
-		enabledCount++
-		// 节点 ID 精确过滤优先(新模式)
-		if hasNodeFilter && !selectedNodeIDsMap[node.ID] {
-			filteredByTagCount++
-			continue
-		}
-		// 如果设置了标签过滤，只使用选中标签的节点(legacy fallback)
-		if hasTagFilter && !node.HasAnyTag(selectedTagsMap) {
-			filteredByTagCount++
-			continue
-		}
-		// ClashConfig 是 JSON 格式的字符串，需要解析
-		var proxyConfig map[string]any
-		if err := json.Unmarshal([]byte(node.ClashConfig), &proxyConfig); err != nil {
-			logger.Info("[模板生成] 解析节点配置失败，跳过", "node", node.NodeName, "error", err)
-			continue
-		}
-		normalizeProxyFields(proxyConfig)
-		// 确保节点名称正确（使用数据库中的名称）
-		proxyConfig["name"] = node.NodeName
-		// 链式代理：根据 chain_proxy_node_id 注入 dialer-proxy
-		if node.ChainProxyNodeID != nil {
-			if targetName, ok := nodeIDToName[*node.ChainProxyNodeID]; ok {
-				proxyConfig["dialer-proxy"] = targetName
-			}
-		}
-		proxies = append(proxies, proxyConfig)
-	}
-	logger.Info("[模板生成] 从节点表获取代理节点", "total", len(nodes), "enabled", enabledCount, "filtered_by_tag", filteredByTagCount, "used", len(proxies))
-
-	// 3. 从代理集合表获取用户的代理集合配置（用于 proxy-providers）
-	providerConfigs, err := h.repo.ListProxyProviderConfigs(ctx, username)
-	if err != nil {
-		logger.Info("[模板生成] 获取代理集合配置失败", "error", err)
-		// 不是致命错误，继续处理
-	}
-
-	// 构建 providers map：provider name -> proxy names
-	providers := make(map[string][]string)
-	providerTagSet := make(map[string]bool)
-	for _, config := range providerConfigs {
-		providerTagSet[config.Name] = true
-	}
-	if len(providerTagSet) > 0 {
-		for _, node := range nodes {
-			if !node.Enabled {
-				continue
-			}
-			for _, t := range node.Tags {
-				if providerTagSet[t] {
-					providers[t] = append(providers[t], node.NodeName)
-				}
-			}
-		}
-	}
-	logger.Info("[模板生成] 从代理集合表获取代理集合", "count", len(providerConfigs), "with_nodes", len(providers))
-
-	// 4. 使用 TemplateV3Processor 处理模板
-	processor := substore.NewTemplateV3Processor(nil, providers)
-	result, err := processor.ProcessTemplate(string(templateContent), proxies)
-	if err != nil {
-		return fmt.Errorf("处理模板失败: %w", err)
-	}
-
-	// 5. 注入代理节点到proxies字段（与预览保持一致）
-	result, err = injectProxiesIntoTemplate(result, proxies)
-	if err != nil {
-		return fmt.Errorf("注入代理节点失败: %w", err)
-	}
-
-	// 5.5 孤儿节点裁剪:顶层 proxies: 只保留被 proxy-groups 实际引用的节点
-	if pruned, perr := pruneUnreferencedProxiesYAML([]byte(result)); perr == nil {
-		result = string(pruned)
-	} else {
-		logger.Info("[模板生成] 孤儿裁剪跳过", "error", perr.Error())
-	}
-
-	// 6. 写入订阅文件
 	subscribePath := filepath.Join("subscribes", subscribeFile.Filename)
-	if err := os.WriteFile(subscribePath, []byte(result), 0644); err != nil {
+	if err := os.WriteFile(subscribePath, result, 0644); err != nil {
 		return fmt.Errorf("写入订阅文件失败: %w", err)
 	}
 
 	logger.Info("[模板生成] 模板处理完成", "subscribe", subscribeFile.Name, "template", subscribeFile.TemplateFilename, "result_bytes", len(result))
 	return nil
-}
-
-// RefreshAllTemplateSubscriptions 刷新所有绑定了模板的订阅
-// 当节点发生变化（新增、删除、修改）时调用此函数
-func RefreshAllTemplateSubscriptions(repo *storage.TrafficRepository, username string) {
-	ctx := context.Background()
-
-	// 获取所有绑定了模板的订阅
-	files, err := repo.GetSubscribeFilesWithTemplate(ctx)
-	if err != nil {
-		logger.Info("[模板刷新] 获取绑定模板的订阅失败", "error", err)
-		return
-	}
-
-	if len(files) == 0 {
-		logger.Info("[模板刷新] 没有绑定模板的订阅需要刷新")
-		return
-	}
-
-	logger.Info("[模板刷新] 开始刷新绑定模板的订阅", "count", len(files))
-
-	// 创建临时 handler 用于调用 regenerateFromTemplate
-	h := &subscribeFilesHandler{repo: repo}
-
-	successCount := 0
-	for _, file := range files {
-		if err := h.regenerateFromTemplate(ctx, username, file); err != nil {
-			logger.Info("[模板刷新] 刷新订阅失败", "subscribe", file.Name, "template", file.TemplateFilename, "error", err)
-		} else {
-			logger.Info("[模板刷新] 刷新订阅成功", "subscribe", file.Name, "template", file.TemplateFilename)
-			successCount++
-		}
-	}
-
-	logger.Info("[模板刷新] 刷新完成", "total", len(files), "success", successCount)
-}
-
-// RefreshSubscriptionsByTemplate 刷新绑定了指定模板的订阅
-func RefreshSubscriptionsByTemplate(repo *storage.TrafficRepository, username string, templateFilename string) {
-	ctx := context.Background()
-
-	files, err := repo.GetSubscribeFilesByTemplate(ctx, templateFilename)
-	if err != nil {
-		logger.Info("[模板刷新] 获取绑定模板的订阅失败", "template", templateFilename, "error", err)
-		return
-	}
-	if len(files) == 0 {
-		return
-	}
-
-	logger.Info("[模板刷新] 开始刷新绑定指定模板的订阅", "template", templateFilename, "count", len(files))
-
-	h := &subscribeFilesHandler{repo: repo}
-	successCount := 0
-	for _, file := range files {
-		if err := h.regenerateFromTemplate(ctx, username, file); err != nil {
-			logger.Info("[模板刷新] 刷新订阅失败", "subscribe", file.Name, "error", err)
-		} else {
-			successCount++
-		}
-	}
-
-	logger.Info("[模板刷新] 刷新完成", "template", templateFilename, "total", len(files), "success", successCount)
 }
 
 func (h *subscribeFilesHandler) handleGetSubscriptionUsers(w http.ResponseWriter, r *http.Request, idStr string) {
@@ -1887,66 +1411,4 @@ func (h *subscribeFilesHandler) handleGetSubscriptionUsers(w http.ResponseWriter
 	}
 
 	respondJSON(w, http.StatusOK, map[string]any{"users": users})
-}
-
-// pruneUnreferencedProxiesYAML 顶层 proxies: 数组里删掉没被任何 proxy-group 引用的孤儿节点。
-// 复用 substore.CollectUsedProxyNamesFromGroups 拿 used 集合。
-// 解析/重排失败时返回原数据 + error,调用方决定 fallback(通常 logger.Info 即可不阻塞)。
-func pruneUnreferencedProxiesYAML(data []byte) ([]byte, error) {
-	if len(data) == 0 {
-		return data, nil
-	}
-	var root yaml.Node
-	if err := yaml.Unmarshal(data, &root); err != nil {
-		return data, err
-	}
-	if len(root.Content) == 0 || root.Content[0].Kind != yaml.MappingNode {
-		return data, nil
-	}
-	doc := root.Content[0]
-	var proxiesNode, groupsNode *yaml.Node
-	for i := 0; i < len(doc.Content)-1; i += 2 {
-		switch doc.Content[i].Value {
-		case "proxies":
-			proxiesNode = doc.Content[i+1]
-		case "proxy-groups":
-			groupsNode = doc.Content[i+1]
-		}
-	}
-	if groupsNode == nil || proxiesNode == nil || proxiesNode.Kind != yaml.SequenceNode {
-		return data, nil
-	}
-	used := substore.CollectUsedProxyNamesFromGroups(groupsNode)
-	if len(used) == 0 {
-		return data, nil
-	}
-	kept := make([]*yaml.Node, 0, len(proxiesNode.Content))
-	removed := 0
-	for _, item := range proxiesNode.Content {
-		if item.Kind != yaml.MappingNode {
-			kept = append(kept, item)
-			continue
-		}
-		var name string
-		for j := 0; j < len(item.Content)-1; j += 2 {
-			if item.Content[j].Value == "name" {
-				name = item.Content[j+1].Value
-				break
-			}
-		}
-		if name == "" || used[name] {
-			kept = append(kept, item)
-		} else {
-			removed++
-		}
-	}
-	if removed == 0 {
-		return data, nil
-	}
-	proxiesNode.Content = kept
-	out, err := MarshalYAMLWithIndent(&root)
-	if err != nil {
-		return data, err
-	}
-	return []byte(RemoveUnicodeEscapeQuotes(string(out))), nil
 }

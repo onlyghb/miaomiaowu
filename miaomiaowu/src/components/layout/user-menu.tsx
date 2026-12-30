@@ -10,7 +10,6 @@ import {
   RefreshCw,
   Bug,
   Palette,
-  Sparkles,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuthStore } from '@/stores/auth-store'
@@ -34,7 +33,6 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Switch } from '@/components/ui/switch'
 import { BackupDialog } from '@/components/backup-dialog'
-import { MmwxDialog } from '@/components/mmwx-dialog'
 import { SignOutDialog } from '@/components/sign-out-dialog'
 import { UpdateDialog } from '@/components/update-dialog'
 
@@ -42,7 +40,6 @@ export function UserMenu() {
   const [open, setOpen] = useDialogState<boolean>()
   const [backupDialogOpen, setBackupDialogOpen] = useState(false)
   const [updateDialogOpen, setUpdateDialogOpen] = useState(false)
-  const [mmwxDialogOpen, setMmwxDialogOpen] = useState(false)
 
   const { auth } = useAuthStore()
   const queryClient = useQueryClient()
@@ -304,12 +301,6 @@ export function UserMenu() {
               </span>
             )}
           </DropdownMenuItem>
-          <DropdownMenuItem
-            onClick={() => setMmwxDialogOpen(true)}
-            className='cursor-pointer justify-center'
-          >
-            <Sparkles className='size-4' /> 妙妙屋X
-          </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem
             onClick={() => setOpen(true)}
@@ -332,7 +323,6 @@ export function UserMenu() {
         open={updateDialogOpen}
         onOpenChange={setUpdateDialogOpen}
       />
-      <MmwxDialog open={mmwxDialogOpen} onOpenChange={setMmwxDialogOpen} />
     </>
   )
 }

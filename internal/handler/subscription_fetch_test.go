@@ -12,21 +12,18 @@ import (
 	"testing"
 	"time"
 
-	"miaomiaowu/internal/auth"
 	"miaomiaowu/internal/storage"
 )
 
 // 订阅获取开关:真的把各个订阅出口的 handler 跑起来,开 → 不是 403,关 → 403 且带说明。
 // 关掉之后再打开要能恢复(凭据不动,只是拦在门口)。
 type subFetchFixture struct {
-	repo        *storage.TrafficRepository
-	subEndpoint http.Handler // /api/clash/subscribe
-	shortLink   *shortLinkHandler
-	tempAccess  http.Handler
-	provider    http.Handler
-	admin       http.Handler // /api/admin/users/subscription-fetch
-	token       string
-	shortCode   string // /{文件短码}{用户短码}
+	repo       *storage.TrafficRepository
+	shortLink  *shortLinkHandler
+	tempAccess http.Handler
+	admin      http.Handler // /api/admin/users/subscription-fetch
+	token      string
+	shortCode  string // /{文件短码}{用户短码}
 }
 
 func newSubFetchFixture(t *testing.T) *subFetchFixture {
@@ -67,22 +64,19 @@ func newSubFetchFixture(t *testing.T) *subFetchFixture {
 		t.Fatalf("用户短码: %q %v", userCode, err)
 	}
 
-	store := auth.NewTokenStore(0)
 	return &subFetchFixture{
-		repo:        repo,
-		subEndpoint: NewSubscriptionEndpoint(store, repo, baseDir),
-		shortLink:   NewShortLinkHandler(repo, NewSubscriptionHandlerConcrete(repo, baseDir)),
-		tempAccess:  NewTempSubscriptionAccessHandler(repo),
-		provider:    NewProxyProviderServeHandler(repo),
-		admin:       NewUserSubscriptionFetchHandler(repo),
-		token:       token,
-		shortCode:   sf.FileShortCode + userCode,
+		repo:       repo,
+		shortLink:  NewShortLinkHandler(repo, NewSubscriptionHandlerConcrete(repo, baseDir)),
+		tempAccess: NewTempSubscriptionAccessHandler(repo),
+		admin:      NewUserSubscriptionFetchHandler(repo),
+		token:      token,
+		shortCode:  sf.FileShortCode + userCode,
 	}
 }
 
 func subFetchReq(target string) *http.Request {
 	r := httptest.NewRequest(http.MethodGet, target, nil)
-	r.Header.Set("User-Agent", "mihomo/1.19.0") // 临时订阅只认 mihomo / ClashMetaForAndroid
+	r.Header.Set("User-Agent", "mihomo/1.19.0")
 	return r
 }
 
@@ -93,10 +87,10 @@ func (f *subFetchFixture) adminCall(body string) *httptest.ResponseRecorder {
 	return rec
 }
 
-// fetch 用 token 拉一次 clash 订阅。
+// fetch 用短码拉一次订阅。
 func (f *subFetchFixture) fetch() *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
-	f.subEndpoint.ServeHTTP(rec, subFetchReq("/api/clash/subscribe?filename=alice.yaml&token="+f.token))
+	f.shortLink.TryServe(rec, subFetchReq("/"+f.shortCode))
 	return rec
 }
 
@@ -150,15 +144,7 @@ func TestSubscriptionFetchSwitchBlocksAllSubscriptionPaths(t *testing.T) {
 		name  string
 		serve func() *httptest.ResponseRecorder
 	}
-	via := func(h http.Handler, target string) func() *httptest.ResponseRecorder {
-		return func() *httptest.ResponseRecorder {
-			rec := httptest.NewRecorder()
-			h.ServeHTTP(rec, subFetchReq(target))
-			return rec
-		}
-	}
 	routes := []route{
-		{"clash token", f.fetch},
 		{"短码", func() *httptest.ResponseRecorder {
 			rec := httptest.NewRecorder()
 			if !f.shortLink.TryServe(rec, subFetchReq("/"+f.shortCode)) {
@@ -166,7 +152,6 @@ func TestSubscriptionFetchSwitchBlocksAllSubscriptionPaths(t *testing.T) {
 			}
 			return rec
 		}},
-		{"代理集合", via(f.provider, "/api/proxy-provider/1?token="+f.token)},
 	}
 
 	check := func(wantBlocked bool) {

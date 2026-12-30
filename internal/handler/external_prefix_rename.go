@@ -44,9 +44,6 @@ func renameExternalSubscriptionNodePrefixes(ctx context.Context, repo *storage.T
 	}
 
 	failed := false
-	keepYAML := make(map[string]bool)
-	var yamlUpdates []NodeUpdate
-	var yamlDeletes []string
 
 	for _, group := range groups {
 		oldName := group.keeper.NodeName
@@ -60,17 +57,6 @@ func renameExternalSubscriptionNodePrefixes(ctx context.Context, repo *storage.T
 				failed = true
 				continue
 			}
-			// YAML 里现在还是旧名字，等批量改名；不要先把这条删掉。
-			keepYAML[oldName] = true
-			if node.ClashConfig != "" {
-				yamlUpdates = append(yamlUpdates, NodeUpdate{
-					OldName:         oldName,
-					NewName:         group.newName,
-					ClashConfigJSON: node.ClashConfig,
-				})
-			}
-		} else {
-			keepYAML[oldName] = true
 		}
 
 		for _, id := range group.deleteIDs {
@@ -81,29 +67,7 @@ func renameExternalSubscriptionNodePrefixes(ctx context.Context, repo *storage.T
 			if err := repo.DeleteNodeForSync(ctx, id, username); err != nil {
 				logger.Info("[外部订阅前缀] 删除重复展示名失败", "node_name", dup.NodeName, "id", id, "error", err)
 				failed = true
-				keepYAML[dup.NodeName] = true
 				continue
-			}
-			if dup.NodeName != "" && !keepYAML[dup.NodeName] {
-				yamlDeletes = append(yamlDeletes, dup.NodeName)
-			}
-		}
-	}
-
-	if subscribeDir != "" {
-		seenDelete := make(map[string]bool, len(yamlDeletes))
-		for _, name := range yamlDeletes {
-			if keepYAML[name] || seenDelete[name] {
-				continue
-			}
-			seenDelete[name] = true
-			if err := deleteNodeFromYAMLFiles(subscribeDir, name); err != nil {
-				logger.Info("[外部订阅前缀] 从 YAML 删除重复节点失败", "node_name", name, "error", err)
-			}
-		}
-		if len(yamlUpdates) > 0 {
-			if err := batchSyncNodesToYAMLFiles(subscribeDir, yamlUpdates); err != nil {
-				logger.Info("[外部订阅前缀] 批量同步节点到 YAML 失败", "count", len(yamlUpdates), "error", err)
 			}
 		}
 	}

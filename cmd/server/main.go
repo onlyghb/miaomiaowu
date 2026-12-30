@@ -18,13 +18,10 @@ import (
 	"miaomiaowu/internal/captcha"
 	"miaomiaowu/internal/handler"
 	"miaomiaowu/internal/logger"
-	"miaomiaowu/internal/patches"
-	"miaomiaowu/internal/proxygroups"
 	"miaomiaowu/internal/storage"
 	"miaomiaowu/internal/taskrun"
 	"miaomiaowu/internal/version"
 	"miaomiaowu/internal/web"
-	ruletemplates "miaomiaowu/rule_templates"
 	"miaomiaowu/subscribes"
 )
 
@@ -81,48 +78,9 @@ func main() {
 	}
 
 	ruleTemplatesDir := filepath.Join("rule_templates")
-	if err := ruletemplates.Ensure(ruleTemplatesDir); err != nil {
-		logger.Error("规则模板文件准备失败", "error", err)
+	if err := os.MkdirAll(ruleTemplatesDir, 0o755); err != nil {
+		logger.Error("规则模板目录准备失败", "error", err)
 		os.Exit(1)
-	}
-
-	// rule_templates 补丁:Ensure 不覆盖已存在文件(保护用户自定义),
-	// 但对历史已知错误的 dns 块(语义比对,顺序无关)做一次精准替换。详见 internal/patches 包注释。
-	if patched, err := patches.ApplyDNSPatches(ruleTemplatesDir); err != nil {
-		logger.Warn("DNS 模板补丁应用过程出错(不影响启动)", "error", err)
-	} else if patched > 0 {
-		logger.Info("DNS 模板补丁已应用", "count", patched)
-	}
-
-	// 初始化代理组配置 Store（纯内存存储）
-	// 优先从系统配置的远程地址拉取，失败时使用空配置
-	var proxyGroupsStore *proxygroups.Store
-
-	// 获取系统配置中的远程地址
-	systemConfig, err := repo.GetSystemConfig(ctx)
-	if err != nil {
-		logger.Warn("加载系统配置失败", "error", err)
-	}
-
-	// 从远程拉取配置
-	data, resolvedURL, fetchErr := proxygroups.FetchConfig(systemConfig.ProxyGroupsSourceURL)
-	if fetchErr != nil {
-		logger.Warn("拉取代理组配置失败", "error", fetchErr)
-		// 远程拉取失败时使用空配置初始化
-		proxyGroupsStore, err = proxygroups.NewStore([]byte("[]"), "empty-fallback")
-		if err != nil {
-			logger.Error("创建代理组存储失败", "error", err)
-			os.Exit(1)
-		}
-		logger.Info("代理组存储已使用空配置初始化", "reason", "远程拉取失败")
-	} else {
-		// 远程拉取成功
-		proxyGroupsStore, err = proxygroups.NewStore(data, resolvedURL)
-		if err != nil {
-			logger.Error("代理组配置无效", "source", resolvedURL, "error", err)
-			os.Exit(1)
-		}
-		logger.Info("代理组配置加载成功", "source", resolvedURL)
 	}
 
 	syncSubscribeFilesToDatabase(repo, subscribeDir)
@@ -139,13 +97,6 @@ func main() {
 	if err := handler.ReloadNotifyChannels(context.Background(), repo); err != nil {
 		logger.Warn("加载推送渠道失败", "error", err)
 	}
-
-	// 启动时初始化代理集合缓存
-	go handler.InitProxyProviderCacheOnStartup(repo)
-
-	// 启动代理集合定时同步器
-	proxySyncCtx, stopProxySync := context.WithCancel(context.Background())
-	go handler.StartProxyProviderCacheSync(proxySyncCtx, repo)
 
 	userRepo := auth.NewRepositoryAdapter(repo)
 	loginRateLimiter := handler.NewLoginRateLimiterWithConfig(sysCfg.LoginRateMaxAttempts, sysCfg.LoginRateWindow, sysCfg.LoginRateLockDuration)
@@ -197,29 +148,14 @@ func main() {
 	mux.Handle("/api/admin/subscriptions/", auth.RequireAdmin(tokenStore, userRepo, handler.NewSubscriptionAdminHandler(subscribeDir, repo)))
 	mux.Handle("/api/admin/subscribe-files", auth.RequireAdmin(tokenStore, userRepo, handler.NewSubscribeFilesHandler(repo)))
 	mux.Handle("/api/admin/subscribe-files/", auth.RequireAdmin(tokenStore, userRepo, handler.NewSubscribeFilesHandler(repo)))
-	mux.Handle("/api/admin/rules/", auth.RequireAdmin(tokenStore, userRepo, http.StripPrefix("/api/admin/rules/", handler.NewRuleEditorHandler(subscribeDir, repo))))
 	mux.Handle("/api/admin/rule-templates", auth.RequireToken(tokenStore, handler.NewRuleTemplatesHandler(repo)))
 	mux.Handle("/api/admin/rule-templates/", auth.RequireToken(tokenStore, handler.NewRuleTemplatesHandler(repo)))
 	mux.Handle("/api/user/default-template", auth.RequireToken(tokenStore, handler.NewUserDefaultTemplateHandler(repo)))
-	mux.Handle("/api/admin/template-v3/", auth.RequireAdmin(tokenStore, userRepo, handler.NewTemplateV3Handler(repo)))
-	// clash rule-provider → Loon 规则行的解析器。装在这里而不是转换模块里:
-	// 模块是纯函数不联网,而这边有 SSRF 安全的抓取客户端和缓存。
-	handler.InstallLoonRuleSetResolver()
 	mux.Handle("/api/admin/nodes", auth.RequireAdmin(tokenStore, userRepo, handler.NewNodesHandler(repo, subscribeDir)))
 	mux.Handle("/api/admin/nodes/", auth.RequireAdmin(tokenStore, userRepo, handler.NewNodesHandler(repo, subscribeDir)))
 	mux.Handle("/api/admin/sync-external-subscriptions", auth.RequireAdmin(tokenStore, userRepo, handler.NewSyncExternalSubscriptionsHandler(repo, subscribeDir)))
 	mux.Handle("/api/admin/sync-external-subscription", auth.RequireAdmin(tokenStore, userRepo, handler.NewSyncSingleExternalSubscriptionHandler(repo, subscribeDir)))
 	mux.Handle("/api/admin/sync-external-subscriptions/confirm", auth.RequireAdmin(tokenStore, userRepo, handler.NewConfirmExternalSyncHandler(repo)))
-	mux.Handle("/api/admin/rules/latest", auth.RequireAdmin(tokenStore, userRepo, handler.NewRuleMetadataHandler(subscribeDir, repo)))
-	mux.Handle("/api/admin/custom-rules", auth.RequireAdmin(tokenStore, userRepo, handler.NewCustomRulesHandler(repo)))
-	mux.Handle("/api/admin/custom-rules/", auth.RequireAdmin(tokenStore, userRepo, handler.NewCustomRuleHandler(repo)))
-	mux.Handle("/api/admin/apply-custom-rules", auth.RequireAdmin(tokenStore, userRepo, handler.NewApplyCustomRulesHandler(repo)))
-	mux.Handle("/api/admin/override-scripts", auth.RequireAdmin(tokenStore, userRepo, handler.NewOverrideScriptsHandler(repo)))
-	mux.Handle("/api/admin/override-scripts/", auth.RequireAdmin(tokenStore, userRepo, handler.NewOverrideScriptsHandler(repo)))
-	mux.Handle("/api/admin/templates", auth.RequireAdmin(tokenStore, userRepo, handler.NewTemplatesHandler(repo)))
-	mux.Handle("/api/admin/templates/", auth.RequireAdmin(tokenStore, userRepo, handler.NewTemplateHandler(repo)))
-	mux.Handle("/api/admin/templates/convert", auth.RequireAdmin(tokenStore, userRepo, handler.NewTemplateConvertHandler()))
-	mux.Handle("/api/admin/templates/fetch-source", auth.RequireAdmin(tokenStore, userRepo, handler.NewTemplateFetchSourceHandler()))
 	mux.Handle("/api/admin/backup/download", auth.RequireAdmin(tokenStore, userRepo, handler.NewBackupDownloadHandler(repo)))
 	mux.Handle("/api/admin/backup/restore", auth.RequireAdmin(tokenStore, userRepo, handler.NewBackupRestoreHandler(repo)))
 	// 自动备份:定时打包 + 投递到 WebDAV / S3 兼容 / Google Drive + 按份数清理。
@@ -236,7 +172,6 @@ func main() {
 	mux.Handle("/api/admin/update/check", auth.RequireAdmin(tokenStore, userRepo, handler.NewUpdateCheckHandler()))
 	mux.Handle("/api/admin/update/apply", auth.RequireAdmin(tokenStore, userRepo, handler.NewUpdateApplyHandler()))
 	mux.Handle("/api/admin/update/apply-sse", auth.RequireAdmin(tokenStore, userRepo, handler.NewUpdateApplySSEHandler()))
-	mux.Handle("/api/admin/proxy-groups/sync", auth.RequireAdmin(tokenStore, userRepo, handler.NewProxyGroupsSyncHandler(repo, proxyGroupsStore)))
 	mux.Handle("/api/admin/notify-config", auth.RequireAdmin(tokenStore, userRepo, handler.NewNotifyConfigHandler(repo)))
 	mux.Handle("/api/admin/notify-config/", auth.RequireAdmin(tokenStore, userRepo, handler.NewNotifyConfigHandler(repo)))
 	// 推送渠道(邮件 SMTP / Server酱 / 飞书 / 钉钉 / Bark / 额外 Telegram),按事件分发
@@ -271,21 +206,12 @@ func main() {
 	handler.LoadCACertNoPin(context.Background(), repo)
 	mux.Handle("/api/admin/system-settings/ca-cert-no-pin", auth.RequireAdmin(tokenStore, userRepo, handler.NewCACertNoPinHandler(repo)))
 
-	// 规则集(clash rule-providers)托管:管理端 CRUD + 公开下载。
-	// 下载端点必须公开 —— 拉它的是 mihomo/clash 客户端,没有登录态;挂在 /rules/ 而非 /api/ 下。
-	ruleProvidersHandler := handler.NewRuleProvidersHandler(repo)
-	mux.Handle("/api/admin/rule-providers", auth.RequireAdmin(tokenStore, userRepo, ruleProvidersHandler))
-	mux.Handle("/api/admin/rule-providers/", auth.RequireAdmin(tokenStore, userRepo, ruleProvidersHandler))
-	mux.HandleFunc(handler.RuleProviderURLPrefix, ruleProvidersHandler.ServeRuleProviderFile)
-	handler.StartRuleProviderRefresher(context.Background(), repo)
-
 	// TCPing endpoint (admin only)
 	mux.Handle("/api/admin/tcping", auth.RequireAdmin(tokenStore, userRepo, handler.NewTCPingHandler()))
 	mux.Handle("/api/admin/tcping/batch", auth.RequireAdmin(tokenStore, userRepo, handler.NewTCPingBatchHandler()))
 
 	// User endpoints (all authenticated users)
 	mux.Handle("/api/version", auth.RequireToken(tokenStore, handler.NewVersionHandler()))
-	mux.Handle("/api/proxy-groups", auth.RequireToken(tokenStore, handler.NewProxyGroupsHandler(proxyGroupsStore)))
 	mux.Handle("/api/user/password", auth.RequireToken(tokenStore, handler.NewPasswordHandler(authManager)))
 	mux.Handle("/api/user/profile", auth.RequireToken(tokenStore, handler.NewProfileHandler(repo)))
 	mux.Handle("/api/user/settings", auth.RequireToken(tokenStore, handler.NewUserSettingsHandler(repo, tokenStore)))
@@ -301,13 +227,6 @@ func main() {
 	mux.Handle("/api/user/passkey/register/finish", auth.RequireToken(tokenStore, passkeyRegisterHandler))
 	mux.Handle("/api/user/token", auth.RequireToken(tokenStore, handler.NewUserTokenHandler(repo)))
 	mux.Handle("/api/user/external-subscriptions", auth.RequireToken(tokenStore, handler.NewExternalSubscriptionsHandler(repo, subscribeDir)))
-	mux.Handle("/api/user/external-subscriptions/nodes", auth.RequireToken(tokenStore, handler.NewExternalSubscriptionNodesHandler(repo)))
-	mux.Handle("/api/user/external-subscriptions/check-filter", auth.RequireToken(tokenStore, handler.NewExternalSubscriptionCheckFilterHandler(repo)))
-	mux.Handle("/api/user/proxy-provider-configs", auth.RequireToken(tokenStore, handler.NewProxyProviderConfigsHandler(repo)))
-	mux.Handle("/api/user/proxy-provider-cache/refresh", auth.RequireToken(tokenStore, handler.NewProxyProviderCacheRefreshHandler(repo)))
-	mux.Handle("/api/user/proxy-provider-cache/status", auth.RequireToken(tokenStore, handler.NewProxyProviderCacheStatusHandler(repo)))
-	mux.Handle("/api/user/proxy-provider-nodes", auth.RequireToken(tokenStore, handler.NewProxyProviderNodesHandler(repo)))
-	mux.Handle("/api/proxy-provider/", handler.NewProxyProviderServeHandler(repo))
 
 	// Debug日志相关endpoint
 	mux.Handle("/api/user/debug/", auth.RequireToken(tokenStore, handler.NewDebugHandler(repo)))
@@ -316,9 +235,8 @@ func main() {
 	mux.Handle("/api/dns/resolve", auth.RequireToken(tokenStore, handler.NewDNSHandler()))
 	mux.Handle("/api/subscribe-files", auth.RequireToken(tokenStore, handler.NewSubscribeFilesListHandler(repo)))
 
-	// Create subscription handler (shared between endpoint and short links)
+	// Create subscription handler for short links
 	subscriptionHandler := handler.NewSubscriptionHandlerConcrete(repo, subscribeDir)
-	mux.Handle("/api/clash/subscribe", handler.NewSubscriptionEndpoint(tokenStore, repo, subscribeDir))
 
 	// Short link reset endpoint (authenticated)
 	// [安全] 该接口重置的是【全部】订阅短码(subscribe_files/subscription_links 是全局资源,
@@ -443,7 +361,7 @@ func main() {
 		}
 	}()
 
-	waitForShutdown(srv, stopCollector, stopProxySync, stopNotify, stopAutoUpdate, stopNodeProbe)
+	waitForShutdown(srv, stopCollector, stopNotify, stopAutoUpdate, stopNodeProbe)
 }
 
 func startWALCheckpointTask(ctx context.Context, repo *storage.TrafficRepository) {
@@ -530,10 +448,8 @@ func getAddr(repo *storage.TrafficRepository) string {
 var reservedFrontendRoutes = map[string]bool{
 	"nodes":        true,
 	"login":        true,
-	"rules":        true,
-	"generator":    true,
+	"logs":         true,
 	"settings":     true,
-	"templates":    true,
 	"users":        true,
 	"subscription": true,
 	"404":          true,

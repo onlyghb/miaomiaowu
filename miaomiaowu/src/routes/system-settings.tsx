@@ -1,12 +1,11 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, redirect } from '@tanstack/react-router'
-import { CircleHelp, RefreshCw, Settings } from 'lucide-react'
+import { CircleHelp, Settings } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuthStore } from '@/stores/auth-store'
 import { api } from '@/lib/api'
 import { handleServerError } from '@/lib/handle-server-error'
-import { useSyncProxyGroupCategories } from '@/hooks/use-proxy-groups'
 import { Button } from '@/components/ui/button'
 import {
   Card,
@@ -77,9 +76,6 @@ interface UserConfig {
   keep_node_name: boolean
   cache_expire_minutes: number
   enable_short_link: boolean
-  template_version: string
-  enable_proxy_provider: boolean
-  proxy_groups_source_url: string
   client_compatibility_mode: boolean
   silent_mode: boolean
   silent_mode_timeout: number
@@ -90,8 +86,6 @@ interface UserConfig {
   sub_info_expire_prefix: string
   sub_info_traffic_prefix: string
   enable_sub_traffic_header: boolean
-  enable_override_scripts: boolean
-  subscription_output_format: string
   login_rate_max_attempts: number
   login_rate_window: number
   login_rate_lock_duration: number
@@ -128,11 +122,6 @@ function SystemSettingsPage() {
   const [keepNodeName, setKeepNodeName] = useState(true)
   const [cacheExpireMinutes, setCacheExpireMinutes] = useState(0)
   const [enableShortLink, setEnableShortLink] = useState(false)
-  const [templateVersion, setTemplateVersion] = useState<'v1' | 'v2' | 'v3'>(
-    'v2'
-  )
-  const [enableProxyProvider, setEnableProxyProvider] = useState(false)
-  const [proxyGroupsSourceUrl, setProxyGroupsSourceUrl] = useState('')
   const [clientCompatibilityMode, setClientCompatibilityMode] = useState(false)
   const [silentMode, setSilentMode] = useState(false)
   const [silentModeTimeout, setSilentModeTimeout] = useState(15)
@@ -144,9 +133,6 @@ function SystemSettingsPage() {
   const [subInfoExpirePrefix, setSubInfoExpirePrefix] = useState('📅过期时间')
   const [subInfoTrafficPrefix, setSubInfoTrafficPrefix] = useState('⌛剩余流量')
   const [enableSubTrafficHeader, setEnableSubTrafficHeader] = useState(true)
-  const [enableOverrideScripts, setEnableOverrideScripts] = useState(false)
-  const [subscriptionOutputFormat, setSubscriptionOutputFormat] =
-    useState('yaml')
 
   // 安全配置
   const [loginRateMaxAttempts, setLoginRateMaxAttempts] = useState(5)
@@ -175,9 +161,6 @@ function SystemSettingsPage() {
     notify_node_probe_offline: false,
     notify_node_probe_online: false,
   })
-
-  // Sync proxy group categories mutation
-  const syncProxyGroupsMutation = useSyncProxyGroupCategories()
 
   // Notify config query
   const { data: notifyConfigData } = useQuery({
@@ -256,11 +239,6 @@ function SystemSettingsPage() {
       setKeepNodeName(userConfig.keep_node_name !== false) // 默认为 true
       setCacheExpireMinutes(userConfig.cache_expire_minutes)
       setEnableShortLink(userConfig.enable_short_link || false)
-      setTemplateVersion(
-        (userConfig.template_version as 'v1' | 'v2' | 'v3') || 'v2'
-      )
-      setEnableProxyProvider(userConfig.enable_proxy_provider || false)
-      setProxyGroupsSourceUrl(userConfig.proxy_groups_source_url || '')
       setClientCompatibilityMode(userConfig.client_compatibility_mode || false)
       setSilentMode(userConfig.silent_mode || false)
       setSilentModeTimeout(userConfig.silent_mode_timeout || 15)
@@ -275,10 +253,6 @@ function SystemSettingsPage() {
         userConfig.sub_info_traffic_prefix || '⌛剩余流量'
       )
       setEnableSubTrafficHeader(userConfig.enable_sub_traffic_header !== false)
-      setEnableOverrideScripts(userConfig.enable_override_scripts || false)
-      setSubscriptionOutputFormat(
-        userConfig.subscription_output_format || 'yaml'
-      )
       setLoginRateMaxAttempts(userConfig.login_rate_max_attempts || 5)
       setLoginRateWindow(userConfig.login_rate_window || 60)
       setLoginRateLockDuration(userConfig.login_rate_lock_duration || 60)
@@ -316,9 +290,6 @@ function SystemSettingsPage() {
       setKeepNodeName(variables.keep_node_name)
       setCacheExpireMinutes(variables.cache_expire_minutes)
       setEnableShortLink(variables.enable_short_link)
-      setTemplateVersion(variables.template_version as 'v1' | 'v2' | 'v3')
-      setEnableProxyProvider(variables.enable_proxy_provider)
-      setProxyGroupsSourceUrl(variables.proxy_groups_source_url || '')
       setClientCompatibilityMode(variables.client_compatibility_mode)
       setSilentMode(variables.silent_mode)
       setSilentModeTimeout(variables.silent_mode_timeout)
@@ -329,10 +300,6 @@ function SystemSettingsPage() {
       setSubInfoExpirePrefix(variables.sub_info_expire_prefix)
       setSubInfoTrafficPrefix(variables.sub_info_traffic_prefix)
       setEnableSubTrafficHeader(variables.enable_sub_traffic_header)
-      setEnableOverrideScripts(variables.enable_override_scripts)
-      setSubscriptionOutputFormat(
-        variables.subscription_output_format || 'yaml'
-      )
       setLoginRateMaxAttempts(variables.login_rate_max_attempts)
       setLoginRateWindow(variables.login_rate_window)
       setLoginRateLockDuration(variables.login_rate_lock_duration)
@@ -362,9 +329,6 @@ function SystemSettingsPage() {
       keep_node_name: keepNodeName,
       cache_expire_minutes: cacheExpireMinutes,
       enable_short_link: enableShortLink,
-      template_version: templateVersion,
-      enable_proxy_provider: enableProxyProvider,
-      proxy_groups_source_url: proxyGroupsSourceUrl,
       client_compatibility_mode: clientCompatibilityMode,
       silent_mode: silentMode,
       silent_mode_timeout: silentModeTimeout,
@@ -375,8 +339,6 @@ function SystemSettingsPage() {
       sub_info_expire_prefix: subInfoExpirePrefix,
       sub_info_traffic_prefix: subInfoTrafficPrefix,
       enable_sub_traffic_header: enableSubTrafficHeader,
-      enable_override_scripts: enableOverrideScripts,
-      subscription_output_format: subscriptionOutputFormat,
       login_rate_max_attempts: loginRateMaxAttempts,
       login_rate_window: loginRateWindow,
       login_rate_lock_duration: loginRateLockDuration,
@@ -751,93 +713,6 @@ function SystemSettingsPage() {
                     />
                   </div>
 
-                  {/* 模板版本选择 */}
-                  <div className='rounded-lg border p-3'>
-                    <div className='mb-3 flex items-center gap-2'>
-                      <Label className='font-medium'>模板版本</Label>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <CircleHelp className='text-muted-foreground h-4 w-4 cursor-help' />
-                        </TooltipTrigger>
-                        <TooltipContent side='top' className='max-w-xs'>
-                          <p>v1：使用 rule_templates 目录下的文件模板</p>
-                          <p>v2：使用数据库模板（通用后端，支持网页端管理）</p>
-                          <p>
-                            v3：使用新版模板系统（类 mihomo
-                            配置，支持可视化编辑）
-                          </p>
-                        </TooltipContent>
-                      </Tooltip>
-                    </div>
-                    <div className='flex gap-2'>
-                      {[
-                        { value: 'v1', label: '旧 (v1)' },
-                        { value: 'v2', label: '通用后端 (v2)' },
-                        { value: 'v3', label: '新 (v3)' },
-                      ].map((option) => (
-                        <button
-                          key={option.value}
-                          type='button'
-                          onClick={() =>
-                            updateConfig({ template_version: option.value })
-                          }
-                          disabled={
-                            loadingConfig || updateConfigMutation.isPending
-                          }
-                          className={`flex items-center gap-2 rounded-md border px-3 py-1.5 text-sm transition-colors ${
-                            templateVersion === option.value
-                              ? 'bg-primary text-primary-foreground border-primary'
-                              : 'bg-background hover:bg-muted border-border'
-                          } disabled:cursor-not-allowed disabled:opacity-50`}
-                        >
-                          <span
-                            className={`flex h-3 w-3 items-center justify-center rounded-full border-2 ${
-                              templateVersion === option.value
-                                ? 'border-primary-foreground'
-                                : 'border-muted-foreground'
-                            }`}
-                          >
-                            {templateVersion === option.value && (
-                              <span className='bg-primary-foreground h-1.5 w-1.5 rounded-full' />
-                            )}
-                          </span>
-                          {option.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* 代理集合 */}
-                  <div className='flex items-center justify-between rounded-lg border p-3'>
-                    <div className='flex items-center gap-2'>
-                      <Label
-                        htmlFor='enable-proxy-provider'
-                        className='cursor-pointer'
-                      >
-                        启用代理集合
-                      </Label>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <CircleHelp className='text-muted-foreground h-4 w-4 cursor-help' />
-                        </TooltipTrigger>
-                        <TooltipContent side='top' className='max-w-xs'>
-                          <p>
-                            代理集合（Proxy
-                            Provider）允许从外部订阅动态加载节点。开启后可在订阅文件页面配置代理集合，并在编辑代理组时将代理集合拖入代理组。
-                          </p>
-                        </TooltipContent>
-                      </Tooltip>
-                    </div>
-                    <Switch
-                      id='enable-proxy-provider'
-                      checked={enableProxyProvider}
-                      onCheckedChange={(checked) =>
-                        updateConfig({ enable_proxy_provider: checked })
-                      }
-                      disabled={loadingConfig || updateConfigMutation.isPending}
-                    />
-                  </div>
-
                   {/* 客户端兼容模式 */}
                   <div className='flex items-center justify-between rounded-lg border p-3'>
                     <div className='flex items-center gap-2'>
@@ -864,37 +739,6 @@ function SystemSettingsPage() {
                       checked={clientCompatibilityMode}
                       onCheckedChange={(checked) =>
                         updateConfig({ client_compatibility_mode: checked })
-                      }
-                      disabled={loadingConfig || updateConfigMutation.isPending}
-                    />
-                  </div>
-
-                  {/* 覆写脚本 */}
-                  <div className='flex items-center justify-between rounded-lg border p-3'>
-                    <div className='flex items-center gap-2'>
-                      <Label
-                        htmlFor='enable-override-scripts'
-                        className='cursor-pointer'
-                      >
-                        覆写脚本
-                      </Label>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <CircleHelp className='text-muted-foreground h-4 w-4 cursor-help' />
-                        </TooltipTrigger>
-                        <TooltipContent side='top' className='max-w-xs'>
-                          <p>
-                            开启后，覆写管理页面将显示覆写脚本功能，可使用
-                            JavaScript 脚本修改订阅配置或节点属性。
-                          </p>
-                        </TooltipContent>
-                      </Tooltip>
-                    </div>
-                    <Switch
-                      id='enable-override-scripts'
-                      checked={enableOverrideScripts}
-                      onCheckedChange={(checked) =>
-                        updateConfig({ enable_override_scripts: checked })
                       }
                       disabled={loadingConfig || updateConfigMutation.isPending}
                     />
@@ -1195,52 +1039,6 @@ function SystemSettingsPage() {
                       disabled={loadingConfig || updateConfigMutation.isPending}
                     />
                   </div>
-
-                  {/* 订阅序列化格式 */}
-                  <div className='flex items-center justify-between rounded-lg border p-3'>
-                    <div className='flex items-center gap-2'>
-                      <Label className='cursor-default'>订阅序列化格式</Label>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <CircleHelp className='text-muted-foreground h-4 w-4 cursor-help' />
-                        </TooltipTrigger>
-                        <TooltipContent side='top' className='max-w-xs'>
-                          <p>
-                            选择 Clash 订阅的输出格式。默认 YAML，选择 JSON
-                            后订阅将以 JSON 格式输出。仅影响 Clash
-                            格式订阅，不影响其他客户端格式（Surge、Sing-Box
-                            等）。
-                          </p>
-                        </TooltipContent>
-                      </Tooltip>
-                    </div>
-                    <div className='flex gap-1'>
-                      {[
-                        { value: 'yaml', label: 'YAML' },
-                        { value: 'json', label: 'JSON' },
-                      ].map((opt) => (
-                        <button
-                          key={opt.value}
-                          type='button'
-                          onClick={() =>
-                            updateConfig({
-                              subscription_output_format: opt.value,
-                            })
-                          }
-                          disabled={
-                            loadingConfig || updateConfigMutation.isPending
-                          }
-                          className={`rounded-md border px-3 py-1 text-xs transition-colors ${
-                            subscriptionOutputFormat === opt.value
-                              ? 'bg-primary text-primary-foreground border-primary'
-                              : 'bg-background hover:bg-muted border-border'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
                 </div>
 
                 {/* 静默模式超时设置 */}
@@ -1314,9 +1112,8 @@ function SystemSettingsPage() {
                           仅 v2ray 系客户端注入
                         </Label>
                         <p className='text-muted-foreground text-xs'>
-                          开启后信息节点只出现在 v2ray / base64
-                          订阅里(转换前塞进节点列表);Clash 等 YAML
-                          客户端不再注入,避免在支持流量头的客户端里重复显示。
+                          开启后信息节点只出现在 v2ray / base64 订阅里；sing-box
+                          订阅不再注入，避免在支持流量头的客户端里重复显示。
                         </p>
                       </div>
                       <Switch
@@ -1427,9 +1224,8 @@ function SystemSettingsPage() {
                   <div className='flex-1'>
                     <h4 className='text-sm font-medium'>禁止浏览器访问订阅</h4>
                     <p className='text-muted-foreground mt-1 text-xs'>
-                      开启后仅允许 Clash、Stash、Loon、Quantumult
-                      X、Surge、sing-box、v2ray
-                      等可识别的代理客户端获取订阅;浏览器、爬虫等未知 UA
+                      开启后仅允许 sing-box、v2ray
+                      等可识别的代理客户端获取订阅；浏览器、爬虫等未知 UA
                       一律拦截。
                     </p>
                   </div>
@@ -1658,76 +1454,6 @@ function SystemSettingsPage() {
           </TabsContent>
 
           <TabsContent value='advanced' className='space-y-6'>
-            {/* 代理组配置同步 */}
-            <Card>
-              <CardHeader className='pb-4'>
-                <CardTitle>代理组配置同步</CardTitle>
-                <CardDescription>
-                  从远程同步最新的预设代理组配置
-                </CardDescription>
-              </CardHeader>
-              <CardContent className='space-y-4'>
-                <div className='flex flex-col gap-3'>
-                  <p className='text-muted-foreground text-sm'>
-                    代理组配置包含常用规则分类和对应的 rule-providers
-                    设置。同步后将更新生成订阅页面的规则选择器和预置代理组。
-                  </p>
-                  <div className='space-y-2'>
-                    <Label htmlFor='proxy-groups-source-url'>
-                      远程配置地址
-                    </Label>
-                    <Input
-                      id='proxy-groups-source-url'
-                      value={proxyGroupsSourceUrl}
-                      placeholder='https://raw.githubusercontent.com/iluobei/miaomiaowu/refs/heads/main/proxy_groups/proxy_groups.json'
-                      disabled={loadingConfig || updateConfigMutation.isPending}
-                      onChange={(e) => setProxyGroupsSourceUrl(e.target.value)}
-                      onBlur={() => {
-                        const trimmed = proxyGroupsSourceUrl.trim()
-                        setProxyGroupsSourceUrl(trimmed)
-                        updateConfig({ proxy_groups_source_url: trimmed })
-                      }}
-                    />
-                    <p className='text-muted-foreground text-xs'>
-                      留空使用系统默认地址或环境变量配置
-                    </p>
-                  </div>
-                  <Button
-                    onClick={() => {
-                      const override = proxyGroupsSourceUrl.trim() || undefined
-                      syncProxyGroupsMutation.mutate(override, {
-                        onSuccess: (data) => {
-                          toast.success(data.message || '代理组配置同步成功')
-                        },
-                        onError: (error) => {
-                          handleServerError(error)
-                        },
-                      })
-                    }}
-                    disabled={syncProxyGroupsMutation.isPending}
-                    className='w-full sm:w-auto'
-                  >
-                    {syncProxyGroupsMutation.isPending ? (
-                      <>
-                        <RefreshCw className='mr-2 h-4 w-4 animate-spin' />
-                        同步中...
-                      </>
-                    ) : (
-                      <>
-                        <RefreshCw className='mr-2 h-4 w-4' />
-                        同步代理组配置
-                      </>
-                    )}
-                  </Button>
-                  {syncProxyGroupsMutation.isSuccess && (
-                    <p className='text-sm text-green-600 dark:text-green-400'>
-                      ✓ 同步成功，配置已更新
-                    </p>
-                  )}
-                </div>
-              </CardContent>
-            </Card>
-
             {/* 访问控制:仅本机访问开关(issue #106) */}
             <AccessControlCard />
 

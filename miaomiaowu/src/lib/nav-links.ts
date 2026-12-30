@@ -3,10 +3,8 @@
 // 原先清单写在 topbar 里;做「排序 / 显示隐藏」时配置卡片也要拿同一份清单,
 // 于是挪到这里,顶栏与设置卡片都从这里取。
 import {
-  FileCode,
   FileStack,
   Link as LinkIcon,
-  ListChecks,
   Network,
   ScrollText,
   Settings,
@@ -15,13 +13,12 @@ import {
 } from 'lucide-react'
 import { api } from '@/lib/api'
 
-export type NavGroup = 'subscription' | 'rules' | 'system'
+export type NavGroup = 'subscription' | 'system'
 
-export const navGroupOrder: NavGroup[] = ['subscription', 'rules', 'system']
+export const navGroupOrder: NavGroup[] = ['subscription', 'system']
 
 export const navGroupLabels: Record<NavGroup, string> = {
   subscription: '订阅流程',
-  rules: '规则与节点',
   system: '系统运维',
 }
 
@@ -53,18 +50,6 @@ export const adminNavLinks: NavLink[] = [
     to: '/templates-v3',
     icon: FileStack,
     group: 'subscription',
-  },
-  {
-    title: '覆写管理',
-    to: '/custom-rules',
-    icon: FileCode,
-    group: 'rules',
-  },
-  {
-    title: '规则集',
-    to: '/rule-providers',
-    icon: ListChecks,
-    group: 'rules',
   },
   {
     title: '用户管理',

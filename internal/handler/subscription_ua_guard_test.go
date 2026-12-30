@@ -7,10 +7,9 @@ import (
 
 func TestDetectClientTypeFromUA(t *testing.T) {
 	for ua, want := range map[string]string{
-		"Stash/2.5 Clash/1.9": "stash",
-		"Quantumult X/1.5":    "qx",
-		"v2rayNG/1.9":         "v2ray",
-		"Mozilla/5.0":         "",
+		"SFA/1.12.0 (sing-box 1.12.0)": "sing-box",
+		"v2rayNG/1.9":                  "v2ray",
+		"Mozilla/5.0":                  "",
 	} {
 		if got := detectClientTypeFromUA(ua); got != want {
 			t.Errorf("detectClientTypeFromUA(%q)=%q, want %q", ua, got, want)
@@ -20,9 +19,9 @@ func TestDetectClientTypeFromUA(t *testing.T) {
 
 func TestResolveClientTypeAuto(t *testing.T) {
 	for ua, want := range map[string]string{
-		"Stash/2.5 Clash/1.9": "stash",
-		"Quantumult X/1.5":    "qx",
-		"Mozilla/5.0":         "",
+		"SFA/1.12.0 (sing-box 1.12.0)": "sing-box",
+		"v2rayNG/1.9":                  "v2ray",
+		"Mozilla/5.0":                  "sing-box",
 	} {
 		req := httptest.NewRequest("GET", "/sub?t=auto", nil)
 		req.Header.Set("User-Agent", ua)
@@ -30,8 +29,8 @@ func TestResolveClientTypeAuto(t *testing.T) {
 			t.Errorf("resolveClientType(%q)=%q, want %q", ua, got, want)
 		}
 	}
-	req := httptest.NewRequest("GET", "/sub?t=surge", nil)
-	if got := resolveClientType(req); got != "surge" {
+	req := httptest.NewRequest("GET", "/sub?t=v2ray", nil)
+	if got := resolveClientType(req); got != "v2ray" {
 		t.Fatalf("explicit client type changed to %q", got)
 	}
 }

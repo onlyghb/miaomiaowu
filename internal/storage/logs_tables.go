@@ -220,6 +220,13 @@ func (r *TrafficRepository) UpsertIPBan(ctx context.Context, b IPBan) error {
 	return err
 }
 
+func boolToInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
 // ReleaseIPBan 标记解封（留痕，不删行）。
 func (r *TrafficRepository) ReleaseIPBan(ctx context.Context, ip, actor string) error {
 	_, err := r.db.ExecContext(ctx,

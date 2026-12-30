@@ -3647,14 +3647,14 @@ vless://uuid@example.com:443?type=ws&security=tls&path=/websocket#VLESS节点
                         <div className='relative'>
                           <Input
                             ref={subscriptionUrlInputRef}
-                            placeholder='https://example.com/api/clash/subscribe?token=xxx'
+                            placeholder='https://example.com/sub'
                             value={subscriptionUrl}
                             onChange={handleSubscriptionUrlChange}
                             className='font-mono text-sm'
                           />
                         </div>
                         <p className='text-muted-foreground text-xs'>
-                          请输入 Clash 订阅链接，系统将自动获取并解析节点
+                          请输入外部订阅链接，系统将自动获取并解析节点
                         </p>
                       </div>
                       <div className='flex items-center gap-2'>
