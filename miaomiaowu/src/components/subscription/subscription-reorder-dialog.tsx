@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   DndContext,
@@ -28,6 +28,10 @@ import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { handleServerError } from '@/lib/handle-server-error'
 import { cn } from '@/lib/utils'
+import {
+  type DialogCloseGuardState,
+  useGuardedDialogClose,
+} from '@/hooks/use-guarded-dialog-close'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -38,6 +42,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { type AdminSubscribeFile } from '@/components/subscription/subscription-form-dialog'
+import { UnsavedChangesAlertDialog } from '@/components/subscription/unsaved-changes-alert-dialog'
 
 type ReorderItem = Pick<AdminSubscribeFile, 'id' | 'name' | 'filename'>
 
@@ -53,19 +58,41 @@ export function SubscriptionReorderDialog({
   files,
 }: SubscriptionReorderDialogProps) {
   const innerKey = open ? files.map((file) => file.id).join('-') : 'closed'
+  const {
+    confirmDiscardOpen,
+    setGuardState,
+    requestClose,
+    forceClose,
+    handleOpenChange,
+    handleCancelDiscard,
+    handleConfirmDiscard,
+  } = useGuardedDialogClose({
+    open,
+    onOpenChange,
+  })
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className='max-h-[85vh] overflow-y-auto sm:max-w-lg'>
-        {open ? (
-          <SubscriptionReorderInner
-            key={innerKey}
-            initialFiles={files}
-            onClose={() => onOpenChange(false)}
-          />
-        ) : null}
-      </DialogContent>
-    </Dialog>
+    <>
+      <Dialog open={open} onOpenChange={handleOpenChange}>
+        <DialogContent className='max-h-[85vh] overflow-y-auto sm:max-w-lg'>
+          {open ? (
+            <SubscriptionReorderInner
+              key={innerKey}
+              initialFiles={files}
+              onGuardStateChange={setGuardState}
+              onRequestClose={requestClose}
+              onForceClose={forceClose}
+            />
+          ) : null}
+        </DialogContent>
+      </Dialog>
+
+      <UnsavedChangesAlertDialog
+        open={confirmDiscardOpen}
+        onCancel={handleCancelDiscard}
+        onDiscard={handleConfirmDiscard}
+      />
+    </>
   )
 }
 
@@ -159,10 +186,14 @@ function SortableSubscriptionRow({
 
 function SubscriptionReorderInner({
   initialFiles,
-  onClose,
+  onGuardStateChange,
+  onRequestClose,
+  onForceClose,
 }: {
   initialFiles: ReorderItem[]
-  onClose: () => void
+  onGuardStateChange: (state: DialogCloseGuardState) => void
+  onRequestClose: () => void
+  onForceClose: () => void
 }) {
   const queryClient = useQueryClient()
   const [items, setItems] = useState<ReorderItem[]>(initialFiles)
@@ -189,12 +220,19 @@ function SubscriptionReorderInner({
         queryKey: ['admin-subscribe-files'],
       })
       toast.success('订阅排序已更新')
-      onClose()
+      onForceClose()
     },
     onError: (error) => {
       handleServerError(error)
     },
   })
+
+  useEffect(() => {
+    onGuardStateChange({ isDirty, isPending: reorderMutation.isPending })
+    return () => {
+      onGuardStateChange({ isDirty: false, isPending: false })
+    }
+  }, [isDirty, reorderMutation.isPending, onGuardStateChange])
 
   const handleDragEnd = (event: DragEndEvent) => {
     const { active, over } = event
@@ -267,7 +305,7 @@ function SubscriptionReorderInner({
           <Button
             type='button'
             variant='outline'
-            onClick={onClose}
+            onClick={onRequestClose}
             disabled={reorderMutation.isPending}
           >
             取消

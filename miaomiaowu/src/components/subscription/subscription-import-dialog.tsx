@@ -1,9 +1,13 @@
-import { type FormEvent, useRef, useState } from 'react'
+import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { FileCode2, Globe, Loader2, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { handleServerError } from '@/lib/handle-server-error'
+import {
+  type DialogCloseGuardState,
+  useGuardedDialogClose,
+} from '@/hooks/use-guarded-dialog-close'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -25,7 +29,9 @@ import {
 } from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
+import { isSubscriptionImportDirty } from '@/components/subscription/subscription-dialog-guards'
 import { type AdminSubscribeFile } from '@/components/subscription/subscription-form-dialog'
+import { UnsavedChangesAlertDialog } from '@/components/subscription/unsaved-changes-alert-dialog'
 
 export type ImportDialogTab = 'import' | 'upload' | 'config'
 
@@ -44,30 +50,57 @@ export function SubscriptionImportDialog({
   onOpenChange,
   existingFiles,
 }: SubscriptionImportDialogProps) {
+  const {
+    confirmDiscardOpen,
+    setGuardState,
+    requestClose,
+    forceClose,
+    handleOpenChange,
+    handleCancelDiscard,
+    handleConfirmDiscard,
+  } = useGuardedDialogClose({
+    open,
+    onOpenChange,
+  })
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className='max-h-[90vh] overflow-y-auto sm:max-w-xl'>
-        {open ? (
-          <SubscriptionImportInner
-            key={`${initialTab}-${open}`}
-            initialTab={initialTab}
-            existingFiles={existingFiles}
-            onClose={() => onOpenChange(false)}
-          />
-        ) : null}
-      </DialogContent>
-    </Dialog>
+    <>
+      <Dialog open={open} onOpenChange={handleOpenChange}>
+        <DialogContent className='max-h-[90vh] overflow-y-auto sm:max-w-xl'>
+          {open ? (
+            <SubscriptionImportInner
+              key={`${initialTab}-${open}`}
+              initialTab={initialTab}
+              existingFiles={existingFiles}
+              onGuardStateChange={setGuardState}
+              onRequestClose={requestClose}
+              onForceClose={forceClose}
+            />
+          ) : null}
+        </DialogContent>
+      </Dialog>
+
+      <UnsavedChangesAlertDialog
+        open={confirmDiscardOpen}
+        onCancel={handleCancelDiscard}
+        onDiscard={handleConfirmDiscard}
+      />
+    </>
   )
 }
 
 function SubscriptionImportInner({
   initialTab,
   existingFiles,
-  onClose,
+  onGuardStateChange,
+  onRequestClose,
+  onForceClose,
 }: {
   initialTab: ImportDialogTab
   existingFiles: AdminSubscribeFile[]
-  onClose: () => void
+  onGuardStateChange: (state: DialogCloseGuardState) => void
+  onRequestClose: () => void
+  onForceClose: () => void
 }) {
   const queryClient = useQueryClient()
   const [activeTab, setActiveTab] = useState<ImportDialogTab>(initialTab)
@@ -113,7 +146,7 @@ function SubscriptionImportInner({
     onSuccess: () => {
       invalidateLists()
       toast.success('远程订阅导入成功')
-      onClose()
+      onForceClose()
     },
     onError: (error) => {
       handleServerError(error)
@@ -156,7 +189,7 @@ function SubscriptionImportInner({
           ? '订阅文件已覆盖更新'
           : '订阅文件上传成功'
       )
-      onClose()
+      onForceClose()
     },
     onError: (error) => {
       handleServerError(error)
@@ -179,7 +212,7 @@ function SubscriptionImportInner({
     onSuccess: () => {
       invalidateLists()
       toast.success('已从配置创建订阅')
-      onClose()
+      onForceClose()
     },
     onError: (error) => {
       handleServerError(error)
@@ -190,6 +223,31 @@ function SubscriptionImportInner({
     importMutation.isPending ||
     uploadMutation.isPending ||
     createFromConfigMutation.isPending
+
+  const isDirty = isSubscriptionImportDirty({
+    importName,
+    importUrl,
+    importFilename,
+    importDescription,
+    hasUploadFile: Boolean(uploadFile),
+    overwriteId,
+    defaultOverwriteId: NEW_UPLOAD_TARGET,
+    rawOutput,
+    uploadName,
+    uploadFilename,
+    uploadDescription,
+    configName,
+    configFilename,
+    configDescription,
+    configContent,
+  })
+
+  useEffect(() => {
+    onGuardStateChange({ isDirty, isPending })
+    return () => {
+      onGuardStateChange({ isDirty: false, isPending: false })
+    }
+  }, [isDirty, isPending, onGuardStateChange])
 
   const isOverwriteMode = overwriteId !== NEW_UPLOAD_TARGET
 
@@ -520,7 +578,7 @@ function SubscriptionImportInner({
         <Button
           type='button'
           variant='outline'
-          onClick={onClose}
+          onClick={onRequestClose}
           disabled={isPending}
         >
           取消
