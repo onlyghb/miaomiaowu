@@ -169,12 +169,17 @@ func (r *TrafficRepository) GetSubscribeFileByFilename(ctx context.Context, file
 	return file, nil
 }
 
-// CreateSubscribeFile inserts a new subscribe file record.
-func (r *TrafficRepository) CreateSubscribeFile(ctx context.Context, file SubscribeFile) (SubscribeFile, error) {
-	if r == nil || r.db == nil {
-		return SubscribeFile{}, errors.New("traffic repository not initialized")
-	}
+type preparedSubscribeFileWrite struct {
+	file              SubscribeFile
+	expireAt          any
+	rawOutput         int
+	selectedTagsJSON  string
+	selectedNodeIDs   string
+	selectedRuleIDs   string
+	selectedScriptIDs string
+}
 
+func prepareSubscribeFileWrite(file SubscribeFile) (preparedSubscribeFileWrite, error) {
 	file.Name = strings.TrimSpace(file.Name)
 	file.Description = strings.TrimSpace(file.Description)
 	file.URL = strings.TrimSpace(file.URL)
@@ -182,21 +187,19 @@ func (r *TrafficRepository) CreateSubscribeFile(ctx context.Context, file Subscr
 	file.Filename = strings.TrimSpace(file.Filename)
 
 	if file.Name == "" {
-		return SubscribeFile{}, errors.New("subscribe file name is required")
+		return preparedSubscribeFileWrite{}, errors.New("subscribe file name is required")
 	}
 	if file.Type != SubscribeTypeCreate && file.Type != SubscribeTypeImport && file.Type != SubscribeTypeUpload {
-		return SubscribeFile{}, errors.New("invalid subscribe file type")
+		return preparedSubscribeFileWrite{}, errors.New("invalid subscribe file type")
 	}
 	// URL只对import类型必填，upload类型可以为空
-	if (file.Type == SubscribeTypeImport) && file.URL == "" {
-		return SubscribeFile{}, errors.New("subscribe file url is required")
+	if file.Type == SubscribeTypeImport && file.URL == "" {
+		return preparedSubscribeFileWrite{}, errors.New("subscribe file url is required")
 	}
 	if file.Filename == "" {
-		return SubscribeFile{}, errors.New("subscribe file filename is required")
+		return preparedSubscribeFileWrite{}, errors.New("subscribe file filename is required")
 	}
 
-	// Generate file short code with retry logic for collision handling
-	const maxRetries = 10
 	var expireAt any
 	if file.ExpireAt != nil {
 		expireAt = *file.ExpireAt
@@ -211,6 +214,35 @@ func (r *TrafficRepository) CreateSubscribeFile(ctx context.Context, file Subscr
 	selectedNodeIDsJSON := serializeInt64Slice(file.SelectedNodeIDs)
 	selectedRuleIDsJSON := serializeInt64Slice(file.SelectedCustomRuleIDs)
 	selectedScriptIDsJSON := serializeInt64Slice(file.SelectedOverrideScriptIDs)
+	rawOutput := 0
+	if file.RawOutput {
+		rawOutput = 1
+	}
+
+	return preparedSubscribeFileWrite{
+		file:              file,
+		expireAt:          expireAt,
+		rawOutput:         rawOutput,
+		selectedTagsJSON:  selectedTagsJSON,
+		selectedNodeIDs:   selectedNodeIDsJSON,
+		selectedRuleIDs:   selectedRuleIDsJSON,
+		selectedScriptIDs: selectedScriptIDsJSON,
+	}, nil
+}
+
+// CreateSubscribeFile inserts a new subscribe file record.
+func (r *TrafficRepository) CreateSubscribeFile(ctx context.Context, file SubscribeFile) (SubscribeFile, error) {
+	if r == nil || r.db == nil {
+		return SubscribeFile{}, errors.New("traffic repository not initialized")
+	}
+
+	prepared, err := prepareSubscribeFileWrite(file)
+	if err != nil {
+		return SubscribeFile{}, err
+	}
+
+	// Generate file short code with retry logic for collision handling
+	const maxRetries = 10
 	for range maxRetries {
 		newFileShortCode, err := generateFileShortCode()
 		if err != nil {
@@ -219,12 +251,8 @@ func (r *TrafficRepository) CreateSubscribeFile(ctx context.Context, file Subscr
 
 		// Default auto_sync_custom_rules to 1 (enabled) for new subscribe files
 		// template_filename 默认为空，创建时不绑定模板
-		var rawOutputInt int
-		if file.RawOutput {
-			rawOutputInt = 1
-		}
 		res, err := r.db.ExecContext(ctx, `INSERT INTO subscribe_files (name, description, url, type, filename, file_short_code, custom_short_code, auto_sync_custom_rules, template_filename, selected_tags, selected_node_ids, selected_custom_rule_ids, selected_override_script_ids, expire_at, raw_output, traffic_limit, stats_server_ids, all_nodes) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			file.Name, file.Description, file.URL, file.Type, file.Filename, newFileShortCode, file.CustomShortCode, file.TemplateFilename, selectedTagsJSON, selectedNodeIDsJSON, selectedRuleIDsJSON, selectedScriptIDsJSON, expireAt, rawOutputInt, file.TrafficLimit, file.StatsServerIDs, file.AllNodes)
+			prepared.file.Name, prepared.file.Description, prepared.file.URL, prepared.file.Type, prepared.file.Filename, newFileShortCode, prepared.file.CustomShortCode, prepared.file.TemplateFilename, prepared.selectedTagsJSON, prepared.selectedNodeIDs, prepared.selectedRuleIDs, prepared.selectedScriptIDs, prepared.expireAt, prepared.rawOutput, prepared.file.TrafficLimit, prepared.file.StatsServerIDs, prepared.file.AllNodes)
 		if err != nil {
 			if strings.Contains(strings.ToLower(err.Error()), "unique") && strings.Contains(strings.ToLower(err.Error()), "file_short_code") {
 				// File short code collision, retry
@@ -257,50 +285,17 @@ func (r *TrafficRepository) UpdateSubscribeFile(ctx context.Context, file Subscr
 		return SubscribeFile{}, errors.New("subscribe file id is required")
 	}
 
-	file.Name = strings.TrimSpace(file.Name)
-	file.Description = strings.TrimSpace(file.Description)
-	file.URL = strings.TrimSpace(file.URL)
-	file.Type = strings.ToLower(strings.TrimSpace(file.Type))
-	file.Filename = strings.TrimSpace(file.Filename)
-
-	if file.Name == "" {
-		return SubscribeFile{}, errors.New("subscribe file name is required")
-	}
-	if file.Type != SubscribeTypeCreate && file.Type != SubscribeTypeImport && file.Type != SubscribeTypeUpload {
-		return SubscribeFile{}, errors.New("invalid subscribe file type")
-	}
-	// URL只对import类型必填，upload类型可以为空
-	if (file.Type == SubscribeTypeImport) && file.URL == "" {
-		return SubscribeFile{}, errors.New("subscribe file url is required")
-	}
-	if file.Filename == "" {
-		return SubscribeFile{}, errors.New("subscribe file filename is required")
+	prepared, err := prepareSubscribeFileWrite(file)
+	if err != nil {
+		return SubscribeFile{}, err
 	}
 
 	var autoSyncInt int
-	if file.AutoSyncCustomRules {
+	if prepared.file.AutoSyncCustomRules {
 		autoSyncInt = 1
 	}
-	var expireAt any
-	if file.ExpireAt != nil {
-		expireAt = *file.ExpireAt
-	}
-	// Serialize JSON fields
-	selectedTagsJSON := "[]"
-	if len(file.SelectedTags) > 0 {
-		if tagsBytes, err := json.Marshal(file.SelectedTags); err == nil {
-			selectedTagsJSON = string(tagsBytes)
-		}
-	}
-	selectedNodeIDsJSON := serializeInt64Slice(file.SelectedNodeIDs)
-	selectedRuleIDsJSON := serializeInt64Slice(file.SelectedCustomRuleIDs)
-	selectedScriptIDsJSON := serializeInt64Slice(file.SelectedOverrideScriptIDs)
-	var rawOutputInt int
-	if file.RawOutput {
-		rawOutputInt = 1
-	}
 	res, err := r.db.ExecContext(ctx, `UPDATE subscribe_files SET name = ?, description = ?, url = ?, type = ?, filename = ?, auto_sync_custom_rules = ?, template_filename = ?, selected_tags = ?, selected_node_ids = ?, selected_custom_rule_ids = ?, selected_override_script_ids = ?, custom_short_code = ?, expire_at = ?, raw_output = ?, traffic_limit = ?, stats_server_ids = ?, all_nodes = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-		file.Name, file.Description, file.URL, file.Type, file.Filename, autoSyncInt, file.TemplateFilename, selectedTagsJSON, selectedNodeIDsJSON, selectedRuleIDsJSON, selectedScriptIDsJSON, file.CustomShortCode, expireAt, rawOutputInt, file.TrafficLimit, file.StatsServerIDs, file.AllNodes, file.ID)
+		prepared.file.Name, prepared.file.Description, prepared.file.URL, prepared.file.Type, prepared.file.Filename, autoSyncInt, prepared.file.TemplateFilename, prepared.selectedTagsJSON, prepared.selectedNodeIDs, prepared.selectedRuleIDs, prepared.selectedScriptIDs, prepared.file.CustomShortCode, prepared.expireAt, prepared.rawOutput, prepared.file.TrafficLimit, prepared.file.StatsServerIDs, prepared.file.AllNodes, prepared.file.ID)
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") {
 			return SubscribeFile{}, ErrSubscribeFileExists
@@ -316,7 +311,7 @@ func (r *TrafficRepository) UpdateSubscribeFile(ctx context.Context, file Subscr
 		return SubscribeFile{}, ErrSubscribeFileNotFound
 	}
 
-	return r.GetSubscribeFileByID(ctx, file.ID)
+	return r.GetSubscribeFileByID(ctx, prepared.file.ID)
 }
 
 // ReorderSubscribeFiles updates sort_order for subscribe files based on the given ID order.

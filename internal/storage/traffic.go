@@ -2812,6 +2812,85 @@ func (r *TrafficRepository) UpsertUserSettings(ctx context.Context, settings Use
 	return nil
 }
 
+const externalSubscriptionSelectColumns = `id, username, name, COALESCE(name_prefix, ''), COALESCE(applied_name_prefix, ''), url, COALESCE(user_agent, 'clash-meta/2.4.0'), node_count, last_sync_at, COALESCE(upload, 0), COALESCE(download, 0), COALESCE(total, 0), expire, COALESCE(traffic_mode, 'both'), COALESCE(auto_update, 0), COALESCE(update_interval_minutes, 0), created_at, updated_at`
+
+func scanExternalSubscription(scanner rowScanner) (ExternalSubscription, error) {
+	var sub ExternalSubscription
+	var lastSyncAt, expire sql.NullTime
+	var autoUpdate int
+	if err := scanner.Scan(&sub.ID, &sub.Username, &sub.Name, &sub.NamePrefix, &sub.AppliedNamePrefix, &sub.URL, &sub.UserAgent, &sub.NodeCount, &lastSyncAt, &sub.Upload, &sub.Download, &sub.Total, &expire, &sub.TrafficMode, &autoUpdate, &sub.UpdateIntervalMinutes, &sub.CreatedAt, &sub.UpdatedAt); err != nil {
+		return ExternalSubscription{}, err
+	}
+	sub.AutoUpdate = autoUpdate != 0
+	if lastSyncAt.Valid {
+		sub.LastSyncAt = &lastSyncAt.Time
+	}
+	if expire.Valid {
+		sub.Expire = &expire.Time
+	}
+	return sub, nil
+}
+
+func scanExternalSubscriptions(rows *sql.Rows, iterateErrPrefix string) ([]ExternalSubscription, error) {
+	var subs []ExternalSubscription
+	for rows.Next() {
+		sub, err := scanExternalSubscription(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan external subscription: %w", err)
+		}
+		subs = append(subs, sub)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("%s: %w", iterateErrPrefix, err)
+	}
+
+	return subs, nil
+}
+
+type preparedExternalSubscriptionWrite struct {
+	sub        ExternalSubscription
+	autoUpdate int
+}
+
+func prepareExternalSubscriptionWrite(sub ExternalSubscription) (preparedExternalSubscriptionWrite, error) {
+	sub.Username = strings.TrimSpace(sub.Username)
+	if sub.Username == "" {
+		return preparedExternalSubscriptionWrite{}, errors.New("username is required")
+	}
+
+	sub.Name = strings.TrimSpace(sub.Name)
+	if sub.Name == "" {
+		return preparedExternalSubscriptionWrite{}, errors.New("subscription name is required")
+	}
+
+	sub.URL = strings.TrimSpace(sub.URL)
+	if sub.URL == "" {
+		return preparedExternalSubscriptionWrite{}, errors.New("subscription url is required")
+	}
+
+	sub.UserAgent = strings.TrimSpace(sub.UserAgent)
+	if sub.UserAgent == "" {
+		sub.UserAgent = "clash-meta/2.4.0"
+	}
+
+	sub.TrafficMode = strings.TrimSpace(sub.TrafficMode)
+	if sub.TrafficMode == "" {
+		sub.TrafficMode = "both"
+	}
+
+	autoUpdate := 0
+	if sub.AutoUpdate {
+		autoUpdate = 1
+	}
+	sub.UpdateIntervalMinutes = max(sub.UpdateIntervalMinutes, 0)
+
+	return preparedExternalSubscriptionWrite{
+		sub:        sub,
+		autoUpdate: autoUpdate,
+	}, nil
+}
+
 // ListExternalSubscriptions returns all external subscriptions for a user.
 func (r *TrafficRepository) ListExternalSubscriptions(ctx context.Context, username string) ([]ExternalSubscription, error) {
 	if r == nil || r.db == nil {
@@ -2823,36 +2902,13 @@ func (r *TrafficRepository) ListExternalSubscriptions(ctx context.Context, usern
 		return nil, errors.New("username is required")
 	}
 
-	const stmt = `SELECT id, username, name, COALESCE(name_prefix, ''), COALESCE(applied_name_prefix, ''), url, COALESCE(user_agent, 'clash-meta/2.4.0'), node_count, last_sync_at, COALESCE(upload, 0), COALESCE(download, 0), COALESCE(total, 0), expire, COALESCE(traffic_mode, 'both'), COALESCE(auto_update, 0), COALESCE(update_interval_minutes, 0), created_at, updated_at FROM external_subscriptions WHERE username = ? ORDER BY created_at DESC`
-	rows, err := r.db.QueryContext(ctx, stmt, username)
+	rows, err := r.db.QueryContext(ctx, `SELECT `+externalSubscriptionSelectColumns+` FROM external_subscriptions WHERE username = ? ORDER BY created_at DESC`, username)
 	if err != nil {
 		return nil, fmt.Errorf("list external subscriptions: %w", err)
 	}
 	defer rows.Close()
 
-	var subs []ExternalSubscription
-	for rows.Next() {
-		var sub ExternalSubscription
-		var lastSyncAt, expire sql.NullTime
-		var autoUpdate int
-		if err := rows.Scan(&sub.ID, &sub.Username, &sub.Name, &sub.NamePrefix, &sub.AppliedNamePrefix, &sub.URL, &sub.UserAgent, &sub.NodeCount, &lastSyncAt, &sub.Upload, &sub.Download, &sub.Total, &expire, &sub.TrafficMode, &autoUpdate, &sub.UpdateIntervalMinutes, &sub.CreatedAt, &sub.UpdatedAt); err != nil {
-			return nil, fmt.Errorf("scan external subscription: %w", err)
-		}
-		sub.AutoUpdate = autoUpdate != 0
-		if lastSyncAt.Valid {
-			sub.LastSyncAt = &lastSyncAt.Time
-		}
-		if expire.Valid {
-			sub.Expire = &expire.Time
-		}
-		subs = append(subs, sub)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate external subscriptions: %w", err)
-	}
-
-	return subs, nil
+	return scanExternalSubscriptions(rows, "iterate external subscriptions")
 }
 
 // GetExternalSubscription retrieves an external subscription by ID.
@@ -2871,23 +2927,13 @@ func (r *TrafficRepository) GetExternalSubscription(ctx context.Context, id int6
 		return sub, errors.New("username is required")
 	}
 
-	const stmt = `SELECT id, username, name, COALESCE(name_prefix, ''), COALESCE(applied_name_prefix, ''), url, COALESCE(user_agent, 'clash-meta/2.4.0'), node_count, last_sync_at, COALESCE(upload, 0), COALESCE(download, 0), COALESCE(total, 0), expire, COALESCE(traffic_mode, 'both'), COALESCE(auto_update, 0), COALESCE(update_interval_minutes, 0), created_at, updated_at FROM external_subscriptions WHERE id = ? AND username = ? LIMIT 1`
-	var lastSyncAt, expire sql.NullTime
-	var autoUpdate int
-	err := r.db.QueryRowContext(ctx, stmt, id, username).Scan(&sub.ID, &sub.Username, &sub.Name, &sub.NamePrefix, &sub.AppliedNamePrefix, &sub.URL, &sub.UserAgent, &sub.NodeCount, &lastSyncAt, &sub.Upload, &sub.Download, &sub.Total, &expire, &sub.TrafficMode, &autoUpdate, &sub.UpdateIntervalMinutes, &sub.CreatedAt, &sub.UpdatedAt)
+	row := r.db.QueryRowContext(ctx, `SELECT `+externalSubscriptionSelectColumns+` FROM external_subscriptions WHERE id = ? AND username = ? LIMIT 1`, id, username)
+	sub, err := scanExternalSubscription(row)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return sub, ErrExternalSubscriptionNotFound
 		}
 		return sub, fmt.Errorf("get external subscription: %w", err)
-	}
-	sub.AutoUpdate = autoUpdate != 0
-
-	if lastSyncAt.Valid {
-		sub.LastSyncAt = &lastSyncAt.Time
-	}
-	if expire.Valid {
-		sub.Expire = &expire.Time
 	}
 
 	return sub, nil
@@ -2909,23 +2955,15 @@ func (r *TrafficRepository) GetExternalSubscriptionByURL(ctx context.Context, us
 		return sub, errors.New("subscription url is required")
 	}
 
-	const stmt = `SELECT id, username, name, COALESCE(name_prefix, ''), COALESCE(applied_name_prefix, ''), url, COALESCE(user_agent, 'clash-meta/2.4.0'), node_count, last_sync_at, COALESCE(upload, 0), COALESCE(download, 0), COALESCE(total, 0), expire, COALESCE(traffic_mode, 'both'), COALESCE(auto_update, 0), COALESCE(update_interval_minutes, 0), created_at, updated_at FROM external_subscriptions WHERE username = ? AND url = ? LIMIT 1`
-	var lastSyncAt, expire sql.NullTime
-	var autoUpdate int
-	err := r.db.QueryRowContext(ctx, stmt, username, url).Scan(&sub.ID, &sub.Username, &sub.Name, &sub.NamePrefix, &sub.AppliedNamePrefix, &sub.URL, &sub.UserAgent, &sub.NodeCount, &lastSyncAt, &sub.Upload, &sub.Download, &sub.Total, &expire, &sub.TrafficMode, &autoUpdate, &sub.UpdateIntervalMinutes, &sub.CreatedAt, &sub.UpdatedAt)
+	row := r.db.QueryRowContext(ctx, `SELECT `+externalSubscriptionSelectColumns+` FROM external_subscriptions WHERE username = ? AND url = ? LIMIT 1`, username, url)
+	sub, err := scanExternalSubscription(row)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return sub, ErrExternalSubscriptionNotFound
 		}
 		return sub, fmt.Errorf("get external subscription by url: %w", err)
 	}
-	sub.AutoUpdate = autoUpdate != 0
-	if lastSyncAt.Valid {
-		sub.LastSyncAt = &lastSyncAt.Time
-	}
-	if expire.Valid {
-		sub.Expire = &expire.Time
-	}
+
 	return sub, nil
 }
 
@@ -2935,39 +2973,13 @@ func (r *TrafficRepository) CreateExternalSubscription(ctx context.Context, sub 
 		return 0, errors.New("traffic repository not initialized")
 	}
 
-	username := strings.TrimSpace(sub.Username)
-	if username == "" {
-		return 0, errors.New("username is required")
+	prepared, err := prepareExternalSubscriptionWrite(sub)
+	if err != nil {
+		return 0, err
 	}
-
-	name := strings.TrimSpace(sub.Name)
-	if name == "" {
-		return 0, errors.New("subscription name is required")
-	}
-
-	url := strings.TrimSpace(sub.URL)
-	if url == "" {
-		return 0, errors.New("subscription url is required")
-	}
-
-	userAgent := strings.TrimSpace(sub.UserAgent)
-	if userAgent == "" {
-		userAgent = "clash-meta/2.4.0"
-	}
-
-	trafficMode := strings.TrimSpace(sub.TrafficMode)
-	if trafficMode == "" {
-		trafficMode = "both"
-	}
-
-	autoUpdate := 0
-	if sub.AutoUpdate {
-		autoUpdate = 1
-	}
-	updateInterval := max(sub.UpdateIntervalMinutes, 0)
 
 	const stmt = `INSERT INTO external_subscriptions (username, name, name_prefix, applied_name_prefix, url, user_agent, node_count, last_sync_at, upload, download, total, expire, traffic_mode, auto_update, update_interval_minutes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-	result, err := r.db.ExecContext(ctx, stmt, username, name, sub.NamePrefix, sub.AppliedNamePrefix, url, userAgent, sub.NodeCount, sub.LastSyncAt, sub.Upload, sub.Download, sub.Total, sub.Expire, trafficMode, autoUpdate, updateInterval)
+	result, err := r.db.ExecContext(ctx, stmt, prepared.sub.Username, prepared.sub.Name, prepared.sub.NamePrefix, prepared.sub.AppliedNamePrefix, prepared.sub.URL, prepared.sub.UserAgent, prepared.sub.NodeCount, prepared.sub.LastSyncAt, prepared.sub.Upload, prepared.sub.Download, prepared.sub.Total, prepared.sub.Expire, prepared.sub.TrafficMode, prepared.autoUpdate, prepared.sub.UpdateIntervalMinutes)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
 			return 0, ErrExternalSubscriptionExists
@@ -2993,39 +3005,13 @@ func (r *TrafficRepository) UpdateExternalSubscription(ctx context.Context, sub 
 		return errors.New("subscription id is required")
 	}
 
-	username := strings.TrimSpace(sub.Username)
-	if username == "" {
-		return errors.New("username is required")
+	prepared, err := prepareExternalSubscriptionWrite(sub)
+	if err != nil {
+		return err
 	}
-
-	name := strings.TrimSpace(sub.Name)
-	if name == "" {
-		return errors.New("subscription name is required")
-	}
-
-	url := strings.TrimSpace(sub.URL)
-	if url == "" {
-		return errors.New("subscription url is required")
-	}
-
-	userAgent := strings.TrimSpace(sub.UserAgent)
-	if userAgent == "" {
-		userAgent = "clash-meta/2.4.0"
-	}
-
-	trafficMode := strings.TrimSpace(sub.TrafficMode)
-	if trafficMode == "" {
-		trafficMode = "both"
-	}
-
-	autoUpdate := 0
-	if sub.AutoUpdate {
-		autoUpdate = 1
-	}
-	updateInterval := max(sub.UpdateIntervalMinutes, 0)
 
 	const stmt = `UPDATE external_subscriptions SET name = ?, name_prefix = ?, applied_name_prefix = ?, url = ?, user_agent = ?, node_count = ?, last_sync_at = ?, upload = ?, download = ?, total = ?, expire = ?, traffic_mode = ?, auto_update = ?, update_interval_minutes = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND username = ?`
-	result, err := r.db.ExecContext(ctx, stmt, name, sub.NamePrefix, sub.AppliedNamePrefix, url, userAgent, sub.NodeCount, sub.LastSyncAt, sub.Upload, sub.Download, sub.Total, sub.Expire, trafficMode, autoUpdate, updateInterval, sub.ID, username)
+	result, err := r.db.ExecContext(ctx, stmt, prepared.sub.Name, prepared.sub.NamePrefix, prepared.sub.AppliedNamePrefix, prepared.sub.URL, prepared.sub.UserAgent, prepared.sub.NodeCount, prepared.sub.LastSyncAt, prepared.sub.Upload, prepared.sub.Download, prepared.sub.Total, prepared.sub.Expire, prepared.sub.TrafficMode, prepared.autoUpdate, prepared.sub.UpdateIntervalMinutes, prepared.sub.ID, prepared.sub.Username)
 	if err != nil {
 		return fmt.Errorf("update external subscription: %w", err)
 	}
@@ -3081,37 +3067,13 @@ func (r *TrafficRepository) ListAllExternalSubscriptions(ctx context.Context) ([
 		return nil, errors.New("traffic repository not initialized")
 	}
 
-	const stmt = `SELECT id, username, name, COALESCE(name_prefix, ''), COALESCE(applied_name_prefix, ''), url, COALESCE(user_agent, 'clash-meta/2.4.0'), node_count, last_sync_at, COALESCE(upload, 0), COALESCE(download, 0), COALESCE(total, 0), expire, COALESCE(traffic_mode, 'both'), COALESCE(auto_update, 0), COALESCE(update_interval_minutes, 0), created_at, updated_at FROM external_subscriptions ORDER BY created_at DESC`
-	rows, err := r.db.QueryContext(ctx, stmt)
+	rows, err := r.db.QueryContext(ctx, `SELECT `+externalSubscriptionSelectColumns+` FROM external_subscriptions ORDER BY created_at DESC`)
 	if err != nil {
 		return nil, fmt.Errorf("list all external subscriptions: %w", err)
 	}
 	defer rows.Close()
 
-	var subs []ExternalSubscription
-	for rows.Next() {
-		var sub ExternalSubscription
-		var lastSyncAt sql.NullTime
-		var expire sql.NullTime
-		var autoUpdate int
-		if err := rows.Scan(&sub.ID, &sub.Username, &sub.Name, &sub.NamePrefix, &sub.AppliedNamePrefix, &sub.URL, &sub.UserAgent, &sub.NodeCount, &lastSyncAt, &sub.Upload, &sub.Download, &sub.Total, &expire, &sub.TrafficMode, &autoUpdate, &sub.UpdateIntervalMinutes, &sub.CreatedAt, &sub.UpdatedAt); err != nil {
-			return nil, fmt.Errorf("scan external subscription: %w", err)
-		}
-		sub.AutoUpdate = autoUpdate != 0
-		if lastSyncAt.Valid {
-			sub.LastSyncAt = &lastSyncAt.Time
-		}
-		if expire.Valid {
-			sub.Expire = &expire.Time
-		}
-		subs = append(subs, sub)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate external subscriptions: %w", err)
-	}
-
-	return subs, nil
+	return scanExternalSubscriptions(rows, "iterate external subscriptions")
 }
 
 // GetSystemConfig retrieves the global system configuration.

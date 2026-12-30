@@ -168,23 +168,13 @@ func (r *TrafficRepository) ListSpeedTestResults(ctx context.Context, nodeID int
 
 // GetNodeByID 按 ID 查节点（不限 username，admin 用途）。
 func (r *TrafficRepository) GetNodeByID(ctx context.Context, id int64) (Node, error) {
-	var node Node
 	if r == nil || r.db == nil {
-		return node, ErrNodeNotFound
+		return Node{}, ErrNodeNotFound
 	}
-	var enabled int
-	var probeEnabled int
-	var tagsJSON string
-	var relayGroupNodeIDsJSON string
-	err := r.db.QueryRowContext(ctx,
-		`SELECT id, username, raw_url, node_name, protocol, parsed_config, singbox_config, COALESCE(resource_kind, 'outbound'), enabled, COALESCE(tag, 'personal'), COALESCE(original_server, ''), COALESCE(tags, '[]'), chain_proxy_node_id, COALESCE(relay_group_name,''), COALESCE(relay_group_node_ids,'[]'), COALESCE(probe_enabled, 0), created_at, updated_at FROM nodes WHERE id = ?`, id).
-		Scan(&node.ID, &node.Username, &node.RawURL, &node.NodeName, &node.Protocol, &node.ParsedConfig, &node.SingboxConfig, &node.ResourceKind, &enabled, &node.Tag, &node.OriginalServer, &tagsJSON, &node.ChainProxyNodeID, &node.RelayGroupName, &relayGroupNodeIDsJSON, &probeEnabled, &node.CreatedAt, &node.UpdatedAt)
+	row := r.db.QueryRowContext(ctx, `SELECT `+nodeSelectColumns+` FROM nodes WHERE id = ?`, id)
+	node, err := scanNode(row)
 	if err != nil {
-		return node, ErrNodeNotFound
+		return Node{}, ErrNodeNotFound
 	}
-	node.Enabled = enabled != 0
-	node.ProbeEnabled = probeEnabled != 0
-	scanNodeTags(&node, tagsJSON)
-	scanRelayGroupNodeIDs(&node, relayGroupNodeIDsJSON)
 	return node, nil
 }

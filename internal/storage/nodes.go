@@ -97,6 +97,101 @@ func (r *TrafficRepository) CheckNodeNameExists(ctx context.Context, nodeName, u
 	return count > 0, nil
 }
 
+const nodeSelectColumns = `id, username, raw_url, node_name, protocol, parsed_config, singbox_config, COALESCE(resource_kind, 'outbound'), enabled, COALESCE(tag, 'personal'), COALESCE(original_server, ''), COALESCE(tags, '[]'), chain_proxy_node_id, COALESCE(relay_group_name,''), COALESCE(relay_group_node_ids,'[]'), COALESCE(probe_enabled, 0), created_at, updated_at`
+
+func scanNode(scanner rowScanner) (Node, error) {
+	var node Node
+	var enabled int
+	var probeEnabled int
+	var tagsJSON, relayGroupNodeIDsJSON string
+	if err := scanner.Scan(&node.ID, &node.Username, &node.RawURL, &node.NodeName, &node.Protocol, &node.ParsedConfig, &node.SingboxConfig, &node.ResourceKind, &enabled, &node.Tag, &node.OriginalServer, &tagsJSON, &node.ChainProxyNodeID, &node.RelayGroupName, &relayGroupNodeIDsJSON, &probeEnabled, &node.CreatedAt, &node.UpdatedAt); err != nil {
+		return Node{}, err
+	}
+	node.ResourceKind = singbox.NormalizeResourceKind(node.ResourceKind, node.Protocol)
+	node.Enabled = enabled != 0
+	node.ProbeEnabled = probeEnabled != 0
+	scanNodeTags(&node, tagsJSON)
+	scanRelayGroupNodeIDs(&node, relayGroupNodeIDsJSON)
+	return node, nil
+}
+
+func scanNodes(rows *sql.Rows, iterateErrPrefix string) ([]Node, error) {
+	var nodes []Node
+	for rows.Next() {
+		node, err := scanNode(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan node: %w", err)
+		}
+		nodes = append(nodes, node)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("%s: %w", iterateErrPrefix, err)
+	}
+
+	return nodes, nil
+}
+
+type preparedNodeWrite struct {
+	node                  Node
+	tagsJSON              string
+	enabled               int
+	relayGroupNodeIDsJSON string
+}
+
+func prepareNodeWrite(node Node) (preparedNodeWrite, error) {
+	node.Username = strings.TrimSpace(node.Username)
+	node.RawURL = strings.TrimSpace(node.RawURL)
+	node.NodeName = strings.TrimSpace(node.NodeName)
+	node.Protocol = strings.ToLower(strings.TrimSpace(node.Protocol))
+	node.Tag = strings.TrimSpace(node.Tag)
+
+	if node.Username == "" {
+		return preparedNodeWrite{}, errors.New("username is required")
+	}
+	// RawURL 可以为空（手动 JSON / 订阅节点），但 SingboxConfig 必须存在
+	if node.RawURL == "" && node.SingboxConfig == "" {
+		return preparedNodeWrite{}, errors.New("raw URL or singbox config is required")
+	}
+	if node.NodeName == "" {
+		return preparedNodeWrite{}, errors.New("node name is required")
+	}
+	if node.Protocol == "" {
+		return preparedNodeWrite{}, errors.New("protocol is required")
+	}
+	node.ResourceKind = singbox.NormalizeResourceKind(node.ResourceKind, node.Protocol)
+	if node.SingboxConfig == "" {
+		node.SingboxConfig = "{}"
+	}
+	if node.Tag == "" {
+		node.Tag = "手动输入"
+	}
+
+	tagsJSON := serializeNodeTags(&node)
+
+	enabled := 0
+	if node.Enabled {
+		enabled = 1
+	}
+
+	// 互斥：中转组和单链式代理不能同时存在
+	if len(node.RelayGroupNodeIDs) > 0 {
+		node.ChainProxyNodeID = nil
+	}
+	if node.ChainProxyNodeID != nil {
+		node.RelayGroupName = ""
+		node.RelayGroupNodeIDs = nil
+	}
+	relayGroupNodeIDsJSON := serializeRelayGroupNodeIDs(node.RelayGroupNodeIDs)
+
+	return preparedNodeWrite{
+		node:                  node,
+		tagsJSON:              tagsJSON,
+		enabled:               enabled,
+		relayGroupNodeIDsJSON: relayGroupNodeIDsJSON,
+	}, nil
+}
+
 // ListNodes returns all nodes for a specific username.
 func (r *TrafficRepository) ListNodes(ctx context.Context, username string) ([]Node, error) {
 	if r == nil || r.db == nil {
@@ -108,34 +203,13 @@ func (r *TrafficRepository) ListNodes(ctx context.Context, username string) ([]N
 		return nil, errors.New("username is required")
 	}
 
-	rows, err := r.db.QueryContext(ctx, `SELECT id, username, raw_url, node_name, protocol, parsed_config, singbox_config, COALESCE(resource_kind, 'outbound'), enabled, COALESCE(tag, 'personal'), COALESCE(original_server, ''), COALESCE(tags, '[]'), chain_proxy_node_id, COALESCE(relay_group_name,''), COALESCE(relay_group_node_ids,'[]'), COALESCE(probe_enabled, 0), created_at, updated_at FROM nodes WHERE username = ? ORDER BY created_at DESC`, username)
+	rows, err := r.db.QueryContext(ctx, `SELECT `+nodeSelectColumns+` FROM nodes WHERE username = ? ORDER BY created_at DESC`, username)
 	if err != nil {
 		return nil, fmt.Errorf("list nodes: %w", err)
 	}
 	defer rows.Close()
 
-	var nodes []Node
-	for rows.Next() {
-		var node Node
-		var enabled int
-		var probeEnabled int
-		var tagsJSON, relayGroupNodeIDsJSON string
-		if err := rows.Scan(&node.ID, &node.Username, &node.RawURL, &node.NodeName, &node.Protocol, &node.ParsedConfig, &node.SingboxConfig, &node.ResourceKind, &enabled, &node.Tag, &node.OriginalServer, &tagsJSON, &node.ChainProxyNodeID, &node.RelayGroupName, &relayGroupNodeIDsJSON, &probeEnabled, &node.CreatedAt, &node.UpdatedAt); err != nil {
-			return nil, fmt.Errorf("scan node: %w", err)
-		}
-		node.ResourceKind = singbox.NormalizeResourceKind(node.ResourceKind, node.Protocol)
-		node.Enabled = enabled != 0
-		node.ProbeEnabled = probeEnabled != 0
-		scanNodeTags(&node, tagsJSON)
-		scanRelayGroupNodeIDs(&node, relayGroupNodeIDsJSON)
-		nodes = append(nodes, node)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate nodes: %w", err)
-	}
-
-	return nodes, nil
+	return scanNodes(rows, "iterate nodes")
 }
 
 // GetNode retrieves a single node by ID and username.
@@ -154,21 +228,14 @@ func (r *TrafficRepository) GetNode(ctx context.Context, id int64, username stri
 		return node, errors.New("username is required")
 	}
 
-	var enabled int
-	var probeEnabled int
-	var tagsJSON, relayGroupNodeIDsJSON string
-	row := r.db.QueryRowContext(ctx, `SELECT id, username, raw_url, node_name, protocol, parsed_config, singbox_config, COALESCE(resource_kind, 'outbound'), enabled, COALESCE(tag, 'personal'), COALESCE(original_server, ''), COALESCE(tags, '[]'), chain_proxy_node_id, COALESCE(relay_group_name,''), COALESCE(relay_group_node_ids,'[]'), COALESCE(probe_enabled, 0), created_at, updated_at FROM nodes WHERE id = ? AND username = ? LIMIT 1`, id, username)
-	if err := row.Scan(&node.ID, &node.Username, &node.RawURL, &node.NodeName, &node.Protocol, &node.ParsedConfig, &node.SingboxConfig, &node.ResourceKind, &enabled, &node.Tag, &node.OriginalServer, &tagsJSON, &node.ChainProxyNodeID, &node.RelayGroupName, &relayGroupNodeIDsJSON, &probeEnabled, &node.CreatedAt, &node.UpdatedAt); err != nil {
+	row := r.db.QueryRowContext(ctx, `SELECT `+nodeSelectColumns+` FROM nodes WHERE id = ? AND username = ? LIMIT 1`, id, username)
+	node, err := scanNode(row)
+	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return node, ErrNodeNotFound
 		}
 		return node, fmt.Errorf("get node: %w", err)
 	}
-	node.ResourceKind = singbox.NormalizeResourceKind(node.ResourceKind, node.Protocol)
-	node.Enabled = enabled != 0
-	node.ProbeEnabled = probeEnabled != 0
-	scanNodeTags(&node, tagsJSON)
-	scanRelayGroupNodeIDs(&node, relayGroupNodeIDsJSON)
 
 	return node, nil
 }
@@ -179,51 +246,12 @@ func (r *TrafficRepository) CreateNode(ctx context.Context, node Node) (Node, er
 		return Node{}, errors.New("traffic repository not initialized")
 	}
 
-	node.Username = strings.TrimSpace(node.Username)
-	node.RawURL = strings.TrimSpace(node.RawURL)
-	node.NodeName = strings.TrimSpace(node.NodeName)
-	node.Protocol = strings.ToLower(strings.TrimSpace(node.Protocol))
-	node.Tag = strings.TrimSpace(node.Tag)
-
-	if node.Username == "" {
-		return Node{}, errors.New("username is required")
-	}
-	// RawURL 可以为空（手动 JSON / 订阅节点），但 SingboxConfig 必须存在
-	if node.RawURL == "" && node.SingboxConfig == "" {
-		return Node{}, errors.New("raw URL or singbox config is required")
-	}
-	if node.NodeName == "" {
-		return Node{}, errors.New("node name is required")
-	}
-	if node.Protocol == "" {
-		return Node{}, errors.New("protocol is required")
-	}
-	node.ResourceKind = singbox.NormalizeResourceKind(node.ResourceKind, node.Protocol)
-	if node.SingboxConfig == "" {
-		node.SingboxConfig = "{}"
-	}
-	if node.Tag == "" {
-		node.Tag = "手动输入"
+	prepared, err := prepareNodeWrite(node)
+	if err != nil {
+		return Node{}, err
 	}
 
-	tagsJSON := serializeNodeTags(&node)
-
-	enabled := 0
-	if node.Enabled {
-		enabled = 1
-	}
-
-	// 互斥：中转组和单链式代理不能同时存在
-	if len(node.RelayGroupNodeIDs) > 0 {
-		node.ChainProxyNodeID = nil
-	}
-	if node.ChainProxyNodeID != nil {
-		node.RelayGroupName = ""
-		node.RelayGroupNodeIDs = nil
-	}
-	relayGroupNodeIDsJSON := serializeRelayGroupNodeIDs(node.RelayGroupNodeIDs)
-
-	res, err := r.db.ExecContext(ctx, `INSERT INTO nodes (username, raw_url, node_name, protocol, parsed_config, singbox_config, resource_kind, enabled, tag, tags, original_server, chain_proxy_node_id, relay_group_name, relay_group_node_ids) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, node.Username, node.RawURL, node.NodeName, node.Protocol, node.ParsedConfig, node.SingboxConfig, node.ResourceKind, enabled, node.Tag, tagsJSON, node.OriginalServer, node.ChainProxyNodeID, node.RelayGroupName, relayGroupNodeIDsJSON)
+	res, err := r.db.ExecContext(ctx, `INSERT INTO nodes (username, raw_url, node_name, protocol, parsed_config, singbox_config, resource_kind, enabled, tag, tags, original_server, chain_proxy_node_id, relay_group_name, relay_group_node_ids) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, prepared.node.Username, prepared.node.RawURL, prepared.node.NodeName, prepared.node.Protocol, prepared.node.ParsedConfig, prepared.node.SingboxConfig, prepared.node.ResourceKind, prepared.enabled, prepared.node.Tag, prepared.tagsJSON, prepared.node.OriginalServer, prepared.node.ChainProxyNodeID, prepared.node.RelayGroupName, prepared.relayGroupNodeIDsJSON)
 	if err != nil {
 		return Node{}, fmt.Errorf("create node: %w", err)
 	}
@@ -233,7 +261,7 @@ func (r *TrafficRepository) CreateNode(ctx context.Context, node Node) (Node, er
 		return Node{}, fmt.Errorf("fetch node id: %w", err)
 	}
 
-	return r.GetNode(ctx, id, node.Username)
+	return r.GetNode(ctx, id, prepared.node.Username)
 }
 
 // UpdateNode updates an existing proxy node.
@@ -246,51 +274,12 @@ func (r *TrafficRepository) UpdateNode(ctx context.Context, node Node) (Node, er
 		return Node{}, errors.New("node id is required")
 	}
 
-	node.Username = strings.TrimSpace(node.Username)
-	node.RawURL = strings.TrimSpace(node.RawURL)
-	node.NodeName = strings.TrimSpace(node.NodeName)
-	node.Protocol = strings.ToLower(strings.TrimSpace(node.Protocol))
-	node.Tag = strings.TrimSpace(node.Tag)
-
-	if node.Username == "" {
-		return Node{}, errors.New("username is required")
-	}
-	// RawURL 可以为空（手动 JSON / 订阅节点），但 SingboxConfig 必须存在
-	if node.RawURL == "" && node.SingboxConfig == "" {
-		return Node{}, errors.New("raw URL or singbox config is required")
-	}
-	if node.NodeName == "" {
-		return Node{}, errors.New("node name is required")
-	}
-	if node.Protocol == "" {
-		return Node{}, errors.New("protocol is required")
-	}
-	node.ResourceKind = singbox.NormalizeResourceKind(node.ResourceKind, node.Protocol)
-	if node.SingboxConfig == "" {
-		node.SingboxConfig = "{}"
-	}
-	if node.Tag == "" {
-		node.Tag = "手动输入"
+	prepared, err := prepareNodeWrite(node)
+	if err != nil {
+		return Node{}, err
 	}
 
-	tagsJSON := serializeNodeTags(&node)
-
-	enabled := 0
-	if node.Enabled {
-		enabled = 1
-	}
-
-	// 互斥：中转组和单链式代理不能同时存在
-	if len(node.RelayGroupNodeIDs) > 0 {
-		node.ChainProxyNodeID = nil
-	}
-	if node.ChainProxyNodeID != nil {
-		node.RelayGroupName = ""
-		node.RelayGroupNodeIDs = nil
-	}
-	relayGroupNodeIDsJSON := serializeRelayGroupNodeIDs(node.RelayGroupNodeIDs)
-
-	res, err := r.db.ExecContext(ctx, `UPDATE nodes SET raw_url = ?, node_name = ?, protocol = ?, parsed_config = ?, singbox_config = ?, resource_kind = ?, enabled = ?, tag = ?, tags = ?, original_server = ?, chain_proxy_node_id = ?, relay_group_name = ?, relay_group_node_ids = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND username = ?`, node.RawURL, node.NodeName, node.Protocol, node.ParsedConfig, node.SingboxConfig, node.ResourceKind, enabled, node.Tag, tagsJSON, node.OriginalServer, node.ChainProxyNodeID, node.RelayGroupName, relayGroupNodeIDsJSON, node.ID, node.Username)
+	res, err := r.db.ExecContext(ctx, `UPDATE nodes SET raw_url = ?, node_name = ?, protocol = ?, parsed_config = ?, singbox_config = ?, resource_kind = ?, enabled = ?, tag = ?, tags = ?, original_server = ?, chain_proxy_node_id = ?, relay_group_name = ?, relay_group_node_ids = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND username = ?`, prepared.node.RawURL, prepared.node.NodeName, prepared.node.Protocol, prepared.node.ParsedConfig, prepared.node.SingboxConfig, prepared.node.ResourceKind, prepared.enabled, prepared.node.Tag, prepared.tagsJSON, prepared.node.OriginalServer, prepared.node.ChainProxyNodeID, prepared.node.RelayGroupName, prepared.relayGroupNodeIDsJSON, prepared.node.ID, prepared.node.Username)
 	if err != nil {
 		return Node{}, fmt.Errorf("update node: %w", err)
 	}
@@ -303,7 +292,7 @@ func (r *TrafficRepository) UpdateNode(ctx context.Context, node Node) (Node, er
 		return Node{}, ErrNodeNotFound
 	}
 
-	return r.GetNode(ctx, node.ID, node.Username)
+	return r.GetNode(ctx, prepared.node.ID, prepared.node.Username)
 }
 
 // DeleteNode removes a proxy node.
