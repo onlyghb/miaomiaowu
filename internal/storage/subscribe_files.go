@@ -211,7 +211,7 @@ func (r *TrafficRepository) CreateSubscribeFile(ctx context.Context, file Subscr
 	selectedNodeIDsJSON := serializeInt64Slice(file.SelectedNodeIDs)
 	selectedRuleIDsJSON := serializeInt64Slice(file.SelectedCustomRuleIDs)
 	selectedScriptIDsJSON := serializeInt64Slice(file.SelectedOverrideScriptIDs)
-	for i := 0; i < maxRetries; i++ {
+	for range maxRetries {
 		newFileShortCode, err := generateFileShortCode()
 		if err != nil {
 			return SubscribeFile{}, fmt.Errorf("generate file short code: %w", err)

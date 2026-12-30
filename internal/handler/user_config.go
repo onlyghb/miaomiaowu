@@ -252,10 +252,7 @@ func handleUpdateUserConfig(w http.ResponseWriter, r *http.Request, repo *storag
 	}
 
 	// Validate cache expire minutes
-	cacheExpireMinutes := payload.CacheExpireMinutes
-	if cacheExpireMinutes < 0 {
-		cacheExpireMinutes = 0
-	}
+	cacheExpireMinutes := max(payload.CacheExpireMinutes, 0)
 
 	// Handle template_version, default to "v2" if not provided
 	templateVersion := strings.TrimSpace(payload.TemplateVersion)

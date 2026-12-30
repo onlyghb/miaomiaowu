@@ -8,7 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -86,7 +86,7 @@ func TestPermanentSubscriptionTracksAllNodes(t *testing.T) {
 	shortLink := NewShortLinkHandler(repo, sub)
 	assertNodes := func(want ...string) {
 		t.Helper()
-		sort.Strings(want)
+		slices.Sort(want)
 		for _, viaShortLink := range []bool{false, true} {
 			w := httptest.NewRecorder()
 			if viaShortLink {
@@ -113,16 +113,16 @@ func TestPermanentSubscriptionTracksAllNodes(t *testing.T) {
 			for _, p := range cfg.Proxies {
 				got = append(got, p.Name)
 			}
-			sort.Strings(got)
+			slices.Sort(got)
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("proxies short=%v: got %v, want %v", viaShortLink, got, want)
 			}
 			for _, group := range cfg.Groups {
 				if group.Name == "PROXY" {
 					members := append([]string(nil), group.Proxies...)
-					sort.Strings(members)
+					slices.Sort(members)
 					expected := append([]string{"DIRECT"}, want...)
-					sort.Strings(expected)
+					slices.Sort(expected)
 					if !reflect.DeepEqual(members, expected) {
 						t.Fatalf("group members = %v, want %v", members, expected)
 					}

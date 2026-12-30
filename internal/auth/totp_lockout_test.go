@@ -14,7 +14,7 @@ func TestTwoFactorPendingStore_LockoutAfterMaxAttempts(t *testing.T) {
 	}
 
 	// 上限前的失败:不锁定,令牌仍有效。
-	for i := 0; i < maxTwoFactorAttempts-1; i++ {
+	for i := range maxTwoFactorAttempts - 1 {
 		if locked := s.RecordFailure(tok); locked {
 			t.Fatalf("第 %d 次失败就锁定了,过早", i+1)
 		}

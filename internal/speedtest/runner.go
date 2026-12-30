@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -119,10 +120,7 @@ func RunNodeTest(ctx context.Context, mihomoBin, clashConfigJSON string, opts Op
 
 	latency := measureLatency(ctx)
 
-	threads := opts.Threads
-	if threads <= 1 {
-		threads = 1
-	}
+	threads := max(opts.Threads, 1)
 	n, dur, err := downloadTimed(ctx, testURL, opts.TestDuration, opts.TestBytes, threads)
 	if err != nil {
 		return Result{LatencyMs: latency, EgressIP: egressIP}, fmt.Errorf("下载测速失败: %w", err)
@@ -264,24 +262,13 @@ func measureLatencyCloudflare(ctx context.Context, samples int, timeout time.Dur
 		return -1
 	}
 	// 取最快 2 个均值(去掉首包冷启动的最慢);不足 2 个全取
-	sortInt64Asc(probes)
-	keep := 2
-	if len(probes) < keep {
-		keep = len(probes)
-	}
+	slices.Sort(probes)
+	keep := min(len(probes), 2)
 	var sum int64
-	for i := 0; i < keep; i++ {
+	for i := range keep {
 		sum += probes[i]
 	}
 	return sum / int64(keep)
-}
-
-func sortInt64Asc(a []int64) {
-	for i := 1; i < len(a); i++ {
-		for j := i; j > 0 && a[j] < a[j-1]; j-- {
-			a[j], a[j-1] = a[j-1], a[j]
-		}
-	}
 }
 
 func measureEgressIP(ctx context.Context) string {

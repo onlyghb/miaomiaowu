@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"io"
+	"maps"
 	"mime"
 	"mime/quotedprintable"
 	"net"
@@ -387,12 +388,8 @@ func TestSMTPChannelValidate(t *testing.T) {
 	}
 	for _, c := range cases {
 		p := map[string]string{}
-		for k, v := range ok {
-			p[k] = v
-		}
-		for k, v := range c.patch {
-			p[k] = v
-		}
+		maps.Copy(p, ok)
+		maps.Copy(p, c.patch)
 		err := ValidateChannel(ChannelConfig{Type: ChannelSMTP, Enabled: true, Params: p})
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: 期望含 %q,得到 %v", c.name, c.want, err)

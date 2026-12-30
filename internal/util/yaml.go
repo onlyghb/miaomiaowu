@@ -2,6 +2,7 @@ package util
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 
 	"gopkg.in/yaml.v3"
@@ -84,12 +85,7 @@ func ReorderProxyNode(proxyNode *yaml.Node) *yaml.Node {
 
 // isPriorityField checks if a field name is in the priority list
 func isPriorityField(key string) bool {
-	for _, pf := range ProxyPriorityFields {
-		if key == pf {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(ProxyPriorityFields, key)
 }
 
 // ValueToYAMLNode converts a Go value to a yaml.Node with proper type tags

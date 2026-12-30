@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -47,22 +48,15 @@ func ValidChannelType(t ChannelType) bool {
 
 // SecretParam 该参数是否是密钥(读出时要掩码)。
 func SecretParam(t ChannelType, key string) bool {
-	for _, k := range channelSpecs[t].secrets {
-		if k == key {
-			return true
-		}
+	if slices.Contains(channelSpecs[t].secrets, key) {
+		return true
 	}
 	return PasswordParam(t, key)
 }
 
 // PasswordParam 该参数是否是密码类密钥(见 channelSpec.passwords)。
 func PasswordParam(t ChannelType, key string) bool {
-	for _, k := range channelSpecs[t].passwords {
-		if k == key {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(channelSpecs[t].passwords, key)
 }
 
 // passwordMask 密码类密钥的掩码,一个字符都不露。

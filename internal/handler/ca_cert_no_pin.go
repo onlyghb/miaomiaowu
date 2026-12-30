@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"log"
+	"maps"
 	"net/http"
 	"strconv"
 	"strings"
@@ -70,9 +71,7 @@ func LoadCACertNoPin(ctx context.Context, repo *storage.TrafficRepository) {
 		var m map[string]bool
 		if json.Unmarshal([]byte(raw), &m) == nil {
 			certProbeTrustMu.Lock()
-			for k, v := range m {
-				certProbeTrust[k] = v
-			}
+			maps.Copy(certProbeTrust, m)
 			certProbeTrustMu.Unlock()
 		}
 	}
@@ -169,9 +168,7 @@ func currentCertTrustIndex() *certTrustIndex {
 	}
 	certProbeTrustMu.Lock()
 	probe := make(map[string]bool, len(certProbeTrust))
-	for k, v := range certProbeTrust {
-		probe[k] = v
-	}
+	maps.Copy(probe, certProbeTrust)
 	certProbeTrustMu.Unlock()
 	certTrustCache = buildCertTrustIndex(probe)
 	certTrustCacheBuilt = time.Now()

@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 
 	"miaomiaowu/internal/logger"
@@ -192,7 +192,7 @@ func sbObjectFromMap(m map[string]any) (*sbObject, error) {
 			rest = append(rest, k)
 		}
 	}
-	sort.Strings(rest)
+	slices.Sort(rest)
 	for _, k := range append([]string{"type", "tag"}, rest...) {
 		v, ok := m[k]
 		if !ok {
@@ -787,13 +787,7 @@ func injectProxiesIntoSingboxTemplate(templateContent string, proxies []map[stri
 			return "", err
 		}
 		if def := ob.str("default"); def != "" {
-			found := false
-			for _, tag := range expanded {
-				if tag == def {
-					found = true
-					break
-				}
-			}
+			found := slices.Contains(expanded, def)
 			if !found {
 				ob.del("default")
 			}

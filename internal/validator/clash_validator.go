@@ -3,6 +3,7 @@ package validator
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -526,7 +527,7 @@ func reorderProxyFields(proxy map[string]any) map[string]any {
 
 	// 再添加其他字段
 	for key, val := range proxy {
-		if !contains(priorityKeys, key) {
+		if !slices.Contains(priorityKeys, key) {
 			ordered[key] = val
 		}
 	}
@@ -547,19 +548,10 @@ func reorderGroupFields(group map[string]any) map[string]any {
 
 	// 再添加其他字段
 	for key, val := range group {
-		if !contains(priorityKeys, key) {
+		if !slices.Contains(priorityKeys, key) {
 			ordered[key] = val
 		}
 	}
 
 	return ordered
-}
-
-func contains(slice []string, item string) bool {
-	for _, s := range slice {
-		if s == item {
-			return true
-		}
-	}
-	return false
 }

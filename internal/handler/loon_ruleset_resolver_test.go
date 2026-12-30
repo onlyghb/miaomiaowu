@@ -76,7 +76,7 @@ func TestConvertRuleSetPayloadRejects(t *testing.T) {
 	}
 	var b strings.Builder
 	b.WriteString("payload:\n")
-	for i := 0; i < loonRuleSetMaxLines+1; i++ {
+	for range loonRuleSetMaxLines + 1 {
 		b.WriteString("  - a.com\n")
 	}
 	if _, ok := convertRuleSetPayload([]byte(b.String()), "domain", "P"); ok {

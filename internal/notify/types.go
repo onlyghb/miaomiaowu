@@ -1,5 +1,7 @@
 package notify
 
+import "slices"
+
 // EventType enumerates notification categories.
 type EventType string
 
@@ -108,12 +110,7 @@ func (c ChannelConfig) Subscribed(t EventType) bool {
 		return true
 	}
 	g := EventGroup(t)
-	for _, e := range c.Events {
-		if e == g {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(c.Events, g)
 }
 
 // Msg 交给渠道发送的一条消息。Body 是 Telegram legacy Markdown(*粗体*、`代码`),

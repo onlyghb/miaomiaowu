@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
+	"slices"
 	"sync"
 )
 
@@ -134,7 +134,7 @@ func (n *Notifier) targetsLocked(t EventType) []*channelWorker {
 	for id := range n.workers {
 		ids = append(ids, id)
 	}
-	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	slices.Sort(ids)
 	var out []*channelWorker
 	for _, id := range ids {
 		if w := n.workers[id]; w.eligible(t) {

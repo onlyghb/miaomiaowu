@@ -2189,7 +2189,7 @@ func (r *TrafficRepository) GetOrCreateUserToken(ctx context.Context, username s
 		// Generate new token and user short code with retry logic
 		newToken := uuid.NewString()
 		const maxRetries = 10
-		for i := 0; i < maxRetries; i++ {
+		for range maxRetries {
 			newUserShortCode, err := generateUserShortCode()
 			if err != nil {
 				return "", fmt.Errorf("generate user short code: %w", err)
@@ -2226,7 +2226,7 @@ func (r *TrafficRepository) ResetUserToken(ctx context.Context, username string)
 
 	// Generate new user short code with retry logic
 	const maxRetries = 10
-	for i := 0; i < maxRetries; i++ {
+	for range maxRetries {
 		newUserShortCode, err := generateUserShortCode()
 		if err != nil {
 			return "", fmt.Errorf("generate user short code: %w", err)
@@ -2339,7 +2339,7 @@ func (r *TrafficRepository) generateMissingFileShortCodes() error {
 	// Generate file short code for each file
 	for _, id := range fileIDs {
 		const maxRetries = 10
-		for i := 0; i < maxRetries; i++ {
+		for range maxRetries {
 			newShortCode, err := generateFileShortCode()
 			if err != nil {
 				return fmt.Errorf("generate file short code: %w", err)
@@ -2380,7 +2380,7 @@ func (r *TrafficRepository) generateMissingUserShortCodes() error {
 	// Generate user short code for each user
 	for _, username := range usernames {
 		const maxRetries = 10
-		for i := 0; i < maxRetries; i++ {
+		for range maxRetries {
 			newShortCode, err := generateUserShortCode()
 			if err != nil {
 				return fmt.Errorf("generate user short code: %w", err)
@@ -2436,7 +2436,7 @@ func (r *TrafficRepository) ResetAllSubscriptionShortURLs(ctx context.Context) e
 // resetFileShortCode resets the file short code for a single subscribe_file.
 func (r *TrafficRepository) resetFileShortCode(ctx context.Context, fileID int64) error {
 	const maxRetries = 10
-	for i := 0; i < maxRetries; i++ {
+	for range maxRetries {
 		newShortCode, err := generateFileShortCode()
 		if err != nil {
 			return fmt.Errorf("generate file short code: %w", err)
@@ -3538,10 +3538,7 @@ func (r *TrafficRepository) UpsertUserSettings(ctx context.Context, settings Use
 		syncScope = "saved_only"
 	}
 
-	cacheExpireMinutes := settings.CacheExpireMinutes
-	if cacheExpireMinutes < 0 {
-		cacheExpireMinutes = 0
-	}
+	cacheExpireMinutes := max(settings.CacheExpireMinutes, 0)
 
 	// Serialize node_order to JSON
 	nodeOrderJSON := "[]"
@@ -3750,10 +3747,7 @@ func (r *TrafficRepository) CreateExternalSubscription(ctx context.Context, sub 
 	if sub.AutoUpdate {
 		autoUpdate = 1
 	}
-	updateInterval := sub.UpdateIntervalMinutes
-	if updateInterval < 0 {
-		updateInterval = 0
-	}
+	updateInterval := max(sub.UpdateIntervalMinutes, 0)
 
 	const stmt = `INSERT INTO external_subscriptions (username, name, name_prefix, applied_name_prefix, url, user_agent, node_count, last_sync_at, upload, download, total, expire, traffic_mode, auto_update, update_interval_minutes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 	result, err := r.db.ExecContext(ctx, stmt, username, name, sub.NamePrefix, sub.AppliedNamePrefix, url, userAgent, sub.NodeCount, sub.LastSyncAt, sub.Upload, sub.Download, sub.Total, sub.Expire, trafficMode, autoUpdate, updateInterval)
@@ -3811,10 +3805,7 @@ func (r *TrafficRepository) UpdateExternalSubscription(ctx context.Context, sub 
 	if sub.AutoUpdate {
 		autoUpdate = 1
 	}
-	updateInterval := sub.UpdateIntervalMinutes
-	if updateInterval < 0 {
-		updateInterval = 0
-	}
+	updateInterval := max(sub.UpdateIntervalMinutes, 0)
 
 	const stmt = `UPDATE external_subscriptions SET name = ?, name_prefix = ?, applied_name_prefix = ?, url = ?, user_agent = ?, node_count = ?, last_sync_at = ?, upload = ?, download = ?, total = ?, expire = ?, traffic_mode = ?, auto_update = ?, update_interval_minutes = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND username = ?`
 	result, err := r.db.ExecContext(ctx, stmt, name, sub.NamePrefix, sub.AppliedNamePrefix, url, userAgent, sub.NodeCount, sub.LastSyncAt, sub.Upload, sub.Download, sub.Total, sub.Expire, trafficMode, autoUpdate, updateInterval, sub.ID, username)

@@ -332,10 +332,7 @@ func (s *NodeProbeScheduler) maybeResyncSubscriptions(ctx context.Context, t sto
 
 	// 冷却:重同步要对外发 HTTP 拉订阅。节点永久挂掉时不能每轮都去敲机场接口 ——
 	// 取「用户设的阈值」与「硬下限」中较大的那个。
-	cooldown := time.Duration(resyncMinutes) * time.Minute
-	if cooldown < nodeProbeResyncMinInterval {
-		cooldown = nodeProbeResyncMinInterval
-	}
+	cooldown := max(time.Duration(resyncMinutes)*time.Minute, nodeProbeResyncMinInterval)
 	if !s.resyncAllowed(t.Username, cooldown) {
 		return
 	}

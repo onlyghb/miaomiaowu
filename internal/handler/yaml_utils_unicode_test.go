@@ -144,7 +144,7 @@ func TestRemoveUnicodeEscapeQuotesRandomRoundTrip(t *testing.T) {
 	}
 	scalar := func() *yaml.Node { return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: str()} }
 	key := func(name string) *yaml.Node { return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: name} }
-	for round := 0; round < 2000; round++ {
+	for round := range 2000 {
 		doc := &yaml.Node{Kind: yaml.MappingNode, Content: []*yaml.Node{
 			key("rules"), {Kind: yaml.SequenceNode, Content: []*yaml.Node{scalar(), scalar()}},
 			key("proxies"), {Kind: yaml.SequenceNode, Style: yaml.FlowStyle, Content: []*yaml.Node{scalar(), scalar()}},

@@ -3,6 +3,7 @@ package main
 import (
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 )
 
@@ -54,12 +55,7 @@ func withCORS(next http.Handler, allowedOrigins []string) http.Handler {
 }
 
 func originAllowed(origin string, allowed []string) bool {
-	for _, o := range allowed {
-		if o == origin {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(allowed, origin)
 }
 
 func setCORSHeaders(w http.ResponseWriter, origin string, allowAll bool) {
