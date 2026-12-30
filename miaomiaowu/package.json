@@ -14,7 +14,7 @@
     "knip": "knip",
     "test": "vitest run",
     "sync-version": "bash ../scripts/sync-version.sh",
-    "version": "npm run sync-version && git add -A"
+    "version": "npm run sync-version"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

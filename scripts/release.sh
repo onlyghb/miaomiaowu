@@ -34,16 +34,24 @@ if [ -z "$INSERT_LINE" ]; then
   exit 1
 fi
 
-# 获取上一个 tag
-PREV_TAG="$(git describe --tags --abbrev=0 2>/dev/null || true)"
-if [ -z "$PREV_TAG" ]; then
-  echo "[ERROR] 没有找到上一个 tag，无法生成 changelog" >&2
+# 校验 Git 暂存区是否干净，避免无关的已暂存改动被带入发布 commit
+if ! git diff --cached --quiet; then
+  echo "[ERROR] Git 暂存区已有未提交的改动，请先提交或取消暂存后再执行发布" >&2
+  git diff --cached --name-status >&2 || true
   exit 1
 fi
 
-# 收集自上个 tag 以来的 commit messages（排除版本号 commit 和 merge commit）
+# 获取上一个 v* 版本 tag（忽略 latest-main 等非版本 tag）
+PREV_TAG="$(git describe --tags --match 'v*' --abbrev=0 2>/dev/null || true)"
+
+# 收集自上个 v* tag 以来的 commit messages（首次发布时收集截至 HEAD 的提交，排除版本号 commit 和 merge commit）
 # 排除版本号 commit(v0.9.3)及其 revert(Revert "v0.9.3"):撤回一次发布再重发时,这两条都不该进 changelog
-COMMITS="$(git log "${PREV_TAG}..HEAD" --pretty=format:"- %s" --no-merges | grep -Ev '^- (v[0-9]|Revert "v[0-9])' || true)"
+if [ -n "$PREV_TAG" ]; then
+  COMMITS="$(git log "${PREV_TAG}..HEAD" --pretty=format:"- %s" --no-merges | grep -Ev '^- (v[0-9]|Revert "v[0-9])' || true)"
+else
+  echo "[INFO] 未找到历史 v* tag，将收集截至 HEAD 的提交生成首次发布 changelog"
+  COMMITS="$(git log HEAD --pretty=format:"- %s" --no-merges | grep -Ev '^- (v[0-9]|Revert "v[0-9])' || true)"
+fi
 if [ -z "$COMMITS" ]; then
   echo "[SKIP] 没有新的 commit，跳过发布"
   exit 0
@@ -56,7 +64,7 @@ echo ""
 # 1. bump version
 echo "[1/4] 升级版本号..."
 cd "$PROJECT_ROOT/miaomiaowu"
-npm version "$BUMP_TYPE" --no-git-tag-version
+npm version "$BUMP_TYPE" --no-git-tag-version --ignore-scripts
 NEW_VERSION="$(node -p "require('./package.json').version")"
 cd "$PROJECT_ROOT"
 
