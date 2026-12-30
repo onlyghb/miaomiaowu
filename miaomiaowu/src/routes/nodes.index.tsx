@@ -19,6 +19,7 @@ import {
   getGeoIPInfo,
   hasRegionEmoji,
 } from '@/lib/country-flag'
+import { getApiErrorMessage } from '@/lib/handle-server-error'
 import { profileQueryFn } from '@/lib/profile'
 import { type ClashProxy, type ProxyNode } from '@/lib/proxy-types'
 import URI_Producer from '@/lib/substore/producers/uri'
@@ -95,6 +96,79 @@ function updateSingboxConfigTag(
   } catch {
     return config
   }
+}
+
+type NodeUpdatePayload = {
+  raw_url: string
+  node_name: string
+  protocol: string
+  parsed_config: string
+  singbox_config: string
+  resource_kind?: string
+  enabled: boolean
+  tag: string
+  tags: string[]
+  chain_proxy_node_id: number | null
+}
+
+function buildNodeUpdatePayload(
+  node: ParsedNode,
+  overrides: Partial<NodeUpdatePayload> = {}
+): NodeUpdatePayload {
+  return {
+    raw_url: node.raw_url,
+    node_name: node.node_name,
+    protocol: node.protocol,
+    parsed_config: node.parsed_config,
+    singbox_config: node.singbox_config,
+    resource_kind: node.resource_kind,
+    enabled: node.enabled,
+    tag: node.tag,
+    tags: node.tags || [node.tag],
+    chain_proxy_node_id: node.chain_proxy_node_id ?? null,
+    ...overrides,
+  }
+}
+
+type ResolveNodeRegionFlagResult =
+  | { status: 'ok'; flag: string }
+  | { status: 'no-ip' }
+  | { status: 'no-region' }
+
+async function resolveNodeRegionFlag(
+  server: string,
+  options?: { ignoreDnsError?: boolean }
+): Promise<ResolveNodeRegionFlagResult> {
+  let ip = server
+  if (!isIpAddress(server)) {
+    try {
+      const dnsRes = await api.get(
+        `/api/dns/resolve?hostname=${encodeURIComponent(server)}`
+      )
+      ip = dnsRes.data?.ips?.[0] || ''
+    } catch (error) {
+      if (options?.ignoreDnsError) {
+        return { status: 'no-ip' }
+      }
+      throw error
+    }
+  }
+  if (!ip) {
+    return { status: 'no-ip' }
+  }
+  const geo = await getGeoIPInfo(ip)
+  const flag = geo?.country_code ? countryCodeToFlag(geo.country_code) : ''
+  if (!flag) {
+    return { status: 'no-region' }
+  }
+  return { status: 'ok', flag }
+}
+
+function toggleSetItem<T>(prev: Set<T>, item: T): Set<T> {
+  const next = new Set(prev)
+  if (next.has(item)) next.delete(item)
+  else next.add(item)
+  return next
 }
 
 function buildTempNodeFromSaved(node: ParsedNode): TempNode {
@@ -513,8 +587,7 @@ function NodesPage() {
       setInspectNodeId(null)
     },
     onError: (error: unknown) => {
-      const err = error as { response?: { data?: { error?: string } } }
-      toast.error(err.response?.data?.error || '节点配置更新失败')
+      toast.error(getApiErrorMessage(error, '节点配置更新失败'))
     },
   })
 
@@ -523,18 +596,14 @@ function NodesPage() {
       const target = savedNodes.find((n) => n.id === id)
       if (!target) throw new Error('未找到节点')
       const updatedSingbox = updateSingboxConfigTag(target.singbox_config, name)
-      const response = await api.put(`/api/admin/nodes/${id}`, {
-        raw_url: target.raw_url,
-        node_name: name,
-        protocol: target.protocol,
-        parsed_config: updatedSingbox || target.parsed_config,
-        singbox_config: updatedSingbox,
-        resource_kind: target.resource_kind,
-        enabled: target.enabled,
-        tag: target.tag,
-        tags: target.tags || [target.tag],
-        chain_proxy_node_id: target.chain_proxy_node_id ?? null,
-      })
+      const response = await api.put(
+        `/api/admin/nodes/${id}`,
+        buildNodeUpdatePayload(target, {
+          node_name: name,
+          parsed_config: updatedSingbox || target.parsed_config,
+          singbox_config: updatedSingbox,
+        })
+      )
       return response.data
     },
     onSuccess: () => {
@@ -543,8 +612,7 @@ function NodesPage() {
       queryClient.invalidateQueries({ queryKey: ['nodes'] })
     },
     onError: (error: unknown) => {
-      const err = error as { response?: { data?: { error?: string } } }
-      toast.error(err.response?.data?.error || '节点名称更新失败')
+      toast.error(getApiErrorMessage(error, '节点名称更新失败'))
     },
   })
 
@@ -583,8 +651,7 @@ function NodesPage() {
       setImportDialogOpen(false)
     },
     onError: (error: unknown) => {
-      const err = error as { response?: { data?: { error?: string } } }
-      toast.error(err.response?.data?.error || '节点导入失败')
+      toast.error(getApiErrorMessage(error, '节点导入失败'))
     },
   })
 
@@ -685,8 +752,7 @@ function NodesPage() {
       batchCreateMutation.mutate({ nodes: tempNodes, tag: finalTag })
     },
     onError: (error: unknown) => {
-      const err = error as { response?: { data?: { error?: string } } }
-      toast.error(err.response?.data?.error || '拉取订阅失败')
+      toast.error(getApiErrorMessage(error, '拉取订阅失败'))
     },
   })
 
@@ -700,8 +766,7 @@ function NodesPage() {
       toast.success('节点已删除')
     },
     onError: (error: unknown) => {
-      const err = error as { response?: { data?: { error?: string } } }
-      toast.error(err.response?.data?.error || '删除失败')
+      toast.error(getApiErrorMessage(error, '删除失败'))
     },
   })
 
@@ -717,8 +782,7 @@ function NodesPage() {
       toast.success('所有节点已清空')
     },
     onError: (error: unknown) => {
-      const err = error as { response?: { data?: { error?: string } } }
-      toast.error(err.response?.data?.error || '清空失败')
+      toast.error(getApiErrorMessage(error, '清空失败'))
     },
   })
 
@@ -732,18 +796,13 @@ function NodesPage() {
     }) => {
       const node = savedNodes.find((n) => n.id === nodeId)
       if (!node) throw new Error('节点未找到')
-      return api.put(`/api/admin/nodes/${nodeId}`, {
-        raw_url: node.raw_url,
-        node_name: node.node_name,
-        protocol: node.protocol,
-        parsed_config: node.parsed_config,
-        singbox_config: node.singbox_config,
-        resource_kind: node.resource_kind,
-        enabled: node.enabled,
-        tag: tags[0] || '',
-        tags,
-        chain_proxy_node_id: node.chain_proxy_node_id ?? null,
-      })
+      return api.put(
+        `/api/admin/nodes/${nodeId}`,
+        buildNodeUpdatePayload(node, {
+          tag: tags[0] || '',
+          tags,
+        })
+      )
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['nodes'] })
@@ -781,18 +840,13 @@ function NodesPage() {
               ? currentTags
               : [...currentTags, tag]
           }
-          return api.put(`/api/admin/nodes/${id}`, {
-            raw_url: node.raw_url,
-            node_name: node.node_name,
-            protocol: node.protocol,
-            parsed_config: node.parsed_config,
-            singbox_config: node.singbox_config,
-            resource_kind: node.resource_kind,
-            enabled: node.enabled,
-            tag: nextTags[0] || '',
-            tags: nextTags,
-            chain_proxy_node_id: node.chain_proxy_node_id ?? null,
-          })
+          return api.put(
+            `/api/admin/nodes/${id}`,
+            buildNodeUpdatePayload(node, {
+              tag: nextTags[0] || '',
+              tags: nextTags,
+            })
+          )
         })
       )
     },
@@ -820,8 +874,7 @@ function NodesPage() {
       setSelectedNodeIds(new Set())
     },
     onError: (error: unknown) => {
-      const err = error as { response?: { data?: { error?: string } } }
-      toast.error(err.response?.data?.error || '批量修改名称失败')
+      toast.error(getApiErrorMessage(error, '批量修改名称失败'))
     },
   })
 
@@ -841,8 +894,7 @@ function NodesPage() {
       setSelectedNodeIds(new Set())
     },
     onError: (error: unknown) => {
-      const err = error as { response?: { data?: { error?: string } } }
-      toast.error(err.response?.data?.error || '批量关闭证书验证失败')
+      toast.error(getApiErrorMessage(error, '批量关闭证书验证失败'))
     },
   })
 
@@ -865,8 +917,7 @@ function NodesPage() {
       setRealityOpen(false)
     },
     onError: (error: unknown) => {
-      const err = error as { response?: { data?: { error?: string } } }
-      toast.error(err.response?.data?.error || 'REALITY 参数修改失败')
+      toast.error(getApiErrorMessage(error, 'REALITY 参数修改失败'))
     },
   })
 
@@ -885,8 +936,7 @@ function NodesPage() {
       setIpMenuState(null)
     },
     onError: (error: unknown) => {
-      const err = error as { response?: { data?: { error?: string } } }
-      toast.error(err.response?.data?.error || '服务器地址更新失败')
+      toast.error(getApiErrorMessage(error, '服务器地址更新失败'))
       setResolvingIpFor(null)
     },
   })
@@ -903,8 +953,7 @@ function NodesPage() {
       toast.success('已恢复原始域名')
     },
     onError: (error: unknown) => {
-      const err = error as { response?: { data?: { error?: string } } }
-      toast.error(err.response?.data?.error || '恢复原始域名失败')
+      toast.error(getApiErrorMessage(error, '恢复原始域名失败'))
     },
   })
 
@@ -943,8 +992,7 @@ function NodesPage() {
       setExchangeSourceNode(null)
     },
     onError: (error: unknown) => {
-      const err = error as { response?: { data?: { error?: string } } }
-      toast.error(err.response?.data?.error || '创建链式代理节点失败')
+      toast.error(getApiErrorMessage(error, '创建链式代理节点失败'))
     },
   })
 
@@ -964,21 +1012,11 @@ function NodesPage() {
 
   // Handlers
   const handleToggleProtocol = useCallback((protocol: string) => {
-    setSelectedProtocols((prev) => {
-      const next = new Set(prev)
-      if (next.has(protocol)) next.delete(protocol)
-      else next.add(protocol)
-      return next
-    })
+    setSelectedProtocols((prev) => toggleSetItem(prev, protocol))
   }, [])
 
   const handleToggleTag = useCallback((tag: string) => {
-    setSelectedTags((prev) => {
-      const next = new Set(prev)
-      if (next.has(tag)) next.delete(tag)
-      else next.add(tag)
-      return next
-    })
+    setSelectedTags((prev) => toggleSetItem(prev, tag))
   }, [])
 
   const handleClearFilters = useCallback(() => {
@@ -1148,26 +1186,16 @@ function NodesPage() {
       const nodeKey = String(node.dbId)
       setAddingRegionEmojiFor(nodeKey)
       try {
-        let ip = server
-        if (!isIpAddress(server)) {
-          const dnsRes = await api.get(
-            `/api/dns/resolve?hostname=${encodeURIComponent(server)}`
-          )
-          ip = dnsRes.data?.ips?.[0] || ''
-        }
-        if (!ip) {
+        const result = await resolveNodeRegionFlag(server)
+        if (result.status === 'no-ip') {
           toast.error('无法解析节点 IP')
           return
         }
-        const geo = await getGeoIPInfo(ip)
-        const flag = geo?.country_code
-          ? countryCodeToFlag(geo.country_code)
-          : ''
-        if (!flag) {
+        if (result.status === 'no-region') {
           toast.error('未能识别节点所属地区')
           return
         }
-        const nextName = `${flag} ${node.name}`
+        const nextName = `${result.flag} ${node.name}`
         await updateNodeNameMutateAsync({
           id: node.dbId,
           name: nextName,
@@ -1192,40 +1220,23 @@ function NodesPage() {
         if (!node || !node.dbNode || hasRegionEmoji(node.name)) continue
         const { server } = extractNodeEndpoint(node)
         if (!server) continue
-        let ip = server
-        if (!isIpAddress(server)) {
-          try {
-            const dnsRes = await api.get(
-              `/api/dns/resolve?hostname=${encodeURIComponent(server)}`
-            )
-            ip = dnsRes.data?.ips?.[0] || ''
-          } catch {
-            continue
-          }
-        }
-        if (!ip) continue
-        const geo = await getGeoIPInfo(ip)
-        const flag = geo?.country_code
-          ? countryCodeToFlag(geo.country_code)
-          : ''
-        if (!flag) continue
-        const newName = `${flag} ${node.name}`
+        const result = await resolveNodeRegionFlag(server, {
+          ignoreDnsError: true,
+        })
+        if (result.status !== 'ok') continue
+        const newName = `${result.flag} ${node.name}`
         const updatedSingbox = updateSingboxConfigTag(
           node.dbNode.singbox_config,
           newName
         )
-        await api.put(`/api/admin/nodes/${id}`, {
-          raw_url: node.dbNode.raw_url,
-          node_name: newName,
-          protocol: node.dbNode.protocol,
-          parsed_config: updatedSingbox || node.dbNode.parsed_config,
-          singbox_config: updatedSingbox,
-          resource_kind: node.dbNode.resource_kind,
-          enabled: node.dbNode.enabled,
-          tag: node.dbNode.tag,
-          tags: node.dbNode.tags || [node.dbNode.tag],
-          chain_proxy_node_id: node.dbNode.chain_proxy_node_id ?? null,
-        })
+        await api.put(
+          `/api/admin/nodes/${id}`,
+          buildNodeUpdatePayload(node.dbNode, {
+            node_name: newName,
+            parsed_config: updatedSingbox || node.dbNode.parsed_config,
+            singbox_config: updatedSingbox,
+          })
+        )
         updated += 1
       }
       queryClient.invalidateQueries({ queryKey: ['nodes'] })
@@ -1251,7 +1262,7 @@ function NodesPage() {
         )
       })
       .catch((err) => {
-        toast.error(err.response?.data?.error || '批量删除失败')
+        toast.error(getApiErrorMessage(err, '批量删除失败'))
       })
   }, [selectedNodeIds, queryClient])
 
@@ -1284,8 +1295,7 @@ function NodesPage() {
         setTempSubUrl(`${window.location.origin}${response.data.url}`)
         toast.success('临时订阅链接已生成')
       } catch (err: unknown) {
-        const e = err as { response?: { data?: { error?: string } } }
-        toast.error(e.response?.data?.error || '生成临时订阅失败')
+        toast.error(getApiErrorMessage(err, '生成临时订阅失败'))
       } finally {
         setTempSubGenerating(false)
       }
@@ -1454,7 +1464,7 @@ function NodesPage() {
                   ? '已有节点已更新，请选择新增节点'
                   : response.data.message || '外部订阅同步成功'
               },
-              error: (error) => error.response?.data?.error || '同步失败',
+              error: (error) => getApiErrorMessage(error, '同步失败'),
             })
           }}
           onOpenImport={() => setImportDialogOpen(true)}
