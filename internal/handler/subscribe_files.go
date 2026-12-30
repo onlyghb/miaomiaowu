@@ -58,6 +58,25 @@ func (h *subscribeFilesHandler) ensureFilenameAvailable(ctx context.Context, fil
 	return fmt.Errorf("文件名 %s 已被订阅「%s」使用，请更换文件名", filename, existing.Name)
 }
 
+func (h *subscribeFilesHandler) validateCustomShortCode(ctx context.Context, rawCode string, excludeFilename string) (string, error) {
+	code := strings.TrimSpace(rawCode)
+	if code == "" {
+		return "", nil
+	}
+	for _, c := range code {
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) {
+			return "", errors.New("自定义连接只能包含字母和数字")
+		}
+	}
+	fileCodes, err := h.repo.GetAllFileShortCodes(ctx)
+	if err == nil {
+		if fn, exists := fileCodes[code]; exists && fn != excludeFilename {
+			return "", errors.New("该自定义连接已被其他订阅使用")
+		}
+	}
+	return code, nil
+}
+
 // NewSubscribeFilesHandler returns an admin-only handler for managing subscribe files.
 func NewSubscribeFilesHandler(repo *storage.TrafficRepository) http.Handler {
 	if repo == nil {
@@ -175,9 +194,13 @@ func (h *subscribeFilesHandler) handleCreate(w http.ResponseWriter, r *http.Requ
 	}
 	req.Filename = filename
 
+	description := ""
+	if req.Description != nil {
+		description = *req.Description
+	}
 	file := storage.SubscribeFile{
 		Name:        req.Name,
-		Description: req.Description,
+		Description: description,
 		URL:         req.URL,
 		Type:        req.Type,
 		Filename:    req.Filename,
@@ -506,8 +529,8 @@ func (h *subscribeFilesHandler) handleUpdate(w http.ResponseWriter, r *http.Requ
 	if req.Name != "" {
 		existing.Name = req.Name
 	}
-	if req.Description != "" {
-		existing.Description = req.Description
+	if req.Description != nil {
+		existing.Description = *req.Description
 	}
 	if req.URL != "" {
 		existing.URL = req.URL
@@ -541,6 +564,10 @@ func (h *subscribeFilesHandler) handleUpdate(w http.ResponseWriter, r *http.Requ
 			templateJustBound = true
 		}
 	}
+	if req.AllNodes != nil {
+		existing.AllNodes = *req.AllNodes
+		tagsChanged = true
+	}
 	// 更新选中的节点标签(legacy)
 	if req.SelectedTags != nil {
 		existing.SelectedTags = req.SelectedTags
@@ -557,22 +584,10 @@ func (h *subscribeFilesHandler) handleUpdate(w http.ResponseWriter, r *http.Requ
 	}
 	// 更新自定义短链接码
 	if req.CustomShortCode != nil {
-		code := strings.TrimSpace(*req.CustomShortCode)
-		if code != "" {
-			for _, c := range code {
-				if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) {
-					writeBadRequest(w, "自定义连接只能包含字母和数字")
-					return
-				}
-			}
-			// 同表唯一性：不能与其他订阅的 file_short_code 或 custom_short_code 冲突
-			fileCodes, err := h.repo.GetAllFileShortCodes(r.Context())
-			if err == nil {
-				if fn, exists := fileCodes[code]; exists && fn != existing.Filename {
-					writeBadRequest(w, "该自定义连接已被其他订阅使用")
-					return
-				}
-			}
+		code, codeErr := h.validateCustomShortCode(r.Context(), *req.CustomShortCode, existing.Filename)
+		if codeErr != nil {
+			writeBadRequest(w, codeErr.Error())
+			return
 		}
 		existing.CustomShortCode = code
 		if m := GetSilentModeManager(); m != nil {
@@ -737,7 +752,7 @@ func parseFilenameFromContentDisposition(header string) string {
 
 type subscribeFileRequest struct {
 	Name                      string   `json:"name"`
-	Description               string   `json:"description"`
+	Description               *string  `json:"description,omitempty"`
 	URL                       string   `json:"url"`
 	Type                      string   `json:"type"`
 	Filename                  string   `json:"filename"`
@@ -747,6 +762,7 @@ type subscribeFileRequest struct {
 	TemplateFilename          *string  `json:"template_filename,omitempty"`
 	SelectedTags              []string `json:"selected_tags,omitempty"`
 	SelectedNodeIDs           []int64  `json:"selected_node_ids,omitempty"`
+	AllNodes                  *bool    `json:"all_nodes,omitempty"`
 	CustomShortCode           *string  `json:"custom_short_code,omitempty"` // 自定义短链接码
 	ExpireAt                  *string  `json:"expire_at,omitempty"`
 	RawOutput                 *bool    `json:"raw_output,omitempty"` // 非Clash配置，直接输出原始内容
@@ -1136,8 +1152,11 @@ func (h *subscribeFilesHandler) handleCreateAggregate(w http.ResponseWriter, r *
 		Description      string   `json:"description"`
 		Filename         string   `json:"filename"`
 		SelectedTags     []string `json:"selected_tags"`
+		SelectedNodeIDs  []int64  `json:"selected_node_ids"`
 		AllNodes         bool     `json:"all_nodes"`
 		TemplateFilename string   `json:"template_filename"`
+		ExpireAt         *string  `json:"expire_at,omitempty"`
+		CustomShortCode  *string  `json:"custom_short_code,omitempty"`
 		TrafficLimit     *float64 `json:"traffic_limit"`
 		StatsServerIDs   string   `json:"stats_server_ids"`
 	}
@@ -1166,12 +1185,43 @@ func (h *subscribeFilesHandler) handleCreateAggregate(w http.ResponseWriter, r *
 		tagSet[t] = struct{}{}
 		tags = append(tags, t)
 	}
+	// normalize node IDs
+	nodeIDSet := make(map[int64]struct{})
+	var nodeIDs []int64
+	for _, id := range req.SelectedNodeIDs {
+		if id <= 0 {
+			continue
+		}
+		if _, ok := nodeIDSet[id]; ok {
+			continue
+		}
+		nodeIDSet[id] = struct{}{}
+		nodeIDs = append(nodeIDs, id)
+	}
 	if req.AllNodes {
 		tags = nil
+		nodeIDs = nil
+	} else if len(nodeIDs) > 0 {
+		tags = nil
 	}
-	if len(tags) == 0 && !req.AllNodes {
-		writeBadRequest(w, "请至少选择一个源订阅/标签")
+	if len(tags) == 0 && len(nodeIDs) == 0 && !req.AllNodes {
+		writeBadRequest(w, "请至少选择一个源订阅/标签或节点")
 		return
+	}
+
+	expireAt, err := parseExpireAt(req.ExpireAt)
+	if err != nil {
+		writeBadRequest(w, "过期时间格式不正确，需为 RFC3339")
+		return
+	}
+
+	customShortCode := ""
+	if req.CustomShortCode != nil {
+		customShortCode, err = h.validateCustomShortCode(r.Context(), *req.CustomShortCode, "")
+		if err != nil {
+			writeBadRequest(w, err.Error())
+			return
+		}
 	}
 
 	username := auth.UsernameFromContext(r.Context())
@@ -1184,7 +1234,7 @@ func (h *subscribeFilesHandler) handleCreateAggregate(w http.ResponseWriter, r *
 	if filename == "" {
 		filename = req.Name
 	}
-	filename, err := sanitizeSubscribeFilename(filename)
+	filename, err = sanitizeSubscribeFilename(filename)
 	if err != nil {
 		writeBadRequest(w, err.Error())
 		return
@@ -1196,24 +1246,42 @@ func (h *subscribeFilesHandler) handleCreateAggregate(w http.ResponseWriter, r *
 
 	description := strings.TrimSpace(req.Description)
 	if description == "" {
-		description = "聚合订阅: " + strings.Join(tags, ", ")
-		if req.AllNodes {
+		switch {
+		case req.AllNodes:
 			description = "永久订阅：自动包含全部已启用节点"
+		case len(nodeIDs) > 0:
+			description = fmt.Sprintf("节点订阅：已选 %d 个节点", len(nodeIDs))
+		default:
+			description = "聚合订阅: " + strings.Join(tags, ", ")
 		}
 	}
 
+	templateFilename := strings.TrimSpace(req.TemplateFilename)
+
 	// Build initial content (also used as fallback file on disk)
 	var content []byte
-	if req.AllNodes {
-		subHandler := NewSubscriptionHandlerConcrete(h.repo, "subscribes")
-		file := storage.SubscribeFile{AllNodes: true, TemplateFilename: strings.TrimSpace(req.TemplateFilename)}
-		if file.TemplateFilename != "" {
-			content, err = subHandler.generateFromTemplate(r.Context(), username, file)
+	subHandler := NewSubscriptionHandlerConcrete(h.repo, "subscribes")
+	previewFile := storage.SubscribeFile{
+		AllNodes:         req.AllNodes,
+		SelectedTags:     tags,
+		SelectedNodeIDs:  nodeIDs,
+		TemplateFilename: templateFilename,
+	}
+	switch {
+	case req.AllNodes:
+		if templateFilename != "" {
+			content, err = subHandler.generateFromTemplate(r.Context(), username, previewFile)
 		} else {
-			content, err = subHandler.generateFromAllNodes(r.Context(), username, file)
+			content, err = subHandler.generateFromAllNodes(r.Context(), username, previewFile)
 		}
-	} else {
-		content, err = buildAggregateConfigContent(r.Context(), h.repo, username, tags, strings.TrimSpace(req.TemplateFilename))
+	case len(nodeIDs) > 0:
+		if isSingboxTemplateFile(templateFilename) {
+			content, err = subHandler.generateFromTemplate(r.Context(), username, previewFile)
+		} else {
+			content, err = subHandler.generateFromDynamicNodes(r.Context(), username, previewFile)
+		}
+	default:
+		content, err = buildAggregateConfigContent(r.Context(), h.repo, username, tags, templateFilename)
 	}
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err)
@@ -1237,10 +1305,12 @@ func (h *subscribeFilesHandler) handleCreateAggregate(w http.ResponseWriter, r *
 		URL:              "",
 		Type:             storage.SubscribeTypeCreate,
 		Filename:         filename,
-		TemplateFilename: strings.TrimSpace(req.TemplateFilename),
+		TemplateFilename: templateFilename,
 		SelectedTags:     tags,
-		SelectedNodeIDs:  nil, // 必须为空：按标签动态跟踪源订阅节点变化
+		SelectedNodeIDs:  nodeIDs,
 		AllNodes:         req.AllNodes,
+		ExpireAt:         expireAt,
+		CustomShortCode:  customShortCode,
 		TrafficLimit:     req.TrafficLimit,
 		StatsServerIDs:   req.StatsServerIDs,
 	}
@@ -1254,6 +1324,12 @@ func (h *subscribeFilesHandler) handleCreateAggregate(w http.ResponseWriter, r *
 		}
 		writeError(w, http.StatusBadRequest, err)
 		return
+	}
+
+	if customShortCode != "" {
+		if m := GetSilentModeManager(); m != nil {
+			m.InvalidateShortLinkCache()
+		}
 	}
 
 	// 若绑定了 sing-box 模板，异步再刷一次确保与 regenerateFromTemplate 一致

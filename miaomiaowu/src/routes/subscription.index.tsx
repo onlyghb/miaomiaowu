@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, createFileRoute, redirect } from '@tanstack/react-router'
 import { Base64 } from 'js-base64'
 import {
@@ -9,8 +9,12 @@ import {
   Copy,
   Download,
   FileStack,
+  Loader2,
+  Pencil,
+  Plus,
   QrCode,
   RefreshCw,
+  Trash2,
 } from 'lucide-react'
 import { QRCodeCanvas } from 'qrcode.react'
 import { toast } from 'sonner'
@@ -20,6 +24,7 @@ import singboxIcon from '@/assets/icons/sing-box_color.png'
 import uriIcon from '@/assets/icons/uri-color.svg'
 import { useAuthStore } from '@/stores/auth-store'
 import { api } from '@/lib/api'
+import { handleServerError } from '@/lib/handle-server-error'
 import { profileQueryFn } from '@/lib/profile'
 import { cn } from '@/lib/utils'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -55,6 +60,10 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import {
+  type AdminSubscribeFile,
+  SubscriptionFormDialog,
+} from '@/components/subscription/subscription-form-dialog'
 
 export const Route = createFileRoute('/subscription/')({
   beforeLoad: () => {
@@ -220,6 +229,7 @@ function SubscriptionCardSkeleton() {
 }
 
 function SubscriptionPage() {
+  const queryClient = useQueryClient()
   const { auth } = useAuthStore()
   const [qrTarget, setQrTarget] = useState<QrTarget | null>(null)
   const [expiredCopyTarget, setExpiredCopyTarget] =
@@ -229,6 +239,11 @@ function SubscriptionPage() {
   const [selectedFormats, setSelectedFormats] = useState<
     Record<number, string>
   >({})
+  const [formDialogOpen, setFormDialogOpen] = useState(false)
+  const [editingFile, setEditingFile] = useState<AdminSubscribeFile | null>(
+    null
+  )
+  const [deletingFile, setDeletingFile] = useState<SubscribeFile | null>(null)
 
   const { data: profile } = useQuery({
     queryKey: ['profile'],
@@ -238,6 +253,69 @@ function SubscriptionPage() {
   })
 
   const isAdmin = Boolean(profile?.is_admin)
+
+  const { data: adminFilesData, isPending: isAdminFilesPending } = useQuery({
+    queryKey: ['admin-subscribe-files'],
+    queryFn: async () => {
+      const response = await api.get('/api/admin/subscribe-files')
+      return response.data as { files: AdminSubscribeFile[] }
+    },
+    enabled: Boolean(auth.accessToken) && isAdmin,
+    staleTime: 60 * 1000,
+  })
+
+  const adminFilesById = useMemo(() => {
+    const map = new Map<number, AdminSubscribeFile>()
+    for (const file of adminFilesData?.files ?? []) {
+      map.set(file.id, file)
+    }
+    return map
+  }, [adminFilesData?.files])
+
+  const deleteMutation = useMutation({
+    mutationFn: async (id: number) => {
+      await api.delete(`/api/admin/subscribe-files/${id}`)
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['user-subscriptions'] })
+      void queryClient.invalidateQueries({
+        queryKey: ['admin-subscribe-files'],
+      })
+      toast.success('订阅已删除')
+      setDeletingFile(null)
+    },
+    onError: (error) => {
+      handleServerError(error)
+    },
+  })
+
+  const handleOpenCreate = () => {
+    setEditingFile(null)
+    setFormDialogOpen(true)
+  }
+
+  const handleOpenEdit = (file: SubscribeFile) => {
+    const adminDetail = adminFilesById.get(file.id)
+    setEditingFile(
+      adminDetail ?? {
+        id: file.id,
+        name: file.name,
+        description: file.description,
+        type: file.type,
+        filename: file.filename,
+        expire_at: file.expire_at ?? null,
+        template_filename: '',
+        selected_tags: [],
+        selected_node_ids: [],
+        all_nodes: false,
+        custom_short_code: file.custom_short_code ?? '',
+        raw_output: Boolean(file.raw_output),
+        created_at: file.created_at,
+        updated_at: file.updated_at,
+      }
+    )
+    setFormDialogOpen(true)
+  }
 
   useEffect(() => {
     return () => {
@@ -370,18 +448,29 @@ function SubscriptionPage() {
             </p>
           </section>
           {isAdmin && (
-            <Button
-              type='button'
-              variant='outline'
-              size='sm'
-              className='h-9 shrink-0'
-              asChild
-            >
-              <Link to='/templates-v3'>
-                <FileStack className='mr-1.5 size-4' />
-                sing-box 模板
-              </Link>
-            </Button>
+            <div className='flex shrink-0 flex-wrap items-center gap-2'>
+              <Button
+                type='button'
+                variant='outline'
+                size='sm'
+                className='h-9 shrink-0'
+                asChild
+              >
+                <Link to='/templates-v3'>
+                  <FileStack className='mr-1.5 size-4' />
+                  sing-box 模板
+                </Link>
+              </Button>
+              <Button
+                type='button'
+                size='sm'
+                className='h-9 shrink-0'
+                onClick={handleOpenCreate}
+              >
+                <Plus className='mr-1.5 size-4' />
+                新建订阅
+              </Button>
+            </div>
           )}
         </div>
 
@@ -416,17 +505,42 @@ function SubscriptionPage() {
             </Alert>
           ) : subscribeFiles.length === 0 ? (
             <Card className='w-full border-dashed shadow-none md:col-span-2'>
-              <CardHeader>
-                <CardTitle>暂无可用订阅</CardTitle>
-                <CardDescription>
-                  {isAdmin
-                    ? '当前尚未创建或分配订阅链接，您可以前往节点管理或模板管理进行配置。'
-                    : '管理员尚未为您分配订阅链接，请联系管理员进行分配。'}
-                </CardDescription>
+              <CardHeader className='flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between'>
+                <div className='space-y-1.5'>
+                  <CardTitle>暂无可用订阅</CardTitle>
+                  <CardDescription>
+                    {isAdmin
+                      ? '当前尚未创建订阅，点击「新建订阅」即可快速创建聚合订阅链接。'
+                      : '管理员尚未为您分配订阅链接，请联系管理员进行分配。'}
+                  </CardDescription>
+                </div>
+                {isAdmin && (
+                  <Button
+                    type='button'
+                    size='sm'
+                    className='w-fit shrink-0'
+                    onClick={handleOpenCreate}
+                  >
+                    <Plus className='mr-1.5 size-4' />
+                    新建订阅
+                  </Button>
+                )}
               </CardHeader>
             </Card>
           ) : (
             subscribeFiles.map((file) => {
+              const adminDetail = isAdmin
+                ? adminFilesById.get(file.id)
+                : undefined
+              const scopeBadgeLabel = adminDetail
+                ? adminDetail.all_nodes
+                  ? '全部节点'
+                  : adminDetail.selected_node_ids.length > 0
+                    ? `指定节点 (${adminDetail.selected_node_ids.length})`
+                    : adminDetail.selected_tags.length > 0
+                      ? `按标签 (${adminDetail.selected_tags.length})`
+                      : null
+                : null
               const format = file.raw_output
                 ? null
                 : (FORMATS.find((f) => f.key === selectedFormats[file.id]) ??
@@ -497,10 +611,55 @@ function SubscriptionPage() {
                           {file.description || '—'}
                         </CardDescription>
                       </div>
+                      {isAdmin ? (
+                        <div className='flex shrink-0 items-center gap-1'>
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <Button
+                                type='button'
+                                variant='ghost'
+                                size='icon'
+                                className='size-8'
+                                aria-label={`编辑订阅 ${file.name}`}
+                                disabled={isAdminFilesPending}
+                                onClick={() => handleOpenEdit(file)}
+                              >
+                                <Pencil className='size-4' />
+                              </Button>
+                            </TooltipTrigger>
+                            <TooltipContent>编辑订阅</TooltipContent>
+                          </Tooltip>
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <Button
+                                type='button'
+                                variant='ghost'
+                                size='icon'
+                                className='text-muted-foreground hover:text-destructive size-8'
+                                aria-label={`删除订阅 ${file.name}`}
+                                onClick={() => setDeletingFile(file)}
+                              >
+                                <Trash2 className='size-4' />
+                              </Button>
+                            </TooltipTrigger>
+                            <TooltipContent>删除订阅</TooltipContent>
+                          </Tooltip>
+                        </div>
+                      ) : null}
                     </div>
                   </CardHeader>
                   <CardContent className='space-y-4'>
                     <div className='flex flex-wrap items-center justify-end gap-2'>
+                      {scopeBadgeLabel ? (
+                        <Badge variant='secondary' className='text-xs'>
+                          {scopeBadgeLabel}
+                        </Badge>
+                      ) : null}
+                      {adminDetail?.template_filename ? (
+                        <Badge variant='outline' className='text-xs'>
+                          模板: {adminDetail.template_filename}
+                        </Badge>
+                      ) : null}
                       {file.expire_at ? (
                         isExpired ? (
                           <Badge variant='destructive'>已过期</Badge>
@@ -833,6 +992,63 @@ function SubscriptionPage() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {isAdmin ? (
+        <>
+          <SubscriptionFormDialog
+            open={formDialogOpen}
+            onOpenChange={(open) => {
+              setFormDialogOpen(open)
+              if (!open) {
+                setEditingFile(null)
+              }
+            }}
+            editingFile={editingFile}
+          />
+
+          <AlertDialog
+            open={Boolean(deletingFile)}
+            onOpenChange={(open) => {
+              if (!open && !deleteMutation.isPending) {
+                setDeletingFile(null)
+              }
+            }}
+          >
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>确认删除订阅？</AlertDialogTitle>
+                <AlertDialogDescription>
+                  确定要删除订阅「{deletingFile?.name}
+                  」吗？删除后订阅文件将被移除，已分配给用户的订阅链接将失效，此操作不可撤销。
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel disabled={deleteMutation.isPending}>
+                  取消
+                </AlertDialogCancel>
+                <AlertDialogAction
+                  disabled={deleteMutation.isPending}
+                  className='bg-destructive text-destructive-foreground hover:bg-destructive/90'
+                  onClick={(event) => {
+                    event.preventDefault()
+                    if (!deletingFile) return
+                    deleteMutation.mutate(deletingFile.id)
+                  }}
+                >
+                  {deleteMutation.isPending ? (
+                    <>
+                      <Loader2 className='mr-2 size-4 animate-spin' />
+                      删除中...
+                    </>
+                  ) : (
+                    '确认删除'
+                  )}
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        </>
+      ) : null}
     </div>
   )
 }
