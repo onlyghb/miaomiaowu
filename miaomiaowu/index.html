@@ -55,7 +55,11 @@
     <script>
       ;(function () {
         var c = document.cookie.match(/(?:^|; )mmw-theme-style=([^;]*)/)
-        var v = c ? c[1] : ''
+        var v = c ? c[1] : 'miaomiaowu'
+        if (v !== 'flat' && v !== 'anime' && v !== 'glass') {
+          v = 'miaomiaowu'
+        }
+        document.documentElement.setAttribute('data-theme', v)
         if (v === 'flat') {
           document.documentElement.classList.add('theme-flat')
         } else if (v === 'anime') {

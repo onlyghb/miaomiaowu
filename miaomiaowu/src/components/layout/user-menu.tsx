@@ -14,9 +14,9 @@ import {
 import { toast } from 'sonner'
 import { useAuthStore } from '@/stores/auth-store'
 import { api } from '@/lib/api'
-import { getCookie, setCookie } from '@/lib/cookies'
 import { handleServerError } from '@/lib/handle-server-error'
 import { profileQueryFn } from '@/lib/profile'
+import { THEME_STYLE_OPTIONS, useThemeStyleStore } from '@/lib/theme-style'
 import useDialogState from '@/hooks/use-dialog-state'
 import {
   formatVersionDisplay,
@@ -43,6 +43,7 @@ export function UserMenu() {
 
   const { auth } = useAuthStore()
   const queryClient = useQueryClient()
+  const { themeStyle, setThemeStyle } = useThemeStyleStore()
 
   const { data: profile } = useQuery({
     queryKey: ['profile'],
@@ -200,36 +201,27 @@ export function UserMenu() {
             />
           </DropdownMenuItem>
 
-          {/* 界面风格切换 */}
+          {/* 界面风格切换（无刷新即时生效） */}
           <DropdownMenuItem
             className='cursor-pointer px-2'
             onSelect={(e) => e.preventDefault()}
           >
             <Palette className='size-4 shrink-0' />
             <div className='flex flex-1 gap-1'>
-              {[
-                { value: 'miaomiaowu', label: '妙妙屋' },
-                { value: 'flat', label: '扁平' },
-                { value: 'anime', label: '二次元' },
-                { value: 'glass', label: '液态玻璃' },
-              ].map((opt) => (
+              {THEME_STYLE_OPTIONS.map((opt) => (
                 <button
                   key={opt.value}
                   type='button'
+                  aria-label={`切换到${opt.label}主题`}
+                  title={`切换到${opt.label}主题`}
                   onClick={(e) => {
                     e.stopPropagation()
-                    const current = getCookie('mmw-theme-style') || 'miaomiaowu'
-                    if (current !== opt.value) {
-                      setCookie(
-                        'mmw-theme-style',
-                        opt.value,
-                        60 * 60 * 24 * 365
-                      )
-                      window.location.reload()
+                    if (themeStyle !== opt.value) {
+                      setThemeStyle(opt.value)
                     }
                   }}
                   className={`flex-1 border px-2 py-0.5 text-xs transition-colors ${
-                    (getCookie('mmw-theme-style') || 'miaomiaowu') === opt.value
+                    themeStyle === opt.value
                       ? 'bg-primary text-primary-foreground border-primary'
                       : 'bg-background hover:bg-muted border-border'
                   }`}

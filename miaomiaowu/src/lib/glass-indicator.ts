@@ -122,7 +122,10 @@ function deform(blob: HTMLElement, from: Pos, to: Pos, room: Room) {
 }
 
 function isGlassTheme() {
-  return document.documentElement.classList.contains(THEME_CLASS)
+  return (
+    document.documentElement.getAttribute('data-theme') === 'glass' ||
+    document.documentElement.classList.contains(THEME_CLASS)
+  )
 }
 
 function applyPos(indicator: HTMLElement, p: Pos) {
@@ -268,10 +271,9 @@ export function initGlassIndicator() {
     subtree: true,
     childList: true,
   })
-  // 主题是切换后刷新页面生效的,但个人菜单里切主题会即时改 class ——
-  // 从别的主题切到玻璃时也要能接上。
+  // 切换主题会即时改 data-theme 和 class —— 从别的主题切到玻璃时也要能接上。
   new MutationObserver(scan).observe(document.documentElement, {
     attributes: true,
-    attributeFilter: ['class'],
+    attributeFilter: ['class', 'data-theme'],
   })
 }

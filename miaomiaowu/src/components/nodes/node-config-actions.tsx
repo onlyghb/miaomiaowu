@@ -107,6 +107,8 @@ export function NodeConfigActions({
       variant='ghost'
       size='icon'
       className={buttonClassName}
+      title='查看或编辑 sing-box 配置'
+      aria-label='查看或编辑 sing-box 配置'
       onClick={handleEditClick}
     >
       <Eye className={iconClassName} />
@@ -126,7 +128,8 @@ export function NodeConfigActions({
           variant='ghost'
           size='icon'
           className={buttonClassName}
-          title={copyButtonTitle}
+          title={copyButtonTitle || '复制节点 URI'}
+          aria-label={copyButtonTitle || '复制节点 URI'}
           onClick={() => node.isSaved && node.dbNode && onCopyUri(node.dbNode)}
         >
           <Copy className={iconClassName} />
@@ -150,6 +153,7 @@ export function NodeConfigActions({
           size='icon'
           className={buttonClassName}
           title='生成临时订阅'
+          aria-label='生成临时订阅'
           onClick={() => {
             if (node.isSaved && node.dbId && onOpenTempSub) {
               onOpenTempSub(node.dbId)
