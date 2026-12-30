@@ -209,7 +209,3 @@ func lookupManagedOriginal(localName string, originals map[string]struct{}, appl
 	}
 	return best, found
 }
-
-func rewriteProxyConfigName(raw, name string) string {
-	return singbox.RewriteTag(raw, name)
-}

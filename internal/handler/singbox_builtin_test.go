@@ -79,8 +79,8 @@ func TestConvertSubscription_SingboxUsesBuiltinTemplate(t *testing.T) {
 	if sn := sbFind(doc, "SN-01"); sn == nil || sn["type"] != "snell" {
 		t.Errorf("sing-box 1.14 原生支持 snell，应保留 SN-01 出站,实际 %v", sn)
 	}
-	if err := validateSingboxTemplate(builtinSingboxTemplate); err != nil {
-		t.Errorf("builtinSingboxTemplate 应通过 1.14 模板校验: %v", err)
+	if res := validateSingboxTemplateDetailed(builtinSingboxTemplate); !res.Valid {
+		t.Errorf("builtinSingboxTemplate 应通过 1.14 模板校验: %+v", res.Diagnostics)
 	}
 }
 

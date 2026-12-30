@@ -644,7 +644,7 @@ func parsePluginOptsString(raw string) map[string]string {
 	if raw == "" {
 		return out
 	}
-	for _, part := range strings.Split(raw, ";") {
+	for part := range strings.SplitSeq(raw, ";") {
 		part = strings.TrimSpace(part)
 		if part == "" {
 			continue
@@ -785,16 +785,16 @@ func normalizeDurationSecondsInt(v any) int {
 		if s == "" {
 			return 0
 		}
-		if strings.HasSuffix(s, "ms") {
-			n, _ := strconv.Atoi(strings.TrimSuffix(s, "ms"))
+		if before, ok := strings.CutSuffix(s, "ms"); ok {
+			n, _ := strconv.Atoi(before)
 			return n / 1000
 		}
-		if strings.HasSuffix(s, "s") {
-			n, _ := strconv.Atoi(strings.TrimSuffix(s, "s"))
+		if before, ok := strings.CutSuffix(s, "s"); ok {
+			n, _ := strconv.Atoi(before)
 			return n
 		}
-		if strings.HasSuffix(s, "m") {
-			n, _ := strconv.Atoi(strings.TrimSuffix(s, "m"))
+		if before, ok := strings.CutSuffix(s, "m"); ok {
+			n, _ := strconv.Atoi(before)
 			return n * 60
 		}
 		n, _ := strconv.Atoi(s)
@@ -817,16 +817,16 @@ func normalizeDurationMillis(v any) int {
 		if s == "" {
 			return 0
 		}
-		if strings.HasSuffix(s, "ms") {
-			n, _ := strconv.Atoi(strings.TrimSuffix(s, "ms"))
+		if before, ok := strings.CutSuffix(s, "ms"); ok {
+			n, _ := strconv.Atoi(before)
 			return n
 		}
-		if strings.HasSuffix(s, "s") {
-			n, _ := strconv.Atoi(strings.TrimSuffix(s, "s"))
+		if before, ok := strings.CutSuffix(s, "s"); ok {
+			n, _ := strconv.Atoi(before)
 			return n * 1000
 		}
-		if strings.HasSuffix(s, "m") {
-			n, _ := strconv.Atoi(strings.TrimSuffix(s, "m"))
+		if before, ok := strings.CutSuffix(s, "m"); ok {
+			n, _ := strconv.Atoi(before)
 			return n * 60 * 1000
 		}
 		n, _ := strconv.Atoi(s)

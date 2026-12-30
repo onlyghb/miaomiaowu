@@ -11,11 +11,6 @@ import (
 	"miaomiaowu/internal/storage"
 )
 
-type Credentials struct {
-	Username     string `json:"username"`
-	PasswordHash string `json:"password_hash"`
-}
-
 type Manager struct {
 	repo     *storage.TrafficRepository
 	mu       sync.RWMutex
@@ -128,19 +123,6 @@ func (m *Manager) ChangePassword(ctx context.Context, username, currentPassword,
 	}
 
 	return nil
-}
-
-func (m *Manager) Credentials(ctx context.Context) (Credentials, error) {
-	m.mu.RLock()
-	username := m.username
-	m.mu.RUnlock()
-
-	user, err := m.repo.GetUser(ctx, username)
-	if err != nil {
-		return Credentials{}, err
-	}
-
-	return Credentials{Username: user.Username, PasswordHash: user.PasswordHash}, nil
 }
 
 // User retrieves the stored user record for the provided username.

@@ -15,12 +15,12 @@ func TestBruteForceBanPersistsAndRestores(t *testing.T) {
 	}
 	defer repo.Close()
 
-	first := NewBruteForceProtector()
+	first := NewBruteForceProtectorWithConfig(true, 5, 1440, 1440)
 	first.SetSkipLocalIP(false)
 	first.SetRepo(repo)
 	first.BanIP("203.0.113.9", true, "admin")
 
-	restored := NewBruteForceProtector()
+	restored := NewBruteForceProtectorWithConfig(true, 5, 1440, 1440)
 	restored.SetSkipLocalIP(false)
 	restored.SetRepo(repo)
 	restored.RestoreFromDB(context.Background())

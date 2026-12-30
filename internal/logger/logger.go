@@ -187,23 +187,6 @@ func (l *Logger) DisableDebugLog() string {
 	return filePath
 }
 
-// IsDebugEnabled 检查debug模式是否开启
-func (l *Logger) IsDebugEnabled() bool {
-	l.mu.RLock()
-	defer l.mu.RUnlock()
-	return l.debugFile != nil
-}
-
-// GetDebugFilePath 获取当前debug文件路径
-func (l *Logger) GetDebugFilePath() string {
-	l.mu.RLock()
-	defer l.mu.RUnlock()
-	if l.debugFile != nil {
-		return l.debugFile.Name()
-	}
-	return ""
-}
-
 // sanitizeArgs 脱敏敏感信息
 func sanitizeArgs(args []any) []any {
 	if len(args) == 0 {
@@ -253,9 +236,4 @@ func EnableDebug(filePath string) error {
 // DisableDebug 全局关闭debug
 func DisableDebug() string {
 	return GetLogger().DisableDebugLog()
-}
-
-// IsDebugEnabled 全局检查debug状态
-func IsDebugEnabled() bool {
-	return GetLogger().IsDebugEnabled()
 }

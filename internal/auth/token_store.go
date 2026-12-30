@@ -42,10 +42,6 @@ func NewTokenStore(ttl time.Duration) *TokenStore {
 	}
 }
 
-func (s *TokenStore) Issue(username string) (string, time.Time, error) {
-	return s.IssueWithTTL(username, s.ttl)
-}
-
 // IssueWithTTL creates a new token for the specified username with a custom TTL.
 func (s *TokenStore) IssueWithTTL(username string, ttl time.Duration) (string, time.Time, error) {
 	username = strings.TrimSpace(username)
@@ -69,22 +65,6 @@ func (s *TokenStore) IssueWithTTL(username string, ttl time.Duration) (string, t
 	s.mu.Unlock()
 
 	return token, expiry, nil
-}
-
-func (s *TokenStore) Validate(token string) bool {
-	_, ok := s.Lookup(token)
-	return ok
-}
-
-func (s *TokenStore) Revoke(token string) {
-	token = strings.TrimSpace(token)
-	if token == "" {
-		return
-	}
-
-	s.mu.Lock()
-	delete(s.tokens, token)
-	s.mu.Unlock()
 }
 
 func (s *TokenStore) RevokeAll() {
@@ -178,14 +158,6 @@ func UsernameFromContext(ctx context.Context) string {
 	}
 	username, _ := ctx.Value(userContextKey).(string)
 	return username
-}
-
-// UsernameOrDefault returns the username if present, otherwise returns the provided fallback value.
-func UsernameOrDefault(ctx context.Context, fallback string) string {
-	if name := UsernameFromContext(ctx); name != "" {
-		return name
-	}
-	return fallback
 }
 
 func randomToken(length int) (string, error) {

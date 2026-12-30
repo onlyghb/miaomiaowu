@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 
@@ -172,9 +173,7 @@ func ConvertClashProxyToSingbox(clashMap map[string]any) (map[string]any, string
 
 	// Copy map so we don't mutate caller's map.
 	src := make(map[string]any, len(clashMap))
-	for k, v := range clashMap {
-		src[k] = v
-	}
+	maps.Copy(src, clashMap)
 
 	// Handle direct/tailscale/wireguard special cases or delegate to substore SingboxProducer.
 	clashType := strings.ToLower(strings.TrimSpace(stringVal(src["type"])))
