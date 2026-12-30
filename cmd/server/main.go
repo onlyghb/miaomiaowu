@@ -278,49 +278,7 @@ func main() {
 	subRateLimiter := handler.NewSubscriptionRateLimiter(sysCfg.SubRateLimitMax, time.Duration(sysCfg.SubRateLimitWindow)*time.Minute)
 	subRateLimiter.SetSkipLocalIP(sysCfg.SkipLocalIP)
 	go subRateLimiter.StartCleanup(context.Background())
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		path := strings.Trim(r.URL.Path, "/")
-		clientIP := handler.GetClientIP(r)
-
-		isTempSub := strings.HasPrefix(path, "t/") && len(path) == 10
-
-		// 短链探测候选：单段字母数字路径，且不是已知前端 SPA 路由。
-		// 仅这类路径才参与暴力探测计数/封禁；SPA 路由(/nodes 等)、静态资源、
-		// 临时订阅一律放行，避免正常浏览被误判为订阅探测而把整个 IP 误封。
-		isShortLinkProbe := !isTempSub && len(path) >= 2 && isAlphanumeric(path) && !reservedFrontendRoutes[path]
-
-		// 暴力探测封禁检查（仅拦截短链探测类路径，避免误锁正常用户的 UI 访问）
-		if isShortLinkProbe && bruteForceProtector.IsBlocked(clientIP, r.URL.Path) {
-			http.NotFound(w, r)
-			return
-		}
-
-		isSubscriptionFetch := isTempSub || isShortLinkProbe
-		if isSubscriptionFetch && !subRateLimiter.Allow(clientIP) {
-			http.Error(w, "请求过于频繁，请稍后再试", http.StatusTooManyRequests)
-			return
-		}
-
-		// Check if this is a temporary subscription access (starts with "t/" followed by 8 hex chars)
-		if isTempSub {
-			rec := &handler.StatusRecorder{ResponseWriter: w, StatusCode: 200}
-			tempSubAccessHandler.ServeHTTP(rec, r)
-			if rec.StatusCode == http.StatusNotFound || rec.StatusCode == http.StatusForbidden {
-				bruteForceProtector.RecordFailure(clientIP, r.URL.Path)
-			}
-			return
-		}
-		// 自定义短链接后, 订阅+用户最小为2个字符
-		// TryServe does DB lookup; returns false if no match, allowing fallthrough to web
-		if isShortLinkProbe {
-			if shortLinkHandler.TryServe(w, r) {
-				return
-			}
-			bruteForceProtector.RecordFailure(clientIP, r.URL.Path)
-		}
-		// Otherwise, pass to web handler
-		web.Handler().ServeHTTP(w, r)
-	})
+	mux.Handle("/", newRootHandler(shortLinkHandler, tempSubAccessHandler, bruteForceProtector, subRateLimiter, web.Handler()))
 
 	allowedOrigins := getAllowedOrigins()
 
@@ -442,19 +400,87 @@ func getAddr(repo *storage.TrafficRepository) string {
 	return host + ":" + port
 }
 
-// reservedFrontendRoutes 是前端 SPA 的顶层路由名（单段、纯字母数字的那些，需与
-// miaomiaowu/src/routes 保持一致）。这些是合法的前端路由，访问时不能被当作订阅短链探测，
-// 否则正常浏览(如 /nodes、/login)会被记为暴力探测失败、最终把整个 IP 误封导致无法访问。
-// 含连字符的路由(custom-rules / subscribe-files / system-settings / templates-v3 /
-// change-password)本身不是纯字母数字，不会命中探测逻辑，这里无需列出。
+// reservedFrontendRoutes 是前端 SPA 的顶层路由名（需与 miaomiaowu/src/routes 保持一致，
+// 包含兼容重定向的旧路由 generator / subscribe-files）。这些是合法的前端路由，访问时不能被
+// 当作订阅短链探测，否则正常浏览(如 /nodes、/login、/generator)会被记为暴力探测失败、
+// 最终把整个 IP 误封导致无法访问。
 var reservedFrontendRoutes = map[string]bool{
-	"nodes":        true,
-	"login":        true,
-	"logs":         true,
-	"settings":     true,
-	"users":        true,
-	"subscription": true,
-	"404":          true,
+	"nodes":           true,
+	"login":           true,
+	"logs":            true,
+	"settings":        true,
+	"users":           true,
+	"subscription":    true,
+	"generator":       true,
+	"subscribe-files": true,
+	"404":             true,
+}
+
+type shortLinkServer interface {
+	TryServe(w http.ResponseWriter, r *http.Request) bool
+}
+
+func isTempSubscriptionPath(trimmedPath string) bool {
+	return strings.HasPrefix(trimmedPath, "t/") && len(trimmedPath) == 10
+}
+
+// isShortLinkProbePath 判断请求路径是否属于短链探测候选：
+// 单段长度 >= 2 的纯字母数字路径，且不是临时订阅路径或已知前端 SPA 路由。
+func isShortLinkProbePath(rawPath string) bool {
+	path := strings.Trim(rawPath, "/")
+	return !isTempSubscriptionPath(path) && len(path) >= 2 && isAlphanumeric(path) && !reservedFrontendRoutes[path]
+}
+
+func newRootHandler(
+	shortLinkHandler shortLinkServer,
+	tempSubAccessHandler http.Handler,
+	bruteForceProtector *handler.BruteForceProtector,
+	subRateLimiter *handler.SubscriptionRateLimiter,
+	webHandler http.Handler,
+) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := strings.Trim(r.URL.Path, "/")
+		clientIP := handler.GetClientIP(r)
+
+		isTempSub := isTempSubscriptionPath(path)
+
+		// 短链探测候选：单段字母数字路径，且不是已知前端 SPA 路由。
+		// 仅这类路径才参与暴力探测计数/封禁；SPA 路由(/nodes 等)、静态资源、
+		// 临时订阅一律放行，避免正常浏览被误判为订阅探测而把整个 IP 误封。
+		isShortLinkProbe := isShortLinkProbePath(r.URL.Path)
+
+		// 暴力探测封禁检查（仅拦截短链探测类路径，避免误锁正常用户的 UI 访问）
+		if isShortLinkProbe && bruteForceProtector.IsBlocked(clientIP, r.URL.Path) {
+			http.NotFound(w, r)
+			return
+		}
+
+		isSubscriptionFetch := isTempSub || isShortLinkProbe
+		if isSubscriptionFetch && !subRateLimiter.Allow(clientIP) {
+			http.Error(w, "请求过于频繁，请稍后再试", http.StatusTooManyRequests)
+			return
+		}
+
+		// Check if this is a temporary subscription access (starts with "t/" followed by 8 hex chars)
+		if isTempSub {
+			rec := &handler.StatusRecorder{ResponseWriter: w, StatusCode: 200}
+			tempSubAccessHandler.ServeHTTP(rec, r)
+			if rec.StatusCode == http.StatusNotFound || rec.StatusCode == http.StatusForbidden {
+				bruteForceProtector.RecordFailure(clientIP, r.URL.Path)
+			}
+			return
+		}
+		// 自定义短链接后, 订阅+用户最小为2个字符
+		// TryServe does DB lookup; returns false if no match, allowing fallthrough to web
+		if isShortLinkProbe {
+			if shortLinkHandler.TryServe(w, r) {
+				return
+			}
+			bruteForceProtector.RecordFailure(clientIP, r.URL.Path)
+		}
+		// Otherwise, pass to web handler
+		webHandler.ServeHTTP(w, r)
+	})
 }
 
 // isAlphanumeric checks if a string contains only alphanumeric characters
