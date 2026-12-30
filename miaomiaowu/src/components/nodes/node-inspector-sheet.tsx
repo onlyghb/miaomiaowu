@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import {
   AlertCircle,
   CheckCircle2,
@@ -114,6 +114,25 @@ function getTokenColorClass(type: string): string {
   }
 }
 
+function getInitialInspectorState(node: TempNode | null): {
+  jsonText: string
+  resourceKind: 'outbound' | 'endpoint'
+} {
+  if (!node) return { jsonText: '', resourceKind: 'outbound' }
+  const parsed = parseNodeSingboxConfig(node)
+  if (parsed) {
+    return {
+      resourceKind: inferResourceKind(parsed, node.dbNode?.resource_kind),
+      jsonText: JSON.stringify(reorderSingboxConfig(parsed), null, 2),
+    }
+  }
+  return {
+    resourceKind:
+      node.dbNode?.resource_kind === 'endpoint' ? 'endpoint' : 'outbound',
+    jsonText: '{}',
+  }
+}
+
 export function NodeInspectorSheet({
   node,
   open,
@@ -127,26 +146,41 @@ export function NodeInspectorSheet({
   onOpenTempSub,
 }: NodeInspectorSheetProps) {
   const [activeTab, setActiveTab] = useState<'form' | 'json'>('form')
-  const [jsonText, setJsonText] = useState('')
-  const [resourceKind, setResourceKind] = useState<'outbound' | 'endpoint'>(
-    'outbound'
-  )
+  const initialState = useMemo(() => getInitialInspectorState(node), [node])
+  const [draft, setDraft] = useState<{
+    node: TempNode | null
+    jsonText: string
+    resourceKind: 'outbound' | 'endpoint'
+  } | null>(null)
 
-  useEffect(() => {
-    if (!node || !open) return
-    const parsed = parseNodeSingboxConfig(node)
-    if (parsed) {
-      const kind = inferResourceKind(parsed, node.dbNode?.resource_kind)
-      setResourceKind(kind)
-      const ordered = reorderSingboxConfig(parsed)
-      setJsonText(JSON.stringify(ordered, null, 2))
-    } else {
-      setResourceKind(
-        node.dbNode?.resource_kind === 'endpoint' ? 'endpoint' : 'outbound'
-      )
-      setJsonText('{}')
+  const activeDraft = draft && draft.node === node ? draft : null
+  const jsonText = activeDraft ? activeDraft.jsonText : initialState.jsonText
+  const resourceKind = activeDraft
+    ? activeDraft.resourceKind
+    : initialState.resourceKind
+
+  const setJsonText = (nextJsonText: string) => {
+    setDraft({
+      node,
+      jsonText: nextJsonText,
+      resourceKind,
+    })
+  }
+
+  const setResourceKind = (nextResourceKind: 'outbound' | 'endpoint') => {
+    setDraft({
+      node,
+      jsonText,
+      resourceKind: nextResourceKind,
+    })
+  }
+
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (!nextOpen) {
+      setDraft(null)
     }
-  }, [node, open])
+    onOpenChange(nextOpen)
+  }
 
   const validation = useMemo(() => validateSingboxJson(jsonText), [jsonText])
   const config: SingboxNodeConfig = validation.parsed ?? {}
@@ -194,7 +228,7 @@ export function NodeInspectorSheet({
   const supportsTransport = ['vless', 'vmess', 'trojan'].includes(protocol)
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
+    <Sheet open={open} onOpenChange={handleOpenChange}>
       <SheetContent
         side='right'
         className='flex w-full flex-col gap-0 p-0 sm:max-w-[480px]'

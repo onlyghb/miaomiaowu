@@ -33,7 +33,7 @@ export default defineConfig(
       'prefer-const': 'warn', // 改为警告
       '@typescript-eslint/no-explicit-any': 'warn', // 允许 any 类型但显示警告
       '@typescript-eslint/ban-ts-comment': 'warn', // 允许 @ts-nocheck 和 @ts-ignore，但显示警告
-      'react-hooks/set-state-in-effect': 'warn', // setState 在 effect 中调用改为警告
+      'react-hooks/set-state-in-effect': 'error',
       'react-compiler/react-compiler': 'off', // 禁用 React 编译器检查
       '@tanstack/query/exhaustive-deps': 'warn', // TanStack Query 依赖检查改为警告
       'no-unused-vars': 'off',

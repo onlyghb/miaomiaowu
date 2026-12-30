@@ -8,7 +8,7 @@
 //
 // 从妙妙屋X 迁移而来,去掉了「跟随登录页壁纸」(miaomiaowu 面板壁纸经首屏注入对登录页
 // 与面板一体生效)与 license 门控(miaomiaowu 无授权系统,液态玻璃免费)。
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Loader2, Upload, Wallpaper } from 'lucide-react'
 import { toast } from 'sonner'
@@ -68,8 +68,7 @@ const customPreview = (a: string, b: string) =>
 
 export function PanelWallpaperCard() {
   const queryClient = useQueryClient()
-  const [cfg, setCfg] = useState<PanelWallpaperConfig>(EMPTY)
-  const [dirty, setDirty] = useState(false)
+  const [draft, setDraft] = useState<PanelWallpaperConfig | null>(null)
 
   const { data } = useQuery({
     queryKey: ['panel-wallpaper'],
@@ -80,22 +79,22 @@ export function PanelWallpaperCard() {
     staleTime: 5 * 60 * 1000,
   })
 
-  useEffect(() => {
-    // 只在没改过时回填,免得后台刷新冲掉正在编辑的内容。
-    if (data?.config && !dirty) setCfg({ ...EMPTY, ...data.config })
-  }, [data, dirty])
+  const serverCfg: PanelWallpaperConfig = data?.config
+    ? { ...EMPTY, ...data.config }
+    : EMPTY
+  // 只在没改过时使用远端配置,免得后台刷新冲掉正在编辑的内容。
+  const cfg = draft ?? serverCfg
 
   const set = (patch: Partial<PanelWallpaperConfig>) => {
-    setCfg((p) => ({ ...p, ...patch }))
-    setDirty(true)
+    setDraft((p) => ({ ...(p ?? serverCfg), ...patch }))
   }
 
   const saveMutation = useMutation({
     mutationFn: async () =>
       (await api.put('/api/admin/system-settings/panel-wallpaper', cfg)).data,
-    onSuccess: () => {
-      setDirty(false)
-      queryClient.invalidateQueries({ queryKey: ['panel-wallpaper'] })
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['panel-wallpaper'] })
+      setDraft(null)
       // 背景参数是首屏注入的,当前这一页仍是旧的 —— 直接刷新比让用户自己猜要好。
       toast.success('面板外观已保存,正在刷新以套用')
       setTimeout(() => window.location.reload(), 600)
@@ -119,7 +118,7 @@ export function PanelWallpaperCard() {
       ).data as { panel_wallpaper: string }
     },
     onSuccess: () => {
-      setDirty(false)
+      setDraft(null)
       toast.success('壁纸已上传并应用,正在刷新')
       setTimeout(() => window.location.reload(), 600)
     },

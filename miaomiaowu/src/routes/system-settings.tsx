@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, redirect } from '@tanstack/react-router'
 import { CircleHelp, Settings } from 'lucide-react'
@@ -110,57 +110,25 @@ export const Route = createFileRoute('/system-settings')({
   component: SystemSettingsPage,
 })
 
+const DEFAULT_NOTIFY_CONFIG: NotifyConfig = {
+  notify_enabled: false,
+  telegram_bot_token: '',
+  telegram_chat_id: '',
+  notify_subscribe_fetch: true,
+  notify_login: true,
+  notify_ip_ban: true,
+  notify_silent_mode: true,
+  notify_expiry: true,
+  notify_node_probe_offline: false,
+  notify_node_probe_online: false,
+}
+
 function SystemSettingsPage() {
   const queryClient = useQueryClient()
   const { auth } = useAuthStore()
   const [settingsTab, setSettingsTab] = useState<string>('sub')
-  const [forceSyncExternal, setForceSyncExternal] = useState(false)
-  const [matchRule, setMatchRule] = useState<
-    'node_name' | 'server_port' | 'type_server_port' | 'type_server_port_cred'
-  >('node_name')
-  const [syncScope, setSyncScope] = useState<'saved_only' | 'all'>('saved_only')
-  const [keepNodeName, setKeepNodeName] = useState(true)
-  const [cacheExpireMinutes, setCacheExpireMinutes] = useState(0)
-  const [enableShortLink, setEnableShortLink] = useState(false)
-  const [clientCompatibilityMode, setClientCompatibilityMode] = useState(false)
-  const [silentMode, setSilentMode] = useState(false)
-  const [silentModeTimeout, setSilentModeTimeout] = useState(15)
-  const [nodeNameFilter, setNodeNameFilter] =
-    useState('剩余|流量|到期|订阅|时间|重置')
-  const [appendSubInfo, setAppendSubInfo] = useState(false)
-  const [enableSubInfoNodes, setEnableSubInfoNodes] = useState(false)
-  const [subInfoV2RayOnly, setSubInfoV2RayOnly] = useState(false)
-  const [subInfoExpirePrefix, setSubInfoExpirePrefix] = useState('📅过期时间')
-  const [subInfoTrafficPrefix, setSubInfoTrafficPrefix] = useState('⌛剩余流量')
-  const [enableSubTrafficHeader, setEnableSubTrafficHeader] = useState(true)
-
-  // 安全配置
-  const [loginRateMaxAttempts, setLoginRateMaxAttempts] = useState(5)
-  const [loginRateWindow, setLoginRateWindow] = useState(60)
-  const [loginRateLockDuration, setLoginRateLockDuration] = useState(60)
-  const [bruteForceEnabled, setBruteForceEnabled] = useState(true)
-  const [bruteForceMaxFailures, setBruteForceMaxFailures] = useState(5)
-  const [bruteForceWindow, setBruteForceWindow] = useState(1440)
-  const [bruteForceBlockDuration, setBruteForceBlockDuration] = useState(1440)
-  const [subRateLimitEnabled, setSubRateLimitEnabled] = useState(true)
-  const [subRateLimitMax, setSubRateLimitMax] = useState(30)
-  const [subRateLimitWindow, setSubRateLimitWindow] = useState(120)
-  const [skipLocalIP, setSkipLocalIP] = useState(true)
-  const [blockUnknownSubUA, setBlockUnknownSubUA] = useState(false)
-
-  // Notification config state
-  const [notifyConfig, setNotifyConfig] = useState<NotifyConfig>({
-    notify_enabled: false,
-    telegram_bot_token: '',
-    telegram_chat_id: '',
-    notify_subscribe_fetch: true,
-    notify_login: true,
-    notify_ip_ban: true,
-    notify_silent_mode: true,
-    notify_expiry: true,
-    notify_node_probe_offline: false,
-    notify_node_probe_online: false,
-  })
+  const [configDraft, setConfigDraft] = useState<Partial<UserConfig>>({})
+  const [notifyDraft, setNotifyDraft] = useState<Partial<NotifyConfig>>({})
 
   // Notify config query
   const { data: notifyConfigData } = useQuery({
@@ -173,19 +141,20 @@ function SystemSettingsPage() {
     staleTime: 5 * 60 * 1000,
   })
 
-  useEffect(() => {
-    if (notifyConfigData) {
-      setNotifyConfig(notifyConfigData)
-    }
-  }, [notifyConfigData])
+  const notifyConfig: NotifyConfig = {
+    ...DEFAULT_NOTIFY_CONFIG,
+    ...notifyConfigData,
+    ...notifyDraft,
+  }
 
   const updateNotifyMutation = useMutation({
     mutationFn: async (data: NotifyConfig) => {
       await api.put('/api/admin/notify-config', data)
     },
-    onSuccess: (_data, variables) => {
-      queryClient.invalidateQueries({ queryKey: ['notify-config'] })
-      setNotifyConfig(variables)
+    onSuccess: async (_data, variables) => {
+      queryClient.setQueryData(['notify-config'], variables)
+      setNotifyDraft({})
+      await queryClient.invalidateQueries({ queryKey: ['notify-config'] })
       toast.success('通知配置已更新')
     },
     onError: (error) => {
@@ -209,7 +178,7 @@ function SystemSettingsPage() {
 
   const saveNotifyConfig = (updates: Partial<NotifyConfig>) => {
     const newConfig = { ...notifyConfig, ...updates }
-    setNotifyConfig(newConfig)
+    setNotifyDraft((prev) => ({ ...prev, ...updates }))
     updateNotifyMutation.mutate(newConfig)
   }
 
@@ -223,95 +192,96 @@ function SystemSettingsPage() {
     staleTime: 5 * 60 * 1000,
   })
 
-  useEffect(() => {
-    if (userConfig) {
-      setForceSyncExternal(userConfig.force_sync_external)
-      setMatchRule(
-        userConfig.match_rule as
-          | 'node_name'
-          | 'server_port'
-          | 'type_server_port'
-          | 'type_server_port_cred'
-      )
-      setSyncScope(
-        (userConfig.sync_scope as 'saved_only' | 'all') || 'saved_only'
-      )
-      setKeepNodeName(userConfig.keep_node_name !== false) // 默认为 true
-      setCacheExpireMinutes(userConfig.cache_expire_minutes)
-      setEnableShortLink(userConfig.enable_short_link || false)
-      setClientCompatibilityMode(userConfig.client_compatibility_mode || false)
-      setSilentMode(userConfig.silent_mode || false)
-      setSilentModeTimeout(userConfig.silent_mode_timeout || 15)
-      setNodeNameFilter(
-        userConfig.node_name_filter ?? '剩余|流量|到期|订阅|时间|重置'
-      )
-      setAppendSubInfo(userConfig.append_sub_info || false)
-      setEnableSubInfoNodes(userConfig.enable_sub_info_nodes || false)
-      setSubInfoV2RayOnly(userConfig.sub_info_v2ray_only || false)
-      setSubInfoExpirePrefix(userConfig.sub_info_expire_prefix || '📅过期时间')
-      setSubInfoTrafficPrefix(
-        userConfig.sub_info_traffic_prefix || '⌛剩余流量'
-      )
-      setEnableSubTrafficHeader(userConfig.enable_sub_traffic_header !== false)
-      setLoginRateMaxAttempts(userConfig.login_rate_max_attempts || 5)
-      setLoginRateWindow(userConfig.login_rate_window || 60)
-      setLoginRateLockDuration(userConfig.login_rate_lock_duration || 60)
-      setBruteForceEnabled(userConfig.brute_force_enabled !== false)
-      setBruteForceMaxFailures(userConfig.brute_force_max_failures || 5)
-      setBruteForceWindow(userConfig.brute_force_window || 1440)
-      setBruteForceBlockDuration(userConfig.brute_force_block_duration || 1440)
-      setSubRateLimitEnabled(userConfig.sub_rate_limit_enabled !== false)
-      setSubRateLimitMax(userConfig.sub_rate_limit_max || 30)
-      setSubRateLimitWindow(userConfig.sub_rate_limit_window || 120)
-      setSkipLocalIP(userConfig.skip_local_ip !== false)
-      setBlockUnknownSubUA(userConfig.block_unknown_subscription_ua === true)
-    }
-  }, [userConfig])
+  const resolvedConfig: UserConfig = {
+    force_sync_external: userConfig?.force_sync_external ?? false,
+    match_rule: userConfig?.match_rule || 'node_name',
+    sync_scope: userConfig?.sync_scope || 'saved_only',
+    keep_node_name: userConfig ? userConfig.keep_node_name !== false : true,
+    cache_expire_minutes: userConfig?.cache_expire_minutes ?? 0,
+    enable_short_link: userConfig?.enable_short_link || false,
+    client_compatibility_mode: userConfig?.client_compatibility_mode || false,
+    silent_mode: userConfig?.silent_mode || false,
+    silent_mode_timeout: userConfig?.silent_mode_timeout || 15,
+    node_name_filter:
+      userConfig?.node_name_filter ?? '剩余|流量|到期|订阅|时间|重置',
+    append_sub_info: userConfig?.append_sub_info || false,
+    enable_sub_info_nodes: userConfig?.enable_sub_info_nodes || false,
+    sub_info_v2ray_only: userConfig?.sub_info_v2ray_only || false,
+    sub_info_expire_prefix: userConfig?.sub_info_expire_prefix || '📅过期时间',
+    sub_info_traffic_prefix:
+      userConfig?.sub_info_traffic_prefix || '⌛剩余流量',
+    enable_sub_traffic_header: userConfig
+      ? userConfig.enable_sub_traffic_header !== false
+      : true,
+    login_rate_max_attempts: userConfig?.login_rate_max_attempts || 5,
+    login_rate_window: userConfig?.login_rate_window || 60,
+    login_rate_lock_duration: userConfig?.login_rate_lock_duration || 60,
+    brute_force_enabled: userConfig
+      ? userConfig.brute_force_enabled !== false
+      : true,
+    brute_force_max_failures: userConfig?.brute_force_max_failures || 5,
+    brute_force_window: userConfig?.brute_force_window || 1440,
+    brute_force_block_duration: userConfig?.brute_force_block_duration || 1440,
+    sub_rate_limit_enabled: userConfig
+      ? userConfig.sub_rate_limit_enabled !== false
+      : true,
+    sub_rate_limit_max: userConfig?.sub_rate_limit_max || 30,
+    sub_rate_limit_window: userConfig?.sub_rate_limit_window || 120,
+    skip_local_ip: userConfig ? userConfig.skip_local_ip !== false : true,
+    block_unknown_subscription_ua:
+      userConfig?.block_unknown_subscription_ua === true,
+    ...configDraft,
+  }
+
+  const forceSyncExternal = resolvedConfig.force_sync_external
+  const matchRule = resolvedConfig.match_rule as
+    | 'node_name'
+    | 'server_port'
+    | 'type_server_port'
+    | 'type_server_port_cred'
+  const syncScope = resolvedConfig.sync_scope as 'saved_only' | 'all'
+  const keepNodeName = resolvedConfig.keep_node_name
+  const cacheExpireMinutes = resolvedConfig.cache_expire_minutes
+  const enableShortLink = resolvedConfig.enable_short_link
+  const clientCompatibilityMode = resolvedConfig.client_compatibility_mode
+  const silentMode = resolvedConfig.silent_mode
+  const silentModeTimeout = resolvedConfig.silent_mode_timeout
+  const nodeNameFilter = resolvedConfig.node_name_filter
+  const appendSubInfo = resolvedConfig.append_sub_info
+  const enableSubInfoNodes = resolvedConfig.enable_sub_info_nodes
+  const subInfoV2RayOnly = resolvedConfig.sub_info_v2ray_only
+  const subInfoExpirePrefix = resolvedConfig.sub_info_expire_prefix
+  const subInfoTrafficPrefix = resolvedConfig.sub_info_traffic_prefix
+  const enableSubTrafficHeader = resolvedConfig.enable_sub_traffic_header
+  const loginRateMaxAttempts = resolvedConfig.login_rate_max_attempts
+  const loginRateWindow = resolvedConfig.login_rate_window
+  const loginRateLockDuration = resolvedConfig.login_rate_lock_duration
+  const bruteForceEnabled = resolvedConfig.brute_force_enabled
+  const bruteForceMaxFailures = resolvedConfig.brute_force_max_failures
+  const bruteForceWindow = resolvedConfig.brute_force_window
+  const bruteForceBlockDuration = resolvedConfig.brute_force_block_duration
+  const subRateLimitEnabled = resolvedConfig.sub_rate_limit_enabled
+  const subRateLimitMax = resolvedConfig.sub_rate_limit_max
+  const subRateLimitWindow = resolvedConfig.sub_rate_limit_window
+  const skipLocalIP = resolvedConfig.skip_local_ip
+  const blockUnknownSubUA = resolvedConfig.block_unknown_subscription_ua
+
+  const patchConfigDraft = (patch: Partial<UserConfig>) => {
+    setConfigDraft((prev) => ({ ...prev, ...patch }))
+  }
 
   const updateConfigMutation = useMutation({
     mutationFn: async (data: UserConfig) => {
       await api.put('/api/user/config', data)
     },
-    onSuccess: (_data, variables) => {
-      queryClient.invalidateQueries({ queryKey: ['user-config'] })
+    onSuccess: async (_data, variables) => {
       // 当短链接开关状态改变时，刷新订阅列表以更新链接显示
       if (variables.enable_short_link !== enableShortLink) {
         queryClient.invalidateQueries({ queryKey: ['user-subscriptions'] })
       }
-      setForceSyncExternal(variables.force_sync_external)
-      setMatchRule(
-        variables.match_rule as
-          | 'node_name'
-          | 'server_port'
-          | 'type_server_port'
-          | 'type_server_port_cred'
-      )
-      setSyncScope(variables.sync_scope as 'saved_only' | 'all')
-      setKeepNodeName(variables.keep_node_name)
-      setCacheExpireMinutes(variables.cache_expire_minutes)
-      setEnableShortLink(variables.enable_short_link)
-      setClientCompatibilityMode(variables.client_compatibility_mode)
-      setSilentMode(variables.silent_mode)
-      setSilentModeTimeout(variables.silent_mode_timeout)
-      setNodeNameFilter(variables.node_name_filter)
-      setAppendSubInfo(variables.append_sub_info)
-      setEnableSubInfoNodes(variables.enable_sub_info_nodes)
-      setSubInfoV2RayOnly(variables.sub_info_v2ray_only)
-      setSubInfoExpirePrefix(variables.sub_info_expire_prefix)
-      setSubInfoTrafficPrefix(variables.sub_info_traffic_prefix)
-      setEnableSubTrafficHeader(variables.enable_sub_traffic_header)
-      setLoginRateMaxAttempts(variables.login_rate_max_attempts)
-      setLoginRateWindow(variables.login_rate_window)
-      setLoginRateLockDuration(variables.login_rate_lock_duration)
-      setBruteForceEnabled(variables.brute_force_enabled)
-      setBruteForceMaxFailures(variables.brute_force_max_failures)
-      setBruteForceWindow(variables.brute_force_window)
-      setBruteForceBlockDuration(variables.brute_force_block_duration)
-      setSubRateLimitEnabled(variables.sub_rate_limit_enabled)
-      setSubRateLimitMax(variables.sub_rate_limit_max)
-      setSubRateLimitWindow(variables.sub_rate_limit_window)
-      setSkipLocalIP(variables.skip_local_ip)
-      setBlockUnknownSubUA(variables.block_unknown_subscription_ua)
+      queryClient.setQueryData(['user-config'], variables)
+      setConfigDraft({})
+      await queryClient.invalidateQueries({ queryKey: ['user-config'] })
       toast.success('设置已更新')
     },
     onError: (error) => {
@@ -323,34 +293,7 @@ function SystemSettingsPage() {
   // 通用的更新配置方法
   const updateConfig = (updates: Partial<UserConfig>) => {
     updateConfigMutation.mutate({
-      force_sync_external: forceSyncExternal,
-      match_rule: matchRule,
-      sync_scope: syncScope,
-      keep_node_name: keepNodeName,
-      cache_expire_minutes: cacheExpireMinutes,
-      enable_short_link: enableShortLink,
-      client_compatibility_mode: clientCompatibilityMode,
-      silent_mode: silentMode,
-      silent_mode_timeout: silentModeTimeout,
-      node_name_filter: nodeNameFilter,
-      append_sub_info: appendSubInfo,
-      enable_sub_info_nodes: enableSubInfoNodes,
-      sub_info_v2ray_only: subInfoV2RayOnly,
-      sub_info_expire_prefix: subInfoExpirePrefix,
-      sub_info_traffic_prefix: subInfoTrafficPrefix,
-      enable_sub_traffic_header: enableSubTrafficHeader,
-      login_rate_max_attempts: loginRateMaxAttempts,
-      login_rate_window: loginRateWindow,
-      login_rate_lock_duration: loginRateLockDuration,
-      brute_force_enabled: bruteForceEnabled,
-      brute_force_max_failures: bruteForceMaxFailures,
-      brute_force_window: bruteForceWindow,
-      brute_force_block_duration: bruteForceBlockDuration,
-      sub_rate_limit_enabled: subRateLimitEnabled,
-      sub_rate_limit_max: subRateLimitMax,
-      sub_rate_limit_window: subRateLimitWindow,
-      skip_local_ip: skipLocalIP,
-      block_unknown_subscription_ua: blockUnknownSubUA,
+      ...resolvedConfig,
       ...updates,
     })
   }
@@ -444,7 +387,9 @@ function SystemSettingsPage() {
                   <Input
                     id='node-name-filter'
                     value={nodeNameFilter}
-                    onChange={(e) => setNodeNameFilter(e.target.value)}
+                    onChange={(e) =>
+                      patchConfigDraft({ node_name_filter: e.target.value })
+                    }
                     onBlur={() =>
                       updateConfig({ node_name_filter: nodeNameFilter })
                     }
@@ -498,7 +443,7 @@ function SystemSettingsPage() {
                             | 'type_server_port'
                             | 'type_server_port_cred'
                         ) => {
-                          setMatchRule(value)
+                          patchConfigDraft({ match_rule: value })
                           updateConfig({ match_rule: value })
                         }}
                         disabled={
@@ -562,7 +507,7 @@ function SystemSettingsPage() {
                       <RadioGroup
                         value={syncScope}
                         onValueChange={(value: 'saved_only' | 'all') => {
-                          setSyncScope(value)
+                          patchConfigDraft({ sync_scope: value })
                           updateConfig({ sync_scope: value })
                         }}
                         disabled={
@@ -617,7 +562,7 @@ function SystemSettingsPage() {
                         id='keep-node-name'
                         checked={keepNodeName}
                         onCheckedChange={(checked) => {
-                          setKeepNodeName(checked)
+                          patchConfigDraft({ keep_node_name: checked })
                           updateConfig({ keep_node_name: checked })
                         }}
                         disabled={
@@ -648,7 +593,9 @@ function SystemSettingsPage() {
                         min='0'
                         value={cacheExpireMinutes}
                         onChange={(e) =>
-                          setCacheExpireMinutes(parseInt(e.target.value) || 0)
+                          patchConfigDraft({
+                            cache_expire_minutes: parseInt(e.target.value) || 0,
+                          })
                         }
                         onBlur={() =>
                           updateConfig({
@@ -771,10 +718,10 @@ function SystemSettingsPage() {
                                 id='telegram-bot-token'
                                 value={notifyConfig.telegram_bot_token}
                                 onChange={(e) =>
-                                  setNotifyConfig({
-                                    ...notifyConfig,
+                                  setNotifyDraft((prev) => ({
+                                    ...prev,
                                     telegram_bot_token: e.target.value,
-                                  })
+                                  }))
                                 }
                                 onBlur={() =>
                                   saveNotifyConfig({
@@ -791,10 +738,10 @@ function SystemSettingsPage() {
                                 id='telegram-chat-id'
                                 value={notifyConfig.telegram_chat_id}
                                 onChange={(e) =>
-                                  setNotifyConfig({
-                                    ...notifyConfig,
+                                  setNotifyDraft((prev) => ({
+                                    ...prev,
                                     telegram_chat_id: e.target.value,
-                                  })
+                                  }))
                                 }
                                 onBlur={() =>
                                   saveNotifyConfig({
@@ -1065,7 +1012,9 @@ function SystemSettingsPage() {
                       value={silentModeTimeout}
                       disabled={loadingConfig || updateConfigMutation.isPending}
                       onChange={(e) =>
-                        setSilentModeTimeout(parseInt(e.target.value) || 15)
+                        patchConfigDraft({
+                          silent_mode_timeout: parseInt(e.target.value) || 15,
+                        })
                       }
                       onBlur={() =>
                         updateConfig({ silent_mode_timeout: silentModeTimeout })
@@ -1138,7 +1087,9 @@ function SystemSettingsPage() {
                           id='sub-info-expire-prefix'
                           value={subInfoExpirePrefix}
                           onChange={(e) =>
-                            setSubInfoExpirePrefix(e.target.value)
+                            patchConfigDraft({
+                              sub_info_expire_prefix: e.target.value,
+                            })
                           }
                           onBlur={() =>
                             updateConfig({
@@ -1159,7 +1110,9 @@ function SystemSettingsPage() {
                           id='sub-info-traffic-prefix'
                           value={subInfoTrafficPrefix}
                           onChange={(e) =>
-                            setSubInfoTrafficPrefix(e.target.value)
+                            patchConfigDraft({
+                              sub_info_traffic_prefix: e.target.value,
+                            })
                           }
                           onBlur={() =>
                             updateConfig({
@@ -1211,7 +1164,7 @@ function SystemSettingsPage() {
                   <Switch
                     checked={skipLocalIP}
                     onCheckedChange={(v) => {
-                      setSkipLocalIP(v)
+                      patchConfigDraft({ skip_local_ip: v })
                       updateConfig({ skip_local_ip: v })
                     }}
                     disabled={loadingConfig || updateConfigMutation.isPending}
@@ -1232,7 +1185,7 @@ function SystemSettingsPage() {
                   <Switch
                     checked={blockUnknownSubUA}
                     onCheckedChange={(v) => {
-                      setBlockUnknownSubUA(v)
+                      patchConfigDraft({ block_unknown_subscription_ua: v })
                       updateConfig({ block_unknown_subscription_ua: v })
                     }}
                     disabled={loadingConfig || updateConfigMutation.isPending}
@@ -1263,7 +1216,10 @@ function SystemSettingsPage() {
                         min={1}
                         value={loginRateMaxAttempts}
                         onChange={(e) =>
-                          setLoginRateMaxAttempts(Number(e.target.value) || 5)
+                          patchConfigDraft({
+                            login_rate_max_attempts:
+                              Number(e.target.value) || 5,
+                          })
                         }
                         disabled={
                           loadingConfig || updateConfigMutation.isPending
@@ -1277,7 +1233,9 @@ function SystemSettingsPage() {
                         min={1}
                         value={loginRateWindow}
                         onChange={(e) =>
-                          setLoginRateWindow(Number(e.target.value) || 60)
+                          patchConfigDraft({
+                            login_rate_window: Number(e.target.value) || 60,
+                          })
                         }
                         disabled={
                           loadingConfig || updateConfigMutation.isPending
@@ -1291,7 +1249,10 @@ function SystemSettingsPage() {
                         min={1}
                         value={loginRateLockDuration}
                         onChange={(e) =>
-                          setLoginRateLockDuration(Number(e.target.value) || 60)
+                          patchConfigDraft({
+                            login_rate_lock_duration:
+                              Number(e.target.value) || 60,
+                          })
                         }
                         disabled={
                           loadingConfig || updateConfigMutation.isPending
@@ -1315,7 +1276,7 @@ function SystemSettingsPage() {
                     <Switch
                       checked={bruteForceEnabled}
                       onCheckedChange={(v) => {
-                        setBruteForceEnabled(v)
+                        patchConfigDraft({ brute_force_enabled: v })
                         updateConfig({ brute_force_enabled: v })
                       }}
                       disabled={loadingConfig || updateConfigMutation.isPending}
@@ -1330,9 +1291,10 @@ function SystemSettingsPage() {
                           min={1}
                           value={bruteForceMaxFailures}
                           onChange={(e) =>
-                            setBruteForceMaxFailures(
-                              Number(e.target.value) || 5
-                            )
+                            patchConfigDraft({
+                              brute_force_max_failures:
+                                Number(e.target.value) || 5,
+                            })
                           }
                           disabled={
                             loadingConfig || updateConfigMutation.isPending
@@ -1346,7 +1308,10 @@ function SystemSettingsPage() {
                           min={1}
                           value={bruteForceWindow}
                           onChange={(e) =>
-                            setBruteForceWindow(Number(e.target.value) || 1440)
+                            patchConfigDraft({
+                              brute_force_window:
+                                Number(e.target.value) || 1440,
+                            })
                           }
                           disabled={
                             loadingConfig || updateConfigMutation.isPending
@@ -1360,9 +1325,10 @@ function SystemSettingsPage() {
                           min={1}
                           value={bruteForceBlockDuration}
                           onChange={(e) =>
-                            setBruteForceBlockDuration(
-                              Number(e.target.value) || 1440
-                            )
+                            patchConfigDraft({
+                              brute_force_block_duration:
+                                Number(e.target.value) || 1440,
+                            })
                           }
                           disabled={
                             loadingConfig || updateConfigMutation.isPending
@@ -1387,7 +1353,7 @@ function SystemSettingsPage() {
                     <Switch
                       checked={subRateLimitEnabled}
                       onCheckedChange={(v) => {
-                        setSubRateLimitEnabled(v)
+                        patchConfigDraft({ sub_rate_limit_enabled: v })
                         updateConfig({ sub_rate_limit_enabled: v })
                       }}
                       disabled={loadingConfig || updateConfigMutation.isPending}
@@ -1402,7 +1368,9 @@ function SystemSettingsPage() {
                           min={1}
                           value={subRateLimitMax}
                           onChange={(e) =>
-                            setSubRateLimitMax(Number(e.target.value) || 30)
+                            patchConfigDraft({
+                              sub_rate_limit_max: Number(e.target.value) || 30,
+                            })
                           }
                           disabled={
                             loadingConfig || updateConfigMutation.isPending
@@ -1416,7 +1384,10 @@ function SystemSettingsPage() {
                           min={1}
                           value={subRateLimitWindow}
                           onChange={(e) =>
-                            setSubRateLimitWindow(Number(e.target.value) || 120)
+                            patchConfigDraft({
+                              sub_rate_limit_window:
+                                Number(e.target.value) || 120,
+                            })
                           }
                           disabled={
                             loadingConfig || updateConfigMutation.isPending
@@ -1544,8 +1515,8 @@ function AccessControlCard() {
 }
 
 function TurnstileSettings() {
-  const [siteKey, setSiteKey] = useState('')
-  const [secretKey, setSecretKey] = useState('')
+  const [siteKeyDraft, setSiteKeyDraft] = useState<string | null>(null)
+  const [secretKeyDraft, setSecretKeyDraft] = useState<string | null>(null)
   const settings = useQuery({
     queryKey: ['turnstile-settings'],
     queryFn: async () =>
@@ -1555,19 +1526,18 @@ function TurnstileSettings() {
         enabled: boolean
       },
   })
-  useEffect(() => {
-    if (!settings.data) return
-    setSiteKey(settings.data.site_key ?? '')
-    setSecretKey(settings.data.secret_key ?? '')
-  }, [settings.data])
+  const siteKey = siteKeyDraft ?? settings.data?.site_key ?? ''
+  const secretKey = secretKeyDraft ?? settings.data?.secret_key ?? ''
   const save = useMutation({
     mutationFn: async () =>
       api.put('/api/admin/security/turnstile', {
         site_key: siteKey.trim(),
         secret_key: secretKey.trim(),
       }),
-    onSuccess: () => {
-      settings.refetch()
+    onSuccess: async () => {
+      await settings.refetch()
+      setSiteKeyDraft(null)
+      setSecretKeyDraft(null)
       toast.success('Turnstile 设置已保存')
     },
     onError: handleServerError,
@@ -1596,7 +1566,7 @@ function TurnstileSettings() {
           <Input
             id='turnstile-site-key'
             value={siteKey}
-            onChange={(event) => setSiteKey(event.target.value)}
+            onChange={(event) => setSiteKeyDraft(event.target.value)}
             placeholder='0x4AAAA...'
           />
         </div>
@@ -1608,7 +1578,7 @@ function TurnstileSettings() {
             id='turnstile-secret-key'
             type='password'
             value={secretKey}
-            onChange={(event) => setSecretKey(event.target.value)}
+            onChange={(event) => setSecretKeyDraft(event.target.value)}
             placeholder='0x4AAAA...'
           />
         </div>
@@ -1626,7 +1596,9 @@ function TurnstileSettings() {
 }
 
 function FetchAllowListSettings() {
-  const [allowedHosts, setAllowedHosts] = useState('')
+  const [allowedHostsDraft, setAllowedHostsDraft] = useState<string | null>(
+    null
+  )
   const settings = useQuery({
     queryKey: ['fetch-allowlist-settings'],
     queryFn: async () =>
@@ -1634,17 +1606,15 @@ function FetchAllowListSettings() {
         allowed_hosts: string
       },
   })
-  useEffect(() => {
-    if (!settings.data) return
-    setAllowedHosts(settings.data.allowed_hosts ?? '')
-  }, [settings.data])
+  const allowedHosts = allowedHostsDraft ?? settings.data?.allowed_hosts ?? ''
   const save = useMutation({
     mutationFn: async () =>
       api.put('/api/admin/security/fetch-allowlist', {
         allowed_hosts: allowedHosts.trim(),
       }),
-    onSuccess: () => {
-      settings.refetch()
+    onSuccess: async () => {
+      await settings.refetch()
+      setAllowedHostsDraft(null)
       toast.success('内网拉取白名单已保存')
     },
     onError: handleServerError,
@@ -1661,7 +1631,7 @@ function FetchAllowListSettings() {
       </div>
       <Textarea
         value={allowedHosts}
-        onChange={(event) => setAllowedHosts(event.target.value)}
+        onChange={(event) => setAllowedHostsDraft(event.target.value)}
         placeholder={'sub.example.com\n192.168.1.10\n10.0.0.0/8'}
         rows={4}
         className='font-mono text-xs'

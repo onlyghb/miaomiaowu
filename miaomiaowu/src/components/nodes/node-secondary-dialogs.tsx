@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Copy, Globe, Loader2, Plus, X } from 'lucide-react'
 import { toast } from 'sonner'
 import {
@@ -95,6 +95,237 @@ interface NodeSecondaryDialogsProps {
   onConfirmClearAll: () => void
 }
 
+function SingleTagDialogContent({
+  tagManageNode,
+  allUniqueTags,
+  isUpdatingTags,
+  onCloseTagManage,
+  onSaveSingleNodeTags,
+}: {
+  tagManageNode: ParsedNode
+  allUniqueTags: string[]
+  isUpdatingTags: boolean
+  onCloseTagManage: () => void
+  onSaveSingleNodeTags: (nodeId: number, tags: string[]) => void
+}) {
+  const [singleTags, setSingleTags] = useState<string[]>(() =>
+    tagManageNode.tags?.length
+      ? tagManageNode.tags
+      : tagManageNode.tag
+        ? [tagManageNode.tag]
+        : []
+  )
+  const [newTagInput, setNewTagInput] = useState('')
+
+  const addSingleTag = (tag: string) => {
+    const t = tag.trim()
+    if (!t || singleTags.includes(t)) return
+    setSingleTags((prev) => [...prev, t])
+    setNewTagInput('')
+  }
+
+  return (
+    <DialogContent className='max-w-sm'>
+      <DialogHeader>
+        <DialogTitle>管理节点标签</DialogTitle>
+        <DialogDescription>
+          为「{tagManageNode.node_name}」添加或移除分类标签
+        </DialogDescription>
+      </DialogHeader>
+      <div className='space-y-3'>
+        <div className='flex flex-wrap gap-1.5'>
+          {singleTags.length === 0 ? (
+            <span className='text-muted-foreground text-xs'>暂无标签</span>
+          ) : (
+            singleTags.map((tag) => (
+              <Badge key={tag} variant='secondary' className='gap-1 pr-1'>
+                <span>{tag}</span>
+                <button
+                  type='button'
+                  aria-label={`移除标签 ${tag}`}
+                  title={`移除标签 ${tag}`}
+                  onClick={() =>
+                    setSingleTags((prev) => prev.filter((t) => t !== tag))
+                  }
+                  className='hover:text-destructive rounded p-0.5'
+                >
+                  <X className='size-3' />
+                </button>
+              </Badge>
+            ))
+          )}
+        </div>
+        <div className='flex gap-2'>
+          <Input
+            value={newTagInput}
+            onChange={(e) => setNewTagInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                addSingleTag(newTagInput)
+              }
+            }}
+            placeholder='输入新标签名称'
+            className='h-9 text-sm'
+          />
+          <Button
+            type='button'
+            variant='outline'
+            size='icon'
+            className='h-9 w-9 shrink-0'
+            aria-label='添加标签'
+            title='添加标签'
+            onClick={() => addSingleTag(newTagInput)}
+          >
+            <Plus className='size-4' />
+          </Button>
+        </div>
+        {allUniqueTags.length > 0 && (
+          <div className='space-y-1.5'>
+            <div className='text-muted-foreground text-xs'>已有标签：</div>
+            <div className='flex flex-wrap gap-1'>
+              {allUniqueTags
+                .filter((t) => !singleTags.includes(t))
+                .map((t) => (
+                  <Badge
+                    key={t}
+                    variant='outline'
+                    className='hover:bg-muted cursor-pointer text-xs'
+                    onClick={() => addSingleTag(t)}
+                  >
+                    + {t}
+                  </Badge>
+                ))}
+            </div>
+          </div>
+        )}
+      </div>
+      <DialogFooter>
+        <Button type='button' variant='outline' onClick={onCloseTagManage}>
+          取消
+        </Button>
+        <Button
+          type='button'
+          disabled={isUpdatingTags}
+          onClick={() => onSaveSingleNodeTags(tagManageNode.id, singleTags)}
+        >
+          {isUpdatingTags ? '保存中...' : '保存'}
+        </Button>
+      </DialogFooter>
+    </DialogContent>
+  )
+}
+
+function BatchRenameDialogContent({
+  selectedCount,
+  initialText,
+  isBatchRenaming,
+  onClose,
+  onSubmitBatchRename,
+}: {
+  selectedCount: number
+  initialText: string
+  isBatchRenaming: boolean
+  onClose: () => void
+  onSubmitBatchRename: (lines: string[]) => void
+}) {
+  const [renameText, setRenameText] = useState(initialText)
+
+  return (
+    <DialogContent className='flex max-h-[80vh] flex-col sm:max-w-2xl'>
+      <DialogHeader>
+        <DialogTitle>批量修改节点名称</DialogTitle>
+        <DialogDescription>
+          每行对应一个已选节点的新名称（共 {selectedCount}{' '}
+          行），顺序与当前列表一致。
+        </DialogDescription>
+      </DialogHeader>
+      <Textarea
+        value={renameText}
+        onChange={(e) => setRenameText(e.target.value)}
+        className='min-h-[240px] font-mono text-xs'
+      />
+      <DialogFooter>
+        <Button type='button' variant='outline' onClick={onClose}>
+          取消
+        </Button>
+        <Button
+          type='button'
+          disabled={isBatchRenaming}
+          onClick={() => {
+            const lines = renameText
+              .split('\n')
+              .map((l) => l.trim())
+              .filter(Boolean)
+            onSubmitBatchRename(lines)
+          }}
+        >
+          {isBatchRenaming ? '保存中...' : '确认修改'}
+        </Button>
+      </DialogFooter>
+    </DialogContent>
+  )
+}
+
+function ExchangeRelayDialogContent({
+  exchangeSourceNode,
+  savedNodes,
+  isCreatingRelay,
+  onCloseExchange,
+  onCreateRelayNode,
+}: {
+  exchangeSourceNode: ParsedNode
+  savedNodes: ParsedNode[]
+  isCreatingRelay: boolean
+  onCloseExchange: () => void
+  onCreateRelayNode: (sourceNode: ParsedNode, relayNodeId: number) => void
+}) {
+  const [selectedRelayId, setSelectedRelayId] = useState<string>('')
+
+  return (
+    <DialogContent className='max-w-md'>
+      <DialogHeader>
+        <DialogTitle>创建链式代理节点</DialogTitle>
+        <DialogDescription>
+          为落地节点「{exchangeSourceNode.node_name}
+          」选择一个前置中转节点。
+        </DialogDescription>
+      </DialogHeader>
+      <div className='space-y-2'>
+        <Label htmlFor='relay-proxy-select'>前置中转节点</Label>
+        <Select value={selectedRelayId} onValueChange={setSelectedRelayId}>
+          <SelectTrigger id='relay-proxy-select'>
+            <SelectValue placeholder='请选择前置节点' />
+          </SelectTrigger>
+          <SelectContent>
+            {savedNodes
+              .filter((n) => n.id !== exchangeSourceNode.id)
+              .map((n) => (
+                <SelectItem key={n.id} value={String(n.id)}>
+                  {n.node_name} ({n.protocol.toUpperCase()})
+                </SelectItem>
+              ))}
+          </SelectContent>
+        </Select>
+      </div>
+      <DialogFooter>
+        <Button type='button' variant='outline' onClick={onCloseExchange}>
+          取消
+        </Button>
+        <Button
+          type='button'
+          disabled={!selectedRelayId || isCreatingRelay}
+          onClick={() =>
+            onCreateRelayNode(exchangeSourceNode, Number(selectedRelayId))
+          }
+        >
+          {isCreatingRelay ? '创建中...' : '创建链式节点'}
+        </Button>
+      </DialogFooter>
+    </DialogContent>
+  )
+}
+
 export function NodeSecondaryDialogs({
   tagManageNode,
   allUniqueTags,
@@ -138,35 +369,11 @@ export function NodeSecondaryDialogs({
   onClearAllOpenChange,
   onConfirmClearAll,
 }: NodeSecondaryDialogsProps) {
-  // Single tag local state
-  const [singleTags, setSingleTags] = useState<string[]>([])
-  const [newTagInput, setNewTagInput] = useState('')
-
-  useEffect(() => {
-    if (tagManageNode) {
-      const initial = tagManageNode.tags?.length
-        ? tagManageNode.tags
-        : tagManageNode.tag
-          ? [tagManageNode.tag]
-          : []
-      setSingleTags(initial)
-      setNewTagInput('')
-    }
-  }, [tagManageNode])
-
   // Batch tag local state
   const [batchTagInput, setBatchTagInput] = useState('')
   const [batchTagMode, setBatchTagMode] = useState<
     'add' | 'replace' | 'remove'
   >('add')
-
-  // Batch rename local state
-  const [renameText, setRenameText] = useState('')
-  useEffect(() => {
-    if (batchRenameOpen) {
-      setRenameText(batchRenameInitialText)
-    }
-  }, [batchRenameOpen, batchRenameInitialText])
 
   // Reality options local state
   const [mlkemEnabled, setMlkemEnabled] = useState(true)
@@ -175,21 +382,6 @@ export function NodeSecondaryDialogs({
   const [expireSeconds, setExpireSeconds] = useState(3600)
   const [maxAccess, setMaxAccess] = useState(5)
 
-  // Exchange / Relay local state
-  const [selectedRelayId, setSelectedRelayId] = useState<string>('')
-  useEffect(() => {
-    if (exchangeSourceNode) {
-      setSelectedRelayId('')
-    }
-  }, [exchangeSourceNode])
-
-  const addSingleTag = (tag: string) => {
-    const t = tag.trim()
-    if (!t || singleTags.includes(t)) return
-    setSingleTags((prev) => [...prev, t])
-    setNewTagInput('')
-  }
-
   return (
     <>
       {/* Single Node Tag Manage Dialog */}
@@ -197,97 +389,16 @@ export function NodeSecondaryDialogs({
         open={Boolean(tagManageNode)}
         onOpenChange={(open) => !open && onCloseTagManage()}
       >
-        <DialogContent className='max-w-sm'>
-          <DialogHeader>
-            <DialogTitle>管理节点标签</DialogTitle>
-            <DialogDescription>
-              为「{tagManageNode?.node_name}」添加或移除分类标签
-            </DialogDescription>
-          </DialogHeader>
-          <div className='space-y-3'>
-            <div className='flex flex-wrap gap-1.5'>
-              {singleTags.length === 0 ? (
-                <span className='text-muted-foreground text-xs'>暂无标签</span>
-              ) : (
-                singleTags.map((tag) => (
-                  <Badge key={tag} variant='secondary' className='gap-1 pr-1'>
-                    <span>{tag}</span>
-                    <button
-                      type='button'
-                      aria-label={`移除标签 ${tag}`}
-                      title={`移除标签 ${tag}`}
-                      onClick={() =>
-                        setSingleTags((prev) => prev.filter((t) => t !== tag))
-                      }
-                      className='hover:text-destructive rounded p-0.5'
-                    >
-                      <X className='size-3' />
-                    </button>
-                  </Badge>
-                ))
-              )}
-            </div>
-            <div className='flex gap-2'>
-              <Input
-                value={newTagInput}
-                onChange={(e) => setNewTagInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault()
-                    addSingleTag(newTagInput)
-                  }
-                }}
-                placeholder='输入新标签名称'
-                className='h-9 text-sm'
-              />
-              <Button
-                type='button'
-                variant='outline'
-                size='icon'
-                className='h-9 w-9 shrink-0'
-                aria-label='添加标签'
-                title='添加标签'
-                onClick={() => addSingleTag(newTagInput)}
-              >
-                <Plus className='size-4' />
-              </Button>
-            </div>
-            {allUniqueTags.length > 0 && (
-              <div className='space-y-1.5'>
-                <div className='text-muted-foreground text-xs'>已有标签：</div>
-                <div className='flex flex-wrap gap-1'>
-                  {allUniqueTags
-                    .filter((t) => !singleTags.includes(t))
-                    .map((t) => (
-                      <Badge
-                        key={t}
-                        variant='outline'
-                        className='hover:bg-muted cursor-pointer text-xs'
-                        onClick={() => addSingleTag(t)}
-                      >
-                        + {t}
-                      </Badge>
-                    ))}
-                </div>
-              </div>
-            )}
-          </div>
-          <DialogFooter>
-            <Button type='button' variant='outline' onClick={onCloseTagManage}>
-              取消
-            </Button>
-            <Button
-              type='button'
-              disabled={isUpdatingTags || !tagManageNode}
-              onClick={() =>
-                tagManageNode &&
-                onSaveSingleNodeTags(tagManageNode.id, singleTags)
-              }
-            >
-              {isUpdatingTags ? '保存中...' : '保存'}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
+        {tagManageNode && (
+          <SingleTagDialogContent
+            key={tagManageNode.id}
+            tagManageNode={tagManageNode}
+            allUniqueTags={allUniqueTags}
+            isUpdatingTags={isUpdatingTags}
+            onCloseTagManage={onCloseTagManage}
+            onSaveSingleNodeTags={onSaveSingleNodeTags}
+          />
+        )}
       </Dialog>
 
       {/* Batch Tag Manage Dialog */}
@@ -366,42 +477,16 @@ export function NodeSecondaryDialogs({
 
       {/* Batch Rename Dialog */}
       <Dialog open={batchRenameOpen} onOpenChange={onBatchRenameOpenChange}>
-        <DialogContent className='flex max-h-[80vh] flex-col sm:max-w-2xl'>
-          <DialogHeader>
-            <DialogTitle>批量修改节点名称</DialogTitle>
-            <DialogDescription>
-              每行对应一个已选节点的新名称（共 {selectedCount}{' '}
-              行），顺序与当前列表一致。
-            </DialogDescription>
-          </DialogHeader>
-          <Textarea
-            value={renameText}
-            onChange={(e) => setRenameText(e.target.value)}
-            className='min-h-[240px] font-mono text-xs'
+        {batchRenameOpen && (
+          <BatchRenameDialogContent
+            key={batchRenameInitialText}
+            selectedCount={selectedCount}
+            initialText={batchRenameInitialText}
+            isBatchRenaming={isBatchRenaming}
+            onClose={() => onBatchRenameOpenChange(false)}
+            onSubmitBatchRename={onSubmitBatchRename}
           />
-          <DialogFooter>
-            <Button
-              type='button'
-              variant='outline'
-              onClick={() => onBatchRenameOpenChange(false)}
-            >
-              取消
-            </Button>
-            <Button
-              type='button'
-              disabled={isBatchRenaming}
-              onClick={() => {
-                const lines = renameText
-                  .split('\n')
-                  .map((l) => l.trim())
-                  .filter(Boolean)
-                onSubmitBatchRename(lines)
-              }}
-            >
-              {isBatchRenaming ? '保存中...' : '确认修改'}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
+        )}
       </Dialog>
 
       {/* VLESS REALITY Options Dialog */}
@@ -541,49 +626,16 @@ export function NodeSecondaryDialogs({
         open={Boolean(exchangeSourceNode)}
         onOpenChange={(open) => !open && onCloseExchange()}
       >
-        <DialogContent className='max-w-md'>
-          <DialogHeader>
-            <DialogTitle>创建链式代理节点</DialogTitle>
-            <DialogDescription>
-              为落地节点「{exchangeSourceNode?.node_name}
-              」选择一个前置中转节点。
-            </DialogDescription>
-          </DialogHeader>
-          <div className='space-y-2'>
-            <Label htmlFor='relay-proxy-select'>前置中转节点</Label>
-            <Select value={selectedRelayId} onValueChange={setSelectedRelayId}>
-              <SelectTrigger id='relay-proxy-select'>
-                <SelectValue placeholder='请选择前置节点' />
-              </SelectTrigger>
-              <SelectContent>
-                {savedNodes
-                  .filter((n) => n.id !== exchangeSourceNode?.id)
-                  .map((n) => (
-                    <SelectItem key={n.id} value={String(n.id)}>
-                      {n.node_name} ({n.protocol.toUpperCase()})
-                    </SelectItem>
-                  ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <DialogFooter>
-            <Button type='button' variant='outline' onClick={onCloseExchange}>
-              取消
-            </Button>
-            <Button
-              type='button'
-              disabled={
-                !exchangeSourceNode || !selectedRelayId || isCreatingRelay
-              }
-              onClick={() =>
-                exchangeSourceNode &&
-                onCreateRelayNode(exchangeSourceNode, Number(selectedRelayId))
-              }
-            >
-              {isCreatingRelay ? '创建中...' : '创建链式节点'}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
+        {exchangeSourceNode && (
+          <ExchangeRelayDialogContent
+            key={exchangeSourceNode.id}
+            exchangeSourceNode={exchangeSourceNode}
+            savedNodes={savedNodes}
+            isCreatingRelay={isCreatingRelay}
+            onCloseExchange={onCloseExchange}
+            onCreateRelayNode={onCreateRelayNode}
+          />
+        )}
       </Dialog>
 
       {/* DNS IP Resolution Picker Dialog */}
