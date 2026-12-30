@@ -84,6 +84,10 @@ import {
   SubscriptionImportDialog,
 } from '@/components/subscription/subscription-import-dialog'
 import { SubscriptionReorderDialog } from '@/components/subscription/subscription-reorder-dialog'
+import {
+  needsTokenFallback,
+  resolveSubscriptionLink,
+} from '@/components/subscription/subscription-url'
 import { SubscriptionUsersDialog } from '@/components/subscription/subscription-users-dialog'
 
 export const Route = createFileRoute('/subscription/')({
@@ -364,6 +368,25 @@ function SubscriptionPage() {
 
   const subscribeFiles = subscribeFilesData?.subscriptions ?? []
   const userShortCode = subscribeFilesData?.user_short_code ?? ''
+  const shouldFetchUserToken = needsTokenFallback(subscribeFiles, userShortCode)
+
+  const {
+    data: userTokenData,
+    isPending: isUserTokenPending,
+    isError: isUserTokenError,
+    isFetching: isUserTokenFetching,
+    refetch: refetchUserToken,
+  } = useQuery({
+    queryKey: ['user-token'],
+    queryFn: async () => {
+      const response = await api.get('/api/user/token')
+      return response.data as { token: string }
+    },
+    enabled: Boolean(auth.accessToken) && shouldFetchUserToken,
+    staleTime: 5 * 60 * 1000,
+  })
+
+  const userToken = userTokenData?.token?.trim() ?? ''
 
   const dateFormatter = useMemo(
     () =>
@@ -381,17 +404,18 @@ function SubscriptionPage() {
       ? `${window.location.protocol}//${window.location.host}`
       : 'http://localhost:8080')
 
-  const buildSubscriptionURL = (file: SubscribeFile, clientType?: string) => {
-    const fileCode = file.custom_short_code || file.file_short_code
-    if (!fileCode || !userShortCode) {
-      return ''
-    }
-    const url = new URL(`/${fileCode}${userShortCode}`, baseURL)
-    if (clientType) {
-      url.searchParams.set('t', clientType)
-    }
-    return url.toString()
-  }
+  const buildSubscriptionURL = (file: SubscribeFile, clientType?: string) =>
+    resolveSubscriptionLink({
+      file,
+      userShortCode,
+      userToken,
+      baseURL,
+      clientType,
+    })
+
+  const hasStandardFallback = subscribeFiles.some(
+    (file) => buildSubscriptionURL(file).mode === 'standard'
+  )
 
   const handleCopy = async (urlText: string, label: string, key: string) => {
     let copied = false
@@ -453,6 +477,20 @@ function SubscriptionPage() {
               复制或扫码导入订阅链接，默认「自动识别」兼容
               sing-box、Clash、Shadowrocket 等主流客户端。
             </p>
+            {isAdmin && hasStandardFallback ? (
+              <p className='text-muted-foreground flex items-center gap-1.5 text-xs'>
+                <Info className='size-3.5 shrink-0' />
+                <span>
+                  当前未启用短链接，已自动使用标准订阅链接 ·{' '}
+                  <Link
+                    to='/system-settings'
+                    className='text-primary font-medium hover:underline'
+                  >
+                    前往系统设置
+                  </Link>
+                </span>
+              </p>
+            ) : null}
           </section>
           {isAdmin && (
             <div className='flex min-w-0 flex-wrap items-center gap-2'>
@@ -621,8 +659,12 @@ function SubscriptionPage() {
                 ? null
                 : (FORMATS.find((f) => f.key === selectedFormats[file.id]) ??
                   FORMATS[0])
-              const subscribeURL = buildSubscriptionURL(file, format?.t)
-              const isUrlBlocked = !subscribeURL
+              const { url: subscribeURL, mode: linkMode } =
+                buildSubscriptionURL(file, format?.t)
+              const isTokenLoading =
+                shouldFetchUserToken && isUserTokenPending && !subscribeURL
+              const isUrlBlocked = !isTokenLoading && !subscribeURL
+              const isActionBlocked = isTokenLoading || isUrlBlocked
               const isExpired = Boolean(
                 file.expire_at && new Date(file.expire_at) < new Date()
               )
@@ -633,8 +675,8 @@ function SubscriptionPage() {
               const isCopied = copiedKey === cardCopyKey
               const copyLabel = format ? `${format.label}订阅链接` : '订阅链接'
               const formatLabel = format ? format.label : '原始订阅'
-              const isQrDisabled = isExpired || isUrlBlocked
-              const isImportDisabled = isExpired || isUrlBlocked
+              const isQrDisabled = isExpired || isActionBlocked
+              const isImportDisabled = isExpired || isActionBlocked
 
               return (
                 <Card
@@ -754,6 +796,14 @@ function SubscriptionPage() {
                           原始输出
                         </Badge>
                       ) : null}
+                      {linkMode === 'standard' ? (
+                        <Badge
+                          variant='outline'
+                          className='text-muted-foreground text-xs'
+                        >
+                          标准链接
+                        </Badge>
+                      ) : null}
                       {updatedLabel ? (
                         <span className='text-muted-foreground ml-auto text-xs'>
                           {updatedLabel}
@@ -829,14 +879,57 @@ function SubscriptionPage() {
                       </div>
                     ) : null}
 
-                    {isUrlBlocked ? (
+                    {isTokenLoading ? (
+                      <Skeleton className='h-16 w-full rounded-lg' />
+                    ) : isUrlBlocked ? (
                       <Alert variant='destructive' className='py-2.5'>
                         <AlertCircle />
                         <AlertTitle className='text-xs'>
-                          订阅短链接未就绪
+                          订阅链接暂不可用
                         </AlertTitle>
-                        <AlertDescription className='mt-1 text-xs'>
-                          请先在个人设置或系统设置中启用短链接后刷新页面。
+                        <AlertDescription className='mt-1 space-y-2 text-xs'>
+                          <p>
+                            {isUserTokenError
+                              ? isAdmin
+                                ? '当前未启用短链接，且获取标准订阅令牌失败。请点击重试，或前往系统设置启用短链接。'
+                                : '当前未启用短链接，且获取标准订阅令牌失败。请点击重试，如问题持续请联系管理员。'
+                              : isAdmin
+                                ? '当前未启用短链接，且暂未获取到标准订阅令牌。请点击重试，或前往系统设置启用短链接。'
+                                : '当前未启用短链接，且暂未获取到标准订阅令牌。请点击重试或联系管理员处理。'}
+                          </p>
+                          <div className='flex flex-wrap items-center gap-2'>
+                            <Button
+                              type='button'
+                              size='sm'
+                              variant='outline'
+                              className='h-7 px-2.5 text-xs'
+                              disabled={
+                                isUserTokenFetching || isSubscriptionsFetching
+                              }
+                              onClick={() => {
+                                void refetchUserToken()
+                                void refetchSubscriptions()
+                              }}
+                            >
+                              <RefreshCw
+                                className={cn(
+                                  'mr-1.5 size-3.5',
+                                  (isUserTokenFetching ||
+                                    isSubscriptionsFetching) &&
+                                    'animate-spin'
+                                )}
+                              />
+                              重试
+                            </Button>
+                            {isAdmin ? (
+                              <Link
+                                to='/system-settings'
+                                className='text-primary font-medium hover:underline'
+                              >
+                                前往系统设置
+                              </Link>
+                            ) : null}
+                          </div>
                         </AlertDescription>
                       </Alert>
                     ) : (
@@ -875,8 +968,8 @@ function SubscriptionPage() {
                       <Button
                         size='sm'
                         variant={isExpired ? 'outline' : 'default'}
-                        disabled={isUrlBlocked}
-                        className={cn('w-full', !isUrlBlocked && pressable)}
+                        disabled={isActionBlocked}
+                        className={cn('w-full', !isActionBlocked && pressable)}
                         onClick={() => {
                           if (isExpired) {
                             setExpiredCopyTarget({
