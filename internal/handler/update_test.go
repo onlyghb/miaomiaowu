@@ -29,6 +29,7 @@ func saveAndRestoreUpdateGlobals(t *testing.T) {
 	origCommit := version.Commit
 	origBuildTime := version.BuildTime
 	origUpdateRepo := version.UpdateRepo
+	origUpdateChannel := version.UpdateChannel
 	origAPIBase := githubAPIBaseURL
 	origTransport := updateHTTPTransport
 	origReplace := replaceBinaryFunc
@@ -36,11 +37,14 @@ func saveAndRestoreUpdateGlobals(t *testing.T) {
 	origTarget := getUpdateTargetPathFunc
 	origBackup := backupBinaryFunc
 
+	t.Setenv("MMW_UPDATE_CHANNEL", "")
+
 	t.Cleanup(func() {
 		version.Version = origVersion
 		version.Commit = origCommit
 		version.BuildTime = origBuildTime
 		version.UpdateRepo = origUpdateRepo
+		version.UpdateChannel = origUpdateChannel
 		githubAPIBaseURL = origAPIBase
 		updateHTTPTransport = origTransport
 		replaceBinaryFunc = origReplace
@@ -451,5 +455,284 @@ func TestUpdateApplyHandler_OptInProxyStillVerifiesOfficialChecksum(t *testing.T
 	}
 	if replaceCalled {
 		t.Fatalf("replaceBinary must NOT be called when proxied binary fails official SHA-256 verification")
+	}
+}
+
+func TestUpdateCheckHandler_StableChannelQueriesLatest(t *testing.T) {
+	saveAndRestoreUpdateGlobals(t)
+	t.Setenv("MMW_UPDATE_REPO", "")
+	version.UpdateRepo = "onlyghb/miaomiaowu"
+	version.Version = "0.10.1"
+	version.Commit = ""
+
+	assetName := currentBinaryAssetName()
+	var requestedPaths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requestedPaths = append(requestedPaths, r.URL.Path)
+		resp := map[string]any{
+			"tag_name": "v0.10.2",
+			"name":     "v0.10.2",
+			"html_url": "https://github.com/onlyghb/miaomiaowu/releases/tag/v0.10.2",
+			"assets": []map[string]string{
+				{"name": assetName, "browser_download_url": "https://example.test/" + assetName},
+				{"name": "checksums.txt", "browser_download_url": "https://example.test/checksums.txt"},
+			},
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(resp)
+	}))
+	defer srv.Close()
+
+	githubAPIBaseURL = srv.URL
+
+	for _, envVal := range []string{"", "stable", "STABLE", "unknown-channel"} {
+		t.Run("channel="+envVal, func(t *testing.T) {
+			t.Setenv("MMW_UPDATE_CHANNEL", envVal)
+			requestedPaths = nil
+
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, "/api/admin/update/check", nil)
+			NewUpdateCheckHandler().ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+			}
+			if len(requestedPaths) != 1 || requestedPaths[0] != "/repos/onlyghb/miaomiaowu/releases/latest" {
+				t.Fatalf("expected request to /repos/onlyghb/miaomiaowu/releases/latest, got %v", requestedPaths)
+			}
+
+			var info UpdateInfo
+			if err := json.Unmarshal(rec.Body.Bytes(), &info); err != nil {
+				t.Fatalf("decode response: %v", err)
+			}
+			if info.UpdateChannel != version.UpdateChannelStable {
+				t.Errorf("expected update_channel %q, got %q", version.UpdateChannelStable, info.UpdateChannel)
+			}
+			if !info.HasUpdate {
+				t.Errorf("expected has_update=true for v0.10.2 over 0.10.1")
+			}
+			if info.LatestVersion != "0.10.2" {
+				t.Errorf("expected latest_version 0.10.2, got %q", info.LatestVersion)
+			}
+		})
+	}
+}
+
+func TestUpdateCheckHandler_RollingChannelQueriesLatestMainTag(t *testing.T) {
+	saveAndRestoreUpdateGlobals(t)
+	t.Setenv("MMW_UPDATE_REPO", "")
+	t.Setenv("MMW_UPDATE_CHANNEL", "rolling")
+	version.UpdateRepo = "onlyghb/miaomiaowu"
+	version.Version = "main-1111111"
+	version.Commit = "1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+	assetName := currentBinaryAssetName()
+	var requestedPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requestedPath = r.URL.Path
+		resp := map[string]any{
+			"tag_name":         "latest-main",
+			"name":             "latest-main (3333333)",
+			"target_commitish": "3333333ccccccccccccccccccccccccccccccccc",
+			"html_url":         "https://github.com/onlyghb/miaomiaowu/releases/tag/latest-main",
+			"body":             "Automated rolling release from `main`.\n\n- Commit: `3333333ccccccccccccccccccccccccccccccccc`",
+			"assets": []map[string]string{
+				{"name": assetName, "browser_download_url": "https://example.test/" + assetName},
+				{"name": "checksums.txt", "browser_download_url": "https://example.test/checksums.txt"},
+			},
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(resp)
+	}))
+	defer srv.Close()
+
+	githubAPIBaseURL = srv.URL
+
+	rec := httptest.NewRecorder()
+	NewUpdateCheckHandler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/admin/update/check", nil))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if requestedPath != "/repos/onlyghb/miaomiaowu/releases/tags/latest-main" {
+		t.Fatalf("expected request to /repos/onlyghb/miaomiaowu/releases/tags/latest-main, got %q", requestedPath)
+	}
+
+	var info UpdateInfo
+	if err := json.Unmarshal(rec.Body.Bytes(), &info); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if info.UpdateChannel != version.UpdateChannelRolling {
+		t.Errorf("expected update_channel %q, got %q", version.UpdateChannelRolling, info.UpdateChannel)
+	}
+	if !info.HasUpdate {
+		t.Errorf("expected has_update=true when rolling commit differs")
+	}
+	if info.LatestVersion != "main-3333333" {
+		t.Errorf("expected latest_version main-3333333, got %q", info.LatestVersion)
+	}
+}
+
+func TestUpdateApplyHandler_RollingChannelEnforcesChecksum(t *testing.T) {
+	saveAndRestoreUpdateGlobals(t)
+	t.Setenv("MMW_UPDATE_CHANNEL", "rolling")
+	t.Setenv("MMW_UPDATE_PROXY", "")
+	version.Version = "main-1111111"
+	version.Commit = "1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+	assetName := currentBinaryAssetName()
+	validBinary := []byte("#!/bin/sh\necho rolling\n")
+	expectedHash := sha256Hex(validBinary)
+
+	var requestedReleasePath string
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/onlyghb/miaomiaowu/releases/tags/latest-main":
+			requestedReleasePath = r.URL.Path
+			resp := map[string]any{
+				"tag_name":         "latest-main",
+				"name":             "latest-main (4444444)",
+				"target_commitish": "4444444ddddddddddddddddddddddddddddddddd",
+				"html_url":         "https://github.com/onlyghb/miaomiaowu/releases/tag/latest-main",
+				"assets": []map[string]string{
+					{"name": assetName, "browser_download_url": srv.URL + "/download/" + assetName},
+					{"name": "checksums.txt", "browser_download_url": srv.URL + "/download/checksums.txt"},
+				},
+			}
+			_ = json.NewEncoder(w).Encode(resp)
+		case "/download/" + assetName:
+			_, _ = w.Write(validBinary)
+		case "/download/checksums.txt":
+			fmt.Fprintf(w, "%s  %s\n", expectedHash, assetName)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	githubAPIBaseURL = srv.URL
+
+	tmpDir := t.TempDir()
+	targetPath := filepath.Join(tmpDir, "server")
+	getUpdateTargetPathFunc = func() (string, error) { return targetPath, nil }
+	backupBinaryFunc = func(string) error { return nil }
+	replaceBinaryFunc = replaceBinary
+	restartSelfFunc = func(string) {}
+
+	rec := httptest.NewRecorder()
+	NewUpdateApplyHandler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/admin/update/apply", nil))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if requestedReleasePath != "/repos/onlyghb/miaomiaowu/releases/tags/latest-main" {
+		t.Fatalf("expected rolling apply to fetch /releases/tags/latest-main, got %q", requestedReleasePath)
+	}
+	written, err := os.ReadFile(targetPath)
+	if err != nil {
+		t.Fatalf("read replaced binary: %v", err)
+	}
+	if string(written) != string(validBinary) {
+		t.Fatalf("replaced binary content mismatch")
+	}
+}
+
+func TestDetectUpdate_StableAndRollingChannels(t *testing.T) {
+	tests := []struct {
+		name           string
+		currentVersion string
+		currentCommit  string
+		latestTag      string
+		latestCommit   string
+		wantVersion    string
+		wantHasUpdate  bool
+	}{
+		{
+			name:           "stable newer semver",
+			currentVersion: "0.10.1",
+			latestTag:      "v0.10.2",
+			wantVersion:    "0.10.2",
+			wantHasUpdate:  true,
+		},
+		{
+			name:           "stable same semver",
+			currentVersion: "0.10.1",
+			latestTag:      "v0.10.1",
+			wantVersion:    "0.10.1",
+			wantHasUpdate:  false,
+		},
+		{
+			name:           "stable older semver",
+			currentVersion: "0.10.2",
+			latestTag:      "v0.10.1",
+			wantVersion:    "0.10.1",
+			wantHasUpdate:  false,
+		},
+		{
+			name:           "rolling build switching to stable tag with different commit",
+			currentVersion: "main-1111111",
+			currentCommit:  "1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			latestTag:      "v0.10.2",
+			latestCommit:   "2222222bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+			wantVersion:    "0.10.2",
+			wantHasUpdate:  true,
+		},
+		{
+			name:           "rolling build already at stable tag commit",
+			currentVersion: "main-2222222",
+			currentCommit:  "2222222bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+			latestTag:      "v0.10.2",
+			latestCommit:   "2222222bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+			wantVersion:    "0.10.2",
+			wantHasUpdate:  false,
+		},
+		{
+			name:           "rolling channel newer commit",
+			currentVersion: "main-1111111",
+			currentCommit:  "1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			latestTag:      "latest-main",
+			latestCommit:   "2222222bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+			wantVersion:    "main-2222222",
+			wantHasUpdate:  true,
+		},
+		{
+			name:           "rolling channel same commit",
+			currentVersion: "main-2222222",
+			currentCommit:  "2222222bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+			latestTag:      "latest-main",
+			latestCommit:   "2222222bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+			wantVersion:    "main-2222222",
+			wantHasUpdate:  false,
+		},
+		{
+			name:           "rolling channel matching short suffix without current commit",
+			currentVersion: "main-2222222",
+			currentCommit:  "",
+			latestTag:      "latest-main",
+			latestCommit:   "2222222bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+			wantVersion:    "main-2222222",
+			wantHasUpdate:  false,
+		},
+		{
+			name:           "rolling channel different version without current commit",
+			currentVersion: "0.10.1",
+			currentCommit:  "",
+			latestTag:      "latest-main",
+			latestCommit:   "2222222bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+			wantVersion:    "main-2222222",
+			wantHasUpdate:  true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			gotVersion, gotUpdate := detectUpdate(tc.currentVersion, tc.currentCommit, tc.latestTag, tc.latestCommit)
+			if gotVersion != tc.wantVersion || gotUpdate != tc.wantHasUpdate {
+				t.Errorf("detectUpdate(%q, %q, %q, %q) = (%q, %v), want (%q, %v)",
+					tc.currentVersion, tc.currentCommit, tc.latestTag, tc.latestCommit,
+					gotVersion, gotUpdate, tc.wantVersion, tc.wantHasUpdate)
+			}
+		})
 	}
 }

@@ -4,7 +4,7 @@
 set -e
 
 VERSION="v0.10.1"
-GITHUB_REPO="iluobei/miaomiaowu"
+GITHUB_REPO="${GITHUB_REPO:-onlyghb/miaomiaowu}"
 VERSION_FILE=".version"
 PORT_FILE=".port"
 
@@ -25,16 +25,93 @@ case "$ARCH" in
 esac
 
 DOWNLOAD_URL="https://github.com/${GITHUB_REPO}/releases/download/${VERSION}/${BINARY_NAME}"
+CHECKSUM_URL="https://github.com/${GITHUB_REPO}/releases/download/${VERSION}/checksums.txt"
+DOWNLOAD_TMP_DIR=""
+
+cleanup_download_tmp() {
+    if [ -n "$DOWNLOAD_TMP_DIR" ] && [ -d "$DOWNLOAD_TMP_DIR" ]; then
+        rm -rf "$DOWNLOAD_TMP_DIR"
+    fi
+}
+trap cleanup_download_tmp EXIT
+
+verify_checksum() {
+    local binary_file="$1"
+    local checksum_file="$2"
+    local asset_name="$3"
+
+    if [ ! -s "$checksum_file" ]; then
+        echo "❌ checksums.txt 缺失或为空，已中止操作"
+        return 1
+    fi
+
+    local expected_hash
+    expected_hash=$(awk -v target="$asset_name" '
+        /^[[:space:]]*#/ || NF < 2 { next }
+        {
+            name = $2
+            sub(/^\*/, "", name)
+            sub(/^\.\//, "", name)
+            sub(/^.*\//, "", name)
+            if (name == target) {
+                print tolower($1)
+                exit
+            }
+        }
+    ' "$checksum_file")
+
+    if [[ ! "$expected_hash" =~ ^[0-9a-f]{64}$ ]]; then
+        echo "❌ checksums.txt 中未找到 ${asset_name} 的有效 SHA-256 校验值，已中止操作"
+        return 1
+    fi
+
+    local actual_hash
+    if command -v sha256sum >/dev/null 2>&1; then
+        actual_hash=$(sha256sum "$binary_file" | awk '{print tolower($1)}')
+    elif command -v shasum >/dev/null 2>&1; then
+        actual_hash=$(shasum -a 256 "$binary_file" | awk '{print tolower($1)}')
+    else
+        echo "❌ 未找到 sha256sum 或 shasum，无法校验文件完整性，已中止操作"
+        return 1
+    fi
+
+    if [ "$actual_hash" != "$expected_hash" ]; then
+        echo "❌ SHA-256 校验失败: 期望 ${expected_hash}，实际 ${actual_hash}"
+        return 1
+    fi
+
+    echo "✓ SHA-256 校验通过"
+}
+
+download_and_verify_binary() {
+    cleanup_download_tmp
+    DOWNLOAD_TMP_DIR=$(mktemp -d)
+
+    if ! wget -q --show-progress "$DOWNLOAD_URL" -O "${DOWNLOAD_TMP_DIR}/${BINARY_NAME}"; then
+        echo "❌ 下载失败，请检查网络连接或版本号"
+        return 1
+    fi
+
+    echo "下载并校验 checksums.txt..."
+    if ! wget -q "$CHECKSUM_URL" -O "${DOWNLOAD_TMP_DIR}/checksums.txt"; then
+        echo "❌ 下载 checksums.txt 失败，无法校验文件完整性，已中止操作"
+        return 1
+    fi
+
+    verify_checksum "${DOWNLOAD_TMP_DIR}/${BINARY_NAME}" "${DOWNLOAD_TMP_DIR}/checksums.txt" "$BINARY_NAME"
+
+    chmod +x "${DOWNLOAD_TMP_DIR}/${BINARY_NAME}"
+    mv "${DOWNLOAD_TMP_DIR}/${BINARY_NAME}" mmw
+    cleanup_download_tmp
+    DOWNLOAD_TMP_DIR=""
+}
 
 # 安装函数
 install() {
     echo "正在下载并安装妙妙屋 $VERSION ($ARCH)..."
 
-    # 下载
-    wget -q --show-progress "$DOWNLOAD_URL" -O mmw
-
-    # 赋予执行权限
-    chmod +x mmw
+    # 下载并校验 SHA-256 后再替换和赋予执行权限
+    download_and_verify_binary
 
     # 创建数据目录
     mkdir -p data
@@ -111,12 +188,9 @@ update() {
         cp mmw mmw.bak
     fi
 
-    # 下载新版本
+    # 下载并校验新版本（校验失败时不覆盖现有 mmw）
     echo "下载新版本..."
-    wget -q --show-progress "$DOWNLOAD_URL" -O mmw
-
-    # 赋予执行权限
-    chmod +x mmw
+    download_and_verify_binary
 
     # 保存版本信息
     echo "$VERSION" > "$VERSION_FILE"

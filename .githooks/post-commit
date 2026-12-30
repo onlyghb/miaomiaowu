@@ -1,11 +1,12 @@
 #!/bin/bash
-# post-commit hook: commit message 包含 [release] 时触发自动发布
+# post-commit hook: 自动发布已禁用，请手动运行 bash scripts/release.sh [patch|minor|major|<version>]
 
-COMMIT_MSG=$(git log -1 --pretty=%B)
+set -euo pipefail
 
-if echo "$COMMIT_MSG" | grep -q "\[release\]"; then
+COMMIT_MSG="$(git log -1 --pretty=%B 2>/dev/null || true)"
+
+if printf '%s\n' "$COMMIT_MSG" | grep -q '\[release\]'; then
   echo ""
-  echo "🔔 检测到 [release] 标记，启动自动发布流程..."
+  echo "ℹ️  已禁用 post-commit 自动发布；如需发布新版本，请手动执行: bash scripts/release.sh [patch|minor|major]"
   echo ""
-  bash "$(git rev-parse --show-toplevel)/scripts/release.sh"
 fi
