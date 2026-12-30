@@ -1064,8 +1064,9 @@ function SystemSettingsPage() {
                           仅 v2ray 系客户端注入
                         </Label>
                         <p className='text-muted-foreground text-xs'>
-                          开启后信息节点只出现在 v2ray / base64 订阅里；sing-box
-                          订阅不再注入，避免在支持流量头的客户端里重复显示。
+                          开启后信息节点只出现在 v2ray / 通用 URI
+                          订阅里；sing-box、Clash、Shadowrocket
+                          等支持响应头流量信息的客户端不再注入，避免重复显示。
                         </p>
                       </div>
                       <Switch
@@ -1180,7 +1181,8 @@ function SystemSettingsPage() {
                   <div className='flex-1'>
                     <h4 className='text-sm font-medium'>禁止浏览器访问订阅</h4>
                     <p className='text-muted-foreground mt-1 text-xs'>
-                      开启后仅允许 sing-box、v2ray
+                      开启后仅允许 sing-box、Clash /
+                      Mihomo、Shadowrocket、v2rayN、Surge、Loon、Quantumult X
                       等可识别的代理客户端获取订阅；浏览器、爬虫等未知 UA
                       一律拦截。
                     </p>

@@ -7,9 +7,12 @@ import (
 
 func TestDetectClientTypeFromUA(t *testing.T) {
 	for ua, want := range map[string]string{
-		"SFA/1.12.0 (sing-box 1.12.0)": "sing-box",
-		"v2rayNG/1.9":                  "v2ray",
-		"Mozilla/5.0":                  "",
+		"SFA/1.12.0 (sing-box 1.12.0)":     "sing-box",
+		"Shadowrocket/2199 CFNetwork/1496": "shadowrocket",
+		"ClashVerge/v2.2.0":                "clash",
+		"mihomo/1.19.0":                    "clash",
+		"v2rayNG/1.9":                      "v2ray",
+		"Mozilla/5.0":                      "",
 	} {
 		if got := detectClientTypeFromUA(ua); got != want {
 			t.Errorf("detectClientTypeFromUA(%q)=%q, want %q", ua, got, want)
@@ -19,9 +22,11 @@ func TestDetectClientTypeFromUA(t *testing.T) {
 
 func TestResolveClientTypeAuto(t *testing.T) {
 	for ua, want := range map[string]string{
-		"SFA/1.12.0 (sing-box 1.12.0)": "sing-box",
-		"v2rayNG/1.9":                  "v2ray",
-		"Mozilla/5.0":                  "sing-box",
+		"SFA/1.12.0 (sing-box 1.12.0)":     "sing-box",
+		"Shadowrocket/2199 CFNetwork/1496": "shadowrocket",
+		"ClashVerge/v2.2.0":                "clash",
+		"v2rayNG/1.9":                      "v2ray",
+		"Mozilla/5.0":                      "sing-box",
 	} {
 		req := httptest.NewRequest("GET", "/sub?t=auto", nil)
 		req.Header.Set("User-Agent", ua)

@@ -82,8 +82,10 @@ func TestPermanentSubscriptionTracksAllNodes(t *testing.T) {
 	assertNodes := func(want ...string) {
 		t.Helper()
 		slices.Sort(want)
+		req := httptest.NewRequest(http.MethodGet, "/"+sf.FileShortCode+userCode, nil)
+		req.Header.Set("User-Agent", "sing-box/1.14.12")
 		w := httptest.NewRecorder()
-		if !shortLink.TryServe(w, subFetchReq("/"+sf.FileShortCode+userCode)) {
+		if !shortLink.TryServe(w, req) {
 			t.Fatal("short link was not handled")
 		}
 		if w.Code != http.StatusOK {
@@ -190,7 +192,8 @@ func TestPermanentSubscriptionStartsEmptyAndUsesBoundSingboxTemplate(t *testing.
 	}
 	h := NewSubscriptionHandlerConcrete(repo, "subscribes")
 	fetch := func() *httptest.ResponseRecorder {
-		r := subFetchReq("/?filename=empty.yaml")
+		r := httptest.NewRequest(http.MethodGet, "/?filename=empty.yaml", nil)
+		r.Header.Set("User-Agent", "sing-box/1.14.12")
 		r = r.WithContext(auth.ContextWithUsername(ctx, "admin"))
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)

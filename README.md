@@ -37,7 +37,7 @@ Go 单二进制服务 (cmd/server)
 - **侧滑 sing-box 1.14 检查器**：点击节点即可在侧滑抽屉中以结构化表单或实时 JSON 视图编辑 `outbound` / `endpoint` 配置，支持 TLS、uTLS、REALITY 与传输层参数调整。
 - **可视化模板工作室（`/templates-v3`）**：面向 sing-box 1.14 架构的模板编辑器，提供出站分组（`selector` / `urltest`）、端点、路由与规则集、类型化 DNS 服务器及 `http_clients` 可视化编排，并实时校验零弃用字段。
 - **全局命令面板（`Cmd+K` / `Ctrl+K`）**：随时唤起全局搜索，快速跳转页面、检索节点或触发常用操作。
-- **订阅分发与账号安全**：独立用户订阅链接与短链、临时订阅、密码 + TOTP 两步验证 + Passkey（WebAuthn）、登录限流与暴力探测防护、Cloudflare Turnstile、SSRF 白名单、多渠道通知以及 WebDAV / S3 / Google Drive 自动备份。
+- **以 sing-box 1.14+ 为主的多客户端订阅分发**：订阅默认与主打输出原生 sing-box 1.14+ 配置（支持自定义 `.json` 模板与内置规则），同时通过 `?t=auto` 按 User-Agent 自动识别或显式 `?t=` 参数兼容 **Clash / Mihomo**、**Shadowrocket**、**v2rayN / 通用 URI** 以及 Surge / Loon / Quantumult X / Stash 等常见客户端；配套独立用户短链、临时订阅、密码 + TOTP 两步验证 + Passkey（WebAuthn）、登录限流与暴力探测防护、Cloudflare Turnstile、SSRF 白名单、多渠道通知以及 WebDAV / S3 / Google Drive 自动备份。
 
 ---
 
@@ -59,10 +59,11 @@ Go 单二进制服务 (cmd/server)
 
 ## 快速开始（Docker）
 
-镜像由 `.github/workflows/docker-ghcr.yml` 自动构建并发布至 GitHub Container Registry，提供以下标签：
+镜像由 `.github/workflows/docker-ghcr.yml` 在发布 `v*` 版本标签或按需手动触发（`workflow_dispatch`）时构建并发布至 GitHub Container Registry，提供以下标签：
 
-- `ghcr.io/onlyghb/miaomiaowu:latest`（默认分支最新多架构构建）
-- `ghcr.io/onlyghb/miaomiaowu:main`（`main` 分支滚动构建）
+- `ghcr.io/onlyghb/miaomiaowu:latest`（最新多架构稳定构建）
+- `ghcr.io/onlyghb/miaomiaowu:v<version>` / `ghcr.io/onlyghb/miaomiaowu:<version>`（`v*` 版本标签构建）
+- `ghcr.io/onlyghb/miaomiaowu:main`（在 `main` 分支按需手动触发时的构建）
 - `ghcr.io/onlyghb/miaomiaowu:sha-<commit>`（固定到具体提交）
 
 ### 方式 1：Docker Compose（推荐）
@@ -157,7 +158,7 @@ docker run -d \
 
 为保持架构聚焦与 sing-box 1.14+ 长期可维护性，本项目**明确不支持**以下特性：
 
-- **旧版 Clash 兼容层与多客户端格式转换**：不再提供 Clash / Mihomo YAML 订阅生成、代理组转换或非 sing-box 客户端格式适配。
+- **旧版 Clash 模板与覆写体系**：节点存储与规则模板均以原生 sing-box 1.14+ Schema 为唯一事实来源，不再维护独立的 Clash YAML 模板编辑器、V2/V3 规则组生成器或 JS 覆写脚本（多客户端订阅按需从 sing-box 节点实时转换下发）。
 - **已弃用的 sing-box 旧版 Schema**：不再兼容 sing-box 1.14 已移除或弃用的字段与写法（例如规则集 `download_detour`、将 WireGuard 作为 `outbound` 而非 `endpoint` 等）。
 - **第三方服务器探针集成**：不再支持 Nezha、DStatus、Komari 等服务器监控探针数据源及流量聚合面板。
 

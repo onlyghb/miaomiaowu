@@ -250,171 +250,206 @@ func (h *SubscriptionHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 	}
 
 	clientType := resolveClientType(r)
+	isSingbox := isSingboxTemplateClientType(clientType)
 
-	// sing-box 模板生成逻辑：仅对 sing-box 客户端使用 .json 模板
-	var data []byte
-	fromTemplate := false
-	fromSingboxTemplate := false
-	effectiveTemplate := subscribeFile.TemplateFilename
-	if !isSingboxTemplateFile(effectiveTemplate) || !isSingboxTemplateClientType(clientType) {
-		effectiveTemplate = ""
-	}
-	if hasSubscribeFile && effectiveTemplate == "" && username != "" && isSingboxTemplateClientType(clientType) {
-		if settings, err := h.repo.GetUserSettings(r.Context(), username); err == nil {
-			if isSingboxTemplateFile(settings.DefaultSingboxTemplateFilename) {
-				effectiveTemplate = settings.DefaultSingboxTemplateFilename
-			}
+	// 读取系统配置（流量头、信息节点、客户端兼容模式等）
+	sysConfig := storage.SystemConfig{EnableSubTrafficHeader: true}
+	if h.repo != nil {
+		if cfg, cfgErr := h.repo.GetSystemConfig(r.Context()); cfgErr == nil {
+			sysConfig = cfg
 		}
 	}
-	if hasSubscribeFile && effectiveTemplate != "" {
-		stepStart = time.Now()
-		fileForTemplate := subscribeFile
-		fileForTemplate.TemplateFilename = effectiveTemplate
-		templateData, err := h.generateFromTemplate(r.Context(), username, fileForTemplate)
-		if err != nil {
-			if subscribeFile.AllNodes {
-				writeError(w, http.StatusInternalServerError, err)
+	enableSubTrafficHeader := sysConfig.EnableSubTrafficHeader
+
+	var subRemainingTraffic int64
+	if hasSubscribeFile && subscribeFile.TrafficLimit != nil {
+		subRemainingTraffic = int64(*subscribeFile.TrafficLimit * 1024 * 1024 * 1024)
+	}
+	var subExpireAt *time.Time
+	if hasSubscribeFile {
+		subExpireAt = subscribeFile.ExpireAt
+	}
+
+	var data []byte
+	contentType := contentTypeForClient(clientType)
+
+	if isSingbox {
+		// sing-box（默认与主打格式）：优先使用订阅绑定的 .json 模板或用户默认 .json 模板
+		fromSingboxTemplate := false
+		effectiveTemplate := subscribeFile.TemplateFilename
+		if !isSingboxTemplateFile(effectiveTemplate) {
+			effectiveTemplate = ""
+		}
+		if hasSubscribeFile && effectiveTemplate == "" && username != "" {
+			if settings, err := h.repo.GetUserSettings(r.Context(), username); err == nil {
+				if isSingboxTemplateFile(settings.DefaultSingboxTemplateFilename) {
+					effectiveTemplate = settings.DefaultSingboxTemplateFilename
+				}
+			}
+		}
+		if hasSubscribeFile && effectiveTemplate != "" {
+			stepStart = time.Now()
+			fileForTemplate := subscribeFile
+			fileForTemplate.TemplateFilename = effectiveTemplate
+			templateData, err := h.generateFromTemplate(r.Context(), username, fileForTemplate)
+			if err != nil {
+				if subscribeFile.AllNodes {
+					writeError(w, http.StatusInternalServerError, err)
+					return
+				}
+				logger.Info("[Subscription] sing-box 模板生成失败，回退到节点/文件生成", "error", err, "template", effectiveTemplate)
+			} else {
+				data = templateData
+				fromSingboxTemplate = true
+				logger.Info("[⏱️ 耗时监测] 模板生成完成", "step", "template_generate", "duration_ms", time.Since(stepStart).Milliseconds(), "bytes", len(data))
+			}
+		}
+
+		// 永久订阅每次从节点表实时生成，不回退到过时的磁盘快照。
+		if len(data) == 0 && hasSubscribeFile && subscribeFile.AllNodes {
+			var genErr error
+			data, genErr = h.generateFromAllNodes(r.Context(), username, subscribeFile)
+			if genErr != nil {
+				writeError(w, http.StatusInternalServerError, genErr)
 				return
 			}
-			logger.Info("[Subscription] sing-box 模板生成失败，回退到节点/文件生成", "error", err, "template", effectiveTemplate)
-		} else {
-			data = templateData
-			fromTemplate = true
 			fromSingboxTemplate = true
-			logger.Info("[⏱️ 耗时监测] 模板生成完成", "step", "template_generate", "duration_ms", time.Since(stepStart).Milliseconds(), "bytes", len(data))
 		}
-	}
 
-	// 永久订阅每次从节点表生成，不能回退到过时的磁盘快照。
-	if len(data) == 0 && hasSubscribeFile && subscribeFile.AllNodes {
-		var err error
-		data, err = h.generateFromAllNodes(r.Context(), username, subscribeFile)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, err)
-			return
-		}
-		fromTemplate = true
-		fromSingboxTemplate = isSingboxTemplateClientType(clientType) || clientType == ""
-	}
-
-	// 聚合订阅/标签动态生成：未绑定模板但配置了 selected_tags 时，按标签实时从节点表生成配置
-	if len(data) == 0 && hasSubscribeFile && len(subscribeFile.SelectedTags) > 0 && len(subscribeFile.SelectedNodeIDs) == 0 {
-		stepStart = time.Now()
-		tagData, err := h.generateFromSelectedTags(r.Context(), username, subscribeFile)
-		if err != nil {
-			logger.Info("[Subscription] 按标签动态生成失败，回退到原始文件", "error", err, "tags", subscribeFile.SelectedTags)
-		} else {
-			data = tagData
-			fromTemplate = true
-			fromSingboxTemplate = isSingboxTemplateClientType(clientType) || clientType == ""
-			logger.Info("[Subscription] 按标签动态生成完成", "tags", subscribeFile.SelectedTags, "bytes", len(data), "duration_ms", time.Since(stepStart).Milliseconds())
-		}
-	}
-
-	// 文件读取（如果模板生成失败或未绑定模板）
-	if len(data) == 0 {
-		stepStart = time.Now()
-		var readErr error
-		data, readErr = os.ReadFile(resolvedPath)
-		if readErr != nil {
-			if errors.Is(readErr, os.ErrNotExist) {
-				writeError(w, http.StatusNotFound, readErr)
+		// 聚合订阅/按标签或按节点 ID 动态生成
+		if len(data) == 0 && hasSubscribeFile && (len(subscribeFile.SelectedTags) > 0 || len(subscribeFile.SelectedNodeIDs) > 0) {
+			stepStart = time.Now()
+			dynData, genErr := h.generateFromDynamicNodes(r.Context(), username, subscribeFile)
+			if genErr != nil {
+				logger.Info("[Subscription] 动态节点生成失败，回退到原始文件", "error", genErr, "tags", subscribeFile.SelectedTags)
 			} else {
-				writeError(w, http.StatusInternalServerError, readErr)
-			}
-			return
-		}
-		logger.Info("[⏱️ 耗时监测] 文件读取完成", "step", "file_read", "duration_ms", time.Since(stepStart).Milliseconds(), "bytes", len(data))
-	}
-
-	// 外部订阅强制同步（仅针对引用的外部订阅）
-	stepStart = time.Now()
-	if username != "" && h.repo != nil && !fromSingboxTemplate {
-		settings, err := h.repo.GetUserSettings(r.Context(), username)
-		if err == nil && settings.ForceSyncExternal {
-			usedExternalSubs, err := GetExternalSubscriptionsFromFile(r.Context(), data, username, h.repo)
-			if err == nil && len(usedExternalSubs) > 0 {
-				if allExternalSubs, err := h.repo.ListExternalSubscriptions(r.Context(), username); err == nil {
-					var subsToSync []storage.ExternalSubscription
-					for _, sub := range allExternalSubs {
-						if _, used := usedExternalSubs[sub.URL]; used {
-							subsToSync = append(subsToSync, sub)
-						}
-					}
-					shouldSync := false
-					if settings.CacheExpireMinutes > 0 {
-						for _, sub := range subsToSync {
-							if sub.LastSyncAt == nil || time.Since(*sub.LastSyncAt).Minutes() >= float64(settings.CacheExpireMinutes) {
-								shouldSync = true
-								break
-							}
-						}
-					} else if len(subsToSync) > 0 {
-						shouldSync = true
-					}
-					if shouldSync {
-						if err := syncReferencedExternalSubscriptions(r.Context(), h.repo, h.baseDir, username, subsToSync); err != nil {
-							logger.Info("[Subscription] 同步外部订阅失败", "error", err)
-						}
-					}
-				}
-			}
-		}
-	}
-	logger.Info("[⏱️ 耗时监测] 外部订阅同步完成", "step", "external_sync", "duration_ms", time.Since(stepStart).Milliseconds())
-
-	// 读取系统配置，判断是否启用订阅响应头流量信息
-	enableSubTrafficHeader := true
-	if h.repo != nil {
-		if sysConfig, cfgErr := h.repo.GetSystemConfig(r.Context()); cfgErr == nil {
-			enableSubTrafficHeader = sysConfig.EnableSubTrafficHeader
-		}
-	}
-
-	// 格式转换：sing-box（默认）或 v2ray/uri
-	stepStart = time.Now()
-	contentType := "application/json; charset=utf-8"
-
-	if !fromSingboxTemplate {
-		if !fromTemplate {
-			data = dropIncompleteProxiesFromStaticSubscription(data)
-		}
-		data = deduplicateProxies(data, username)
-
-		if h.repo != nil && isV2RayClientType(clientType) {
-			if sysConfig, cfgErr := h.repo.GetSystemConfig(r.Context()); cfgErr == nil &&
-				sysConfig.EnableSubInfoNodes && sysConfig.SubInfoV2RayOnly {
-				var remainingTraffic int64
-				if hasSubscribeFile && subscribeFile.TrafficLimit != nil {
-					remainingTraffic = int64(*subscribeFile.TrafficLimit * 1024 * 1024 * 1024)
-				}
-				var expireAt *time.Time
-				if hasSubscribeFile {
-					expireAt = subscribeFile.ExpireAt
-				}
-				if modified, perr := prependSubInfoNodesToClash(data, sysConfig, expireAt, remainingTraffic); perr == nil {
-					data = modified
-				}
+				data = dynData
+				fromSingboxTemplate = true
+				logger.Info("[Subscription] 动态节点生成完成", "tags", subscribeFile.SelectedTags, "bytes", len(data), "duration_ms", time.Since(stepStart).Milliseconds())
 			}
 		}
 
-		data = unpinPublicCACertsInClashYAML(data)
+		// 静态文件读取（未绑定模板且非动态订阅）
+		if len(data) == 0 {
+			stepStart = time.Now()
+			var readErr error
+			data, readErr = os.ReadFile(resolvedPath)
+			if readErr != nil {
+				if errors.Is(readErr, os.ErrNotExist) {
+					writeError(w, http.StatusNotFound, readErr)
+				} else {
+					writeError(w, http.StatusInternalServerError, readErr)
+				}
+				return
+			}
+			logger.Info("[⏱️ 耗时监测] 文件读取完成", "step", "file_read", "duration_ms", time.Since(stepStart).Milliseconds(), "bytes", len(data))
 
-		convertedData, err := h.convertSubscription(r.Context(), data, clientType)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, fmt.Errorf("failed to convert subscription for client %s: %w", clientType, err))
-			return
-		}
-		data = convertedData
+			stepStart = time.Now()
+			h.maybeSyncExternalSubscriptions(r.Context(), data, username)
+			logger.Info("[⏱️ 耗时监测] 外部订阅同步完成", "step", "external_sync", "duration_ms", time.Since(stepStart).Milliseconds())
 
-		switch clientType {
-		case "v2ray", "uri":
-			contentType = "text/plain; charset=utf-8"
-		default:
+			stepStart = time.Now()
+			if !isSingboxJSONConfig(data) {
+				data = dropIncompleteProxiesFromStaticSubscription(data)
+				data = deduplicateProxies(data, username)
+				data = unpinPublicCACertsInClashYAML(data)
+			}
+			convertedData, convErr := h.convertSubscription(r.Context(), data, clientType)
+			if convErr != nil {
+				writeError(w, http.StatusBadRequest, fmt.Errorf("failed to convert subscription for client %s: %w", clientType, convErr))
+				return
+			}
+			data = convertedData
+			logger.Info("[⏱️ 耗时监测] 格式转换完成", "step", "format_convert", "duration_ms", time.Since(stepStart).Milliseconds(), "client_type", clientType)
+		} else if !fromSingboxTemplate {
 			contentType = "application/json; charset=utf-8"
 		}
+	} else {
+		// 非 sing-box 客户端（Clash / Mihomo、Shadowrocket、v2rayN / 通用 URI、Surge、Loon、QX、Stash 等）
+		isDynamic := hasSubscribeFile && (subscribeFile.AllNodes ||
+			isSingboxTemplateFile(subscribeFile.TemplateFilename) ||
+			len(subscribeFile.SelectedTags) > 0 ||
+			len(subscribeFile.SelectedNodeIDs) > 0)
+
+		if isDynamic {
+			stepStart = time.Now()
+			sbNodes, relayGroups, collectErr := h.collectSingboxNodesAndRelayGroups(r.Context(), username, subscribeFile)
+			if collectErr != nil {
+				writeError(w, http.StatusInternalServerError, collectErr)
+				return
+			}
+			clashProxies := convertSingboxInputsToClashProxies(sbNodes)
+			if shouldInjectSubInfoNodes(sysConfig, clientType) {
+				infoProxies := buildSubInfoClashProxies(sysConfig, subExpireAt, subRemainingTraffic)
+				clashProxies = append(infoProxies, clashProxies...)
+			}
+			convertedData, ct, convErr := h.renderClientFromClashProxies(r.Context(), clashProxies, relayGroups, clientType, sysConfig)
+			if convErr != nil {
+				writeError(w, http.StatusBadRequest, fmt.Errorf("failed to convert subscription for client %s: %w", clientType, convErr))
+				return
+			}
+			data = convertedData
+			contentType = ct
+			logger.Info("[⏱️ 耗时监测] 多客户端动态转换完成", "step", "format_convert", "duration_ms", time.Since(stepStart).Milliseconds(), "client_type", clientType)
+		} else {
+			stepStart = time.Now()
+			var readErr error
+			data, readErr = os.ReadFile(resolvedPath)
+			if readErr != nil {
+				if errors.Is(readErr, os.ErrNotExist) {
+					writeError(w, http.StatusNotFound, readErr)
+				} else {
+					writeError(w, http.StatusInternalServerError, readErr)
+				}
+				return
+			}
+			logger.Info("[⏱️ 耗时监测] 文件读取完成", "step", "file_read", "duration_ms", time.Since(stepStart).Milliseconds(), "bytes", len(data))
+
+			stepStart = time.Now()
+			h.maybeSyncExternalSubscriptions(r.Context(), data, username)
+			logger.Info("[⏱️ 耗时监测] 外部订阅同步完成", "step", "external_sync", "duration_ms", time.Since(stepStart).Milliseconds())
+
+			stepStart = time.Now()
+			if sbNodes, sbRelays, isSB := singbox.ExtractNodesFromSingboxConfig(data); isSB {
+				unpinPublicCACertProxies(sbNodes)
+				clashProxies := convertSingboxMapsToClashProxies(sbNodes)
+				if shouldInjectSubInfoNodes(sysConfig, clientType) {
+					infoProxies := buildSubInfoClashProxies(sysConfig, subExpireAt, subRemainingTraffic)
+					clashProxies = append(infoProxies, clashProxies...)
+				}
+				convertedData, ct, convErr := h.renderClientFromClashProxies(r.Context(), clashProxies, sbRelays, clientType, sysConfig)
+				if convErr != nil {
+					writeError(w, http.StatusBadRequest, fmt.Errorf("failed to convert subscription for client %s: %w", clientType, convErr))
+					return
+				}
+				data = convertedData
+				contentType = ct
+			} else {
+				data = dropIncompleteProxiesFromStaticSubscription(data)
+				data = deduplicateProxies(data, username)
+				if shouldInjectSubInfoNodes(sysConfig, clientType) {
+					if modified, perr := prependSubInfoNodesToClash(data, sysConfig, subExpireAt, subRemainingTraffic); perr == nil {
+						data = modified
+					}
+				}
+				data = unpinPublicCACertsInClashYAML(data)
+
+				if isClashClientType(clientType) && clashYAMLHasGroups(data) {
+					data = filterSnellV6FromClashYAML(data)
+					contentType = "text/yaml; charset=utf-8"
+				} else {
+					convertedData, convErr := h.convertSubscription(r.Context(), data, clientType)
+					if convErr != nil {
+						writeError(w, http.StatusBadRequest, fmt.Errorf("failed to convert subscription for client %s: %w", clientType, convErr))
+						return
+					}
+					data = convertedData
+					contentType = contentTypeForClient(clientType)
+				}
+			}
+			logger.Info("[⏱️ 耗时监测] 格式转换完成", "step", "format_convert", "duration_ms", time.Since(stepStart).Milliseconds(), "client_type", clientType)
+		}
 	}
-	logger.Info("[⏱️ 耗时监测] 格式转换完成", "step", "format_convert", "duration_ms", time.Since(stepStart).Milliseconds(), "client_type", clientType)
 
 	w.Header().Set("Content-Type", contentType)
 	if enableSubTrafficHeader && hasSubscribeFile && (subscribeFile.TrafficLimit != nil || subscribeFile.ExpireAt != nil) {
@@ -499,31 +534,39 @@ func buildSubscriptionHeader(totalLimit, totalUsed int64, expireAt *time.Time) s
 // GetExternalSubscriptionsFromFile extracts external subscription URLs referenced by nodes in a subscription file.
 func GetExternalSubscriptionsFromFile(ctx context.Context, data []byte, username string, repo *storage.TrafficRepository) (map[string]bool, error) {
 	usedURLs := make(map[string]bool)
+	proxyNames := make(map[string]bool)
 
-	var yamlContent map[string]any
-	if err := yaml.Unmarshal(data, &yamlContent); err != nil {
-		return usedURLs, fmt.Errorf("failed to parse subscription content: %w", err)
-	}
+	if sbNodes, _, isSB := singbox.ExtractNodesFromSingboxConfig(data); isSB {
+		for _, node := range sbNodes {
+			if tag, ok := node["tag"].(string); ok && tag != "" {
+				proxyNames[tag] = true
+			}
+		}
+	} else {
+		var yamlContent map[string]any
+		if err := yaml.Unmarshal(data, &yamlContent); err != nil {
+			return usedURLs, fmt.Errorf("failed to parse subscription content: %w", err)
+		}
 
-	if proxies, ok := yamlContent["proxies"].([]any); ok {
-		proxyNames := make(map[string]bool)
-		for _, proxy := range proxies {
-			if proxyMap, ok := proxy.(map[string]any); ok {
-				if name, ok := proxyMap["name"].(string); ok && name != "" {
-					proxyNames[name] = true
+		if proxies, ok := yamlContent["proxies"].([]any); ok {
+			for _, proxy := range proxies {
+				if proxyMap, ok := proxy.(map[string]any); ok {
+					if name, ok := proxyMap["name"].(string); ok && name != "" {
+						proxyNames[name] = true
+					}
 				}
 			}
 		}
+	}
 
-		if len(proxyNames) > 0 {
-			nodes, err := repo.ListNodes(ctx, username)
-			if err != nil {
-				return usedURLs, fmt.Errorf("failed to list nodes: %w", err)
-			}
-			for _, node := range nodes {
-				if proxyNames[node.NodeName] && node.RawURL != "" {
-					usedURLs[node.RawURL] = true
-				}
+	if len(proxyNames) > 0 {
+		nodes, err := repo.ListNodes(ctx, username)
+		if err != nil {
+			return usedURLs, fmt.Errorf("failed to list nodes: %w", err)
+		}
+		for _, node := range nodes {
+			if proxyNames[node.NodeName] && node.RawURL != "" {
+				usedURLs[node.RawURL] = true
 			}
 		}
 	}
@@ -569,20 +612,157 @@ func syncReferencedExternalSubscriptions(ctx context.Context, repo *storage.Traf
 	return nil
 }
 
-// convertSubscription converts a subscription document to sing-box JSON (default) or v2ray/uri.
-func (h *SubscriptionHandler) convertSubscription(ctx context.Context, yamlData []byte, clientType string) ([]byte, error) {
-	// If data is already a valid sing-box JSON config (has "outbounds"), return it as-is for sing-box clients.
-	if isSingboxTemplateClientType(clientType) || clientType == "" {
-		var jsonCheck map[string]any
-		if err := json.Unmarshal(yamlData, &jsonCheck); err == nil {
-			if _, hasOutbounds := jsonCheck["outbounds"]; hasOutbounds {
-				return yamlData, nil
+func (h *SubscriptionHandler) maybeSyncExternalSubscriptions(ctx context.Context, data []byte, username string) {
+	if username == "" || h.repo == nil {
+		return
+	}
+	settings, err := h.repo.GetUserSettings(ctx, username)
+	if err != nil || !settings.ForceSyncExternal {
+		return
+	}
+	usedExternalSubs, err := GetExternalSubscriptionsFromFile(ctx, data, username, h.repo)
+	if err != nil || len(usedExternalSubs) == 0 {
+		return
+	}
+	allExternalSubs, err := h.repo.ListExternalSubscriptions(ctx, username)
+	if err != nil {
+		return
+	}
+	var subsToSync []storage.ExternalSubscription
+	for _, sub := range allExternalSubs {
+		if _, used := usedExternalSubs[sub.URL]; used {
+			subsToSync = append(subsToSync, sub)
+		}
+	}
+	shouldSync := false
+	if settings.CacheExpireMinutes > 0 {
+		for _, sub := range subsToSync {
+			if sub.LastSyncAt == nil || time.Since(*sub.LastSyncAt).Minutes() >= float64(settings.CacheExpireMinutes) {
+				shouldSync = true
+				break
 			}
+		}
+	} else if len(subsToSync) > 0 {
+		shouldSync = true
+	}
+	if shouldSync {
+		if err := syncReferencedExternalSubscriptions(ctx, h.repo, h.baseDir, username, subsToSync); err != nil {
+			logger.Info("[Subscription] 同步外部订阅失败", "error", err)
+		}
+	}
+}
+
+func isSingboxJSONConfig(data []byte) bool {
+	var doc map[string]any
+	if err := json.Unmarshal(data, &doc); err != nil || doc == nil {
+		return false
+	}
+	_, hasOutbounds := doc["outbounds"]
+	_, hasEndpoints := doc["endpoints"]
+	return hasOutbounds || hasEndpoints
+}
+
+func shouldInjectSubInfoNodes(cfg storage.SystemConfig, clientType string) bool {
+	if !cfg.EnableSubInfoNodes {
+		return false
+	}
+	if cfg.SubInfoV2RayOnly {
+		return isV2RayClientType(clientType)
+	}
+	return !isSingboxTemplateClientType(clientType)
+}
+
+func convertSingboxInputsToClashProxies(nodes []singboxNodeInput) []map[string]any {
+	out := make([]map[string]any, 0, len(nodes))
+	for _, node := range nodes {
+		proxy, err := singbox.ConvertSingboxToClashProxy(node.Data)
+		if err != nil {
+			logger.Warn("[多客户端转换] sing-box 节点转换为 Clash 代理失败，已跳过", "tag", node.Tag, "error", err)
+			continue
+		}
+		out = append(out, proxy)
+	}
+	if len(out) == 0 {
+		out = append(out, noAvailableNodeClashProxy())
+	}
+	return out
+}
+
+func convertSingboxMapsToClashProxies(nodes []map[string]any) []map[string]any {
+	out := make([]map[string]any, 0, len(nodes))
+	for _, node := range nodes {
+		proxy, err := singbox.ConvertSingboxToClashProxy(node)
+		if err != nil {
+			tag, _ := node["tag"].(string)
+			logger.Warn("[多客户端转换] sing-box 节点转换为 Clash 代理失败，已跳过", "tag", tag, "error", err)
+			continue
+		}
+		out = append(out, proxy)
+	}
+	if len(out) == 0 {
+		out = append(out, noAvailableNodeClashProxy())
+	}
+	return out
+}
+
+func (h *SubscriptionHandler) renderClientFromClashProxies(
+	ctx context.Context,
+	clashProxies []map[string]any,
+	relayGroups []map[string]any,
+	clientType string,
+	sysConfig storage.SystemConfig,
+) ([]byte, string, error) {
+	if isClashClientType(clientType) {
+		_, yamlBytes, err := buildBuiltinClashConfig(clashProxies, relayGroups, sysConfig.ClientCompatibilityMode)
+		if err != nil {
+			return nil, "", err
+		}
+		return yamlBytes, "text/yaml; charset=utf-8", nil
+	}
+
+	fullConfig, _, err := buildBuiltinClashConfig(clashProxies, relayGroups, sysConfig.ClientCompatibilityMode)
+	if err != nil {
+		return nil, "", err
+	}
+
+	subProxies := make([]substore.Proxy, 0, len(clashProxies))
+	for _, p := range clashProxies {
+		subProxies = append(subProxies, substore.Proxy(p))
+	}
+
+	converted, err := h.convertClashProxiesToClient(ctx, fullConfig, subProxies, clientType, sysConfig.ClientCompatibilityMode)
+	if err != nil {
+		return nil, "", err
+	}
+	return converted, contentTypeForClient(clientType), nil
+}
+
+// convertSubscription converts a subscription document (sing-box JSON or Clash YAML)
+// to sing-box JSON (default) or any supported client format (Clash, Shadowrocket, V2Ray/URI,
+// Surge, Loon, QX, Stash, Egern, Surfboard, etc.).
+func (h *SubscriptionHandler) convertSubscription(ctx context.Context, rawData []byte, clientType string) ([]byte, error) {
+	compatMode := false
+	if h.repo != nil {
+		if sysCfg, err := h.repo.GetSystemConfig(ctx); err == nil {
+			compatMode = sysCfg.ClientCompatibilityMode
 		}
 	}
 
+	// If data is already a valid sing-box JSON config (has "outbounds" or "endpoints"):
+	if isSingboxTemplateClientType(clientType) || clientType == "" {
+		if isSingboxJSONConfig(rawData) {
+			return rawData, nil
+		}
+	} else if sbNodes, sbRelays, isSB := singbox.ExtractNodesFromSingboxConfig(rawData); isSB {
+		clashProxies := convertSingboxMapsToClashProxies(sbNodes)
+		converted, _, err := h.renderClientFromClashProxies(ctx, clashProxies, sbRelays, clientType, storage.SystemConfig{
+			ClientCompatibilityMode: compatMode,
+		})
+		return converted, err
+	}
+
 	var rootNode yaml.Node
-	if err := yaml.Unmarshal(yamlData, &rootNode); err != nil {
+	if err := yaml.Unmarshal(rawData, &rootNode); err != nil {
 		return nil, fmt.Errorf("failed to parse subscription config: %w", err)
 	}
 
@@ -602,12 +782,14 @@ func (h *SubscriptionHandler) convertSubscription(ctx context.Context, yamlData 
 	}
 
 	var proxies []substore.Proxy
+	var proxyMaps []map[string]any
 	for _, p := range proxiesArray {
 		proxyMap, ok := p.(map[string]any)
 		if !ok {
 			continue
 		}
 		proxies = append(proxies, substore.Proxy(proxyMap))
+		proxyMaps = append(proxyMaps, proxyMap)
 	}
 
 	if len(proxies) == 0 {
@@ -618,29 +800,99 @@ func (h *SubscriptionHandler) convertSubscription(ctx context.Context, yamlData 
 		return buildSingboxConfigFromClash(config)
 	}
 
+	if isClashClientType(clientType) {
+		if clashYAMLHasGroups(rawData) {
+			return filterSnellV6FromClashYAML(rawData), nil
+		}
+		_, yamlBytes, err := buildBuiltinClashConfig(proxyMaps, nil, compatMode)
+		return yamlBytes, err
+	}
+
+	return h.convertClashProxiesToClient(ctx, config, proxies, clientType, compatMode)
+}
+
+func (h *SubscriptionHandler) convertClashProxiesToClient(
+	_ context.Context,
+	fullConfig map[string]any,
+	proxies []substore.Proxy,
+	clientType string,
+	compatMode bool,
+) ([]byte, error) {
+	if isLoonClientType(clientType) {
+		normalizeLoonHysteria2Passwords(proxies)
+	}
+
+	switch clientType {
+	case "clash-to-surge":
+		clashConfig := parseSubstoreClashConfig(fullConfig)
+		surgeConfig, err := substore.BuildCompleteSurgeConfig(clashConfig, proxies, nil, false)
+		if err != nil {
+			return nil, fmt.Errorf("failed to build Surge config: %w", err)
+		}
+		return []byte(surgeConfig), nil
+
+	case "clash-to-loon":
+		clashConfig := parseSubstoreClashConfig(fullConfig)
+		loonConfig, err := substore.BuildCompleteLoonConfig(clashConfig, proxies)
+		if err != nil {
+			return nil, fmt.Errorf("failed to build Loon config: %w", err)
+		}
+		return []byte(loonConfig), nil
+
+	case "clash-to-loon-kelee":
+		result, err := substore.BuildLoonKeleeConfig(proxies)
+		if err != nil {
+			return nil, fmt.Errorf("failed to build Loon kelee config: %w", err)
+		}
+		return []byte(result), nil
+	}
+
 	factory := substore.GetDefaultFactory()
 	producer, err := factory.GetProducer(clientType)
 	if err != nil {
 		return nil, fmt.Errorf("unsupported client type '%s': %w", clientType, err)
 	}
 
-	systemConfig, _ := h.repo.GetSystemConfig(ctx)
 	opts := &substore.ProduceOptions{
-		FullConfig:              config,
-		ClientCompatibilityMode: systemConfig.ClientCompatibilityMode,
+		FullConfig:              fullConfig,
+		ClientCompatibilityMode: compatMode,
 	}
-	result, err := producer.Produce(proxies, "", opts)
+	// Shadowrocket: 订阅链接加在首页「订阅」里，只认节点列表。传入 FullConfig 会产出完整 .conf，
+	// 导致 Shadowrocket 的订阅解析识别不到节点；置空 FullConfig 仅输出适配后的 proxies 列表。
+	if clientType == "shadowrocket" {
+		opts.FullConfig = nil
+	}
+
+	produceBytes := func(list []substore.Proxy) ([]byte, error) {
+		result, prodErr := producer.Produce(list, "", opts)
+		if prodErr != nil {
+			return nil, fmt.Errorf("failed to produce subscription: %w", prodErr)
+		}
+		switch v := result.(type) {
+		case string:
+			return []byte(v), nil
+		case []byte:
+			return v, nil
+		default:
+			return nil, fmt.Errorf("unexpected result type from producer: %T, expected string or []byte", result)
+		}
+	}
+
+	out, err := produceBytes(proxies)
 	if err != nil {
-		return nil, fmt.Errorf("failed to produce subscription: %w", err)
+		return nil, err
 	}
-	switch v := result.(type) {
-	case string:
-		return []byte(v), nil
-	case []byte:
-		return v, nil
-	default:
-		return nil, fmt.Errorf("unexpected result type from producer: %T, expected string or []byte", result)
+
+	// 若该客户端过滤完后一个可用节点都不剩（如仅有不支持协议），补占位节点避免客户端误判为空订阅。
+	trimmed := strings.TrimSpace(string(out))
+	if trimmed == "" || (clientType == "shadowrocket" && trimmed == "proxies:") {
+		placeholder := []substore.Proxy{substore.Proxy(noAvailableNodeClashProxy())}
+		if fallback, ferr := produceBytes(placeholder); ferr == nil && strings.TrimSpace(string(fallback)) != "" {
+			return fallback, nil
+		}
 	}
+
+	return out, nil
 }
 
 // yamlMapGet 从 MappingNode 中读取指定 key 的字符串值
@@ -719,6 +971,11 @@ func (h *SubscriptionHandler) generateFromSelectedTags(ctx context.Context, user
 	if len(subscribeFile.SelectedTags) == 0 {
 		return nil, errors.New("订阅未配置标签过滤")
 	}
+	return h.generateFromDynamicNodes(ctx, username, subscribeFile)
+}
+
+// generateFromDynamicNodes 按订阅配置的节点/标签过滤从节点表实时组装规范的 sing-box 配置。
+func (h *SubscriptionHandler) generateFromDynamicNodes(ctx context.Context, username string, subscribeFile storage.SubscribeFile) ([]byte, error) {
 	nodes, relayGroups, err := h.collectSingboxNodesAndRelayGroups(ctx, username, subscribeFile)
 	if err != nil {
 		return nil, err

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, createFileRoute, redirect } from '@tanstack/react-router'
+import { Base64 } from 'js-base64'
 import {
   AlertCircle,
   AlertTriangle,
@@ -13,6 +14,8 @@ import {
 } from 'lucide-react'
 import { QRCodeCanvas } from 'qrcode.react'
 import { toast } from 'sonner'
+import clashIcon from '@/assets/icons/clash_color.png'
+import shadowrocketIcon from '@/assets/icons/shadowrocket_color.png'
 import singboxIcon from '@/assets/icons/sing-box_color.png'
 import uriIcon from '@/assets/icons/uri-color.svg'
 import { useAuthStore } from '@/stores/auth-store'
@@ -82,13 +85,14 @@ type SubscribeFile = {
 const autoIcon =
   "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236366f1' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z'/%3E%3C/svg%3E"
 
-type ImportTarget = 'sing-box'
+type ImportTarget = 'sing-box' | 'clash' | 'shadowrocket'
 
 type SubscriptionFormat = {
   key: string
   // 订阅地址里的 ?t= 值;后端 internal/handler/client_ua.go 解析,auto 按 User-Agent 判断客户端
   t: string
   label: string
+  badge?: string
   icon: string
   hint: string
   imports: ImportTarget[]
@@ -99,37 +103,63 @@ const FORMATS: SubscriptionFormat[] = [
     key: 'auto',
     t: 'auto',
     label: '自动识别',
+    badge: '推荐',
     icon: autoIcon,
-    hint: '一条链接通用：sing-box、v2rayN 等客户端会按 User-Agent 获取对应格式；默认下发 sing-box 配置。',
-    imports: ['sing-box'],
+    hint: '一条链接通用：按客户端 User-Agent 自动下发 sing-box、Clash / Mihomo、Shadowrocket、v2rayN 等对应格式；无法识别时默认下发 sing-box 配置。',
+    imports: ['sing-box', 'clash'],
   },
   {
     key: 'sing-box',
     t: 'sing-box',
     label: 'sing-box',
+    badge: '主打',
     icon: singboxIcon,
-    hint: '可直接运行的完整 sing-box 配置，在官方客户端中作为「远程配置」导入。没设 sing-box 模板时使用内置的基础分组与国内直连规则。',
+    hint: '默认主打格式：可直接运行的完整 sing-box 1.14+ 配置，在官方客户端中作为「远程配置」导入；未设模板时使用内置分组与国内直连规则。',
     imports: ['sing-box'],
+  },
+  {
+    key: 'clash',
+    t: 'clash',
+    label: 'Clash',
+    icon: clashIcon,
+    hint: 'Clash Verge Rev、mihomo Party、FlClash、ClashMetaForAndroid、ClashX Meta 等 Mihomo 内核客户端，包含完整分组与基础分流规则。',
+    imports: ['clash'],
+  },
+  {
+    key: 'shadowrocket',
+    t: 'shadowrocket',
+    label: 'Shadowrocket',
+    icon: shadowrocketIcon,
+    hint: '小火箭专用节点列表：可点击下方一键导入，或在 Shadowrocket 首页点右上角 +，类型选 Subscribe 粘贴链接保存（仅含节点，分流使用本地配置）。',
+    imports: ['shadowrocket'],
   },
   {
     key: 'uri',
     t: 'v2ray',
     label: '通用 URI',
     icon: uriIcon,
-    hint: 'Base64 编码的节点分享链接列表，v2rayN、NekoBox、Hiddify 等客户端都能导入；只有节点，不含分组和规则。',
+    hint: 'Base64 编码的通用节点分享链接，v2rayN、v2rayNG、NekoBox、Hiddify、V2Box、Shadowrocket 等客户端均可导入（仅含节点，不含分组和规则）。',
     imports: [],
   },
 ]
 
 const IMPORT_LABELS: Record<ImportTarget, string> = {
   'sing-box': '导入 sing-box',
+  clash: '导入 Clash',
+  shadowrocket: '导入 Shadowrocket',
 }
 
 function buildImportURL(
-  _target: ImportTarget,
+  target: ImportTarget,
   subscribeURL: string,
   name: string
 ) {
+  if (target === 'clash') {
+    return `clash://install-config?url=${encodeURIComponent(subscribeURL)}&name=${encodeURIComponent(name)}`
+  }
+  if (target === 'shadowrocket') {
+    return `shadowrocket://add/sub://${Base64.encodeURI(subscribeURL)}?remark=${encodeURIComponent(name)}`
+  }
   return `sing-box://import-remote-profile?url=${encodeURIComponent(subscribeURL)}#${encodeURIComponent(name)}`
 }
 
@@ -333,8 +363,10 @@ function SubscriptionPage() {
           <section className='space-y-2'>
             <h1 className='text-3xl font-semibold tracking-tight'>订阅中心</h1>
             <p className='text-muted-foreground text-sm'>
-              默认的「自动识别」链接一条通用，客户端会自动拿到适合自己的
-              sing-box 或通用 URI 格式；也可以切换成指定格式。
+              以 sing-box 1.14+ 为主，同时兼容 Clash / Mihomo、Shadowrocket、
+              v2rayN 通用 URI
+              等多客户端；默认「自动识别」一条通用，无法识别时默认下发 sing-box
+              配置。
             </p>
           </section>
           {isAdmin && (
@@ -540,9 +572,9 @@ function SubscriptionPage() {
                             >
                               <img src={f.icon} alt='' className='size-3.5' />
                               {f.label}
-                              {f.key === 'auto' ? (
+                              {f.badge ? (
                                 <span className='text-[10px] opacity-70'>
-                                  推荐
+                                  {f.badge}
                                 </span>
                               ) : null}
                             </button>
@@ -646,14 +678,18 @@ function SubscriptionPage() {
                         <QrCode className='mr-2 size-4' />
                         二维码
                       </Button>
-                      {format?.imports.map((target) =>
-                        isImportDisabled ? (
+                      {format?.imports.map((target) => {
+                        const spanClass =
+                          format.imports.length === 1
+                            ? 'col-span-2 w-full'
+                            : 'w-full'
+                        return isImportDisabled ? (
                           <Button
                             key={target}
                             size='sm'
                             variant='secondary'
                             disabled
-                            className='col-span-2 w-full'
+                            className={spanClass}
                           >
                             <Download className='mr-2 size-4' />
                             {IMPORT_LABELS[target]}
@@ -663,7 +699,7 @@ function SubscriptionPage() {
                             key={target}
                             size='sm'
                             variant='secondary'
-                            className={cn('col-span-2 w-full', pressable)}
+                            className={cn(spanClass, pressable)}
                             asChild
                           >
                             <a
@@ -678,7 +714,7 @@ function SubscriptionPage() {
                             </a>
                           </Button>
                         )
-                      )}
+                      })}
                     </div>
                   </CardContent>
                 </Card>

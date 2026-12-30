@@ -128,6 +128,26 @@ func TestSubscriptionNameHeadersAndAutoFormat(t *testing.T) {
 		assertSubscriptionNameHeaders(t, w, true)
 	})
 
+	t.Run("clash", func(t *testing.T) {
+		for _, query := range []string{"?t=auto", "?t=clash"} {
+			w := fetch(query, "ClashVerge/v2.2.0")
+			if !strings.Contains(w.Body.String(), "proxies:") || !strings.Contains(w.Body.String(), "PROXY") {
+				t.Errorf("%s: clash 应拿到 Clash YAML 配置:\n%s", query, w.Body.String())
+			}
+			assertSubscriptionNameHeaders(t, w, true)
+		}
+	})
+
+	t.Run("shadowrocket", func(t *testing.T) {
+		for _, query := range []string{"?t=auto", "?t=shadowrocket"} {
+			w := fetch(query, "Shadowrocket/2199 CFNetwork/1496.0.7")
+			if !strings.Contains(w.Body.String(), "HK") || strings.Contains(w.Body.String(), "[General]") {
+				t.Errorf("%s: shadowrocket 应拿到节点列表:\n%s", query, w.Body.String())
+			}
+			assertSubscriptionNameHeaders(t, w, true)
+		}
+	})
+
 	t.Run("v2ray", func(t *testing.T) {
 		for _, query := range []string{"?t=auto", "?t=v2ray"} {
 			w := fetch(query, "v2rayNG/1.8.19")
