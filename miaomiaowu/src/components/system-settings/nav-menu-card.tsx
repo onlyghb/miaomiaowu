@@ -4,7 +4,7 @@
 // 不是权限手段。卡片文案里说明了。
 //
 // 从妙妙屋X 迁移而来,菜单清单换成妙妙屋自己的(见 lib/nav-links.ts)。
-import { useEffect, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   DndContext,
@@ -34,10 +34,17 @@ import { api } from '@/lib/api'
 import { handleServerError } from '@/lib/handle-server-error'
 import {
   allNavLinksForConfig,
+  buildGroupedNavOrder,
+  flattenGroupedNavOrder,
+  navGroupLabels,
+  navGroupOrder,
   navMenuQueryFn,
   normalizeNavMenuConfig,
+  type NavGroup,
   type NavLink,
+  type NavMenuConfig,
 } from '@/lib/nav-links'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Card,
@@ -47,6 +54,16 @@ import {
   CardTitle,
 } from '@/components/ui/card'
 import { Switch } from '@/components/ui/switch'
+
+const navGroupPlacementLabels: Record<NavGroup, string> = {
+  subscription: '顶栏主入口',
+  system: '「更多」下拉菜单',
+}
+
+interface NavMenuDraft {
+  groupedOrder: Record<NavGroup, string[]>
+  hidden: string[]
+}
 
 /** 把 list[index] 与相邻项交换(dir=-1 上移,1 下移),越界返回原数组。 */
 function moveItem<T>(list: T[], index: number, dir: -1 | 1): T[] {
@@ -142,10 +159,13 @@ function SortableRow({
 
 export function NavMenuCard() {
   const queryClient = useQueryClient()
-  const allLinks = allNavLinksForConfig()
-  const [order, setOrder] = useState<string[]>([])
-  const [hidden, setHidden] = useState<string[]>([])
-  const [dirty, setDirty] = useState(false)
+  const allLinks = useMemo(() => allNavLinksForConfig(), [])
+  const knownPaths = useMemo(() => allLinks.map((l) => l.to), [allLinks])
+  const byTo = useMemo(
+    () => new Map(allLinks.map((l) => [l.to, l])),
+    [allLinks]
+  )
+  const [draft, setDraft] = useState<NavMenuDraft | null>(null)
 
   const { data } = useQuery({
     queryKey: ['nav-menu'],
@@ -153,43 +173,54 @@ export function NavMenuCard() {
     staleTime: 5 * 60 * 1000,
   })
 
-  useEffect(() => {
-    if (!data || dirty) return
-    // 配置里没提到的菜单项排在最后、保持默认相对顺序 —— 新版本加了菜单而管理员的
-    // 旧配置里没有它时,不该悄悄消失,也不该跳到最前面。同时过滤掉已合并移除的旧路径。
-    const knownPaths = allLinks.map((l) => l.to)
-    const normalized = normalizeNavMenuConfig(data, knownPaths)
-    const rest = knownPaths.filter((to) => !normalized.order.includes(to))
-    setOrder([...normalized.order, ...rest])
-    setHidden(normalized.hidden)
-    // allLinks 每次渲染都是新数组,放进依赖会无限循环;它的内容是编译期固定的。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, dirty])
+  const serverGroupedOrder = useMemo(
+    () => buildGroupedNavOrder(allLinks, data),
+    [allLinks, data]
+  )
+  const serverHidden = useMemo(
+    () => normalizeNavMenuConfig(data, knownPaths).hidden,
+    [data, knownPaths]
+  )
+
+  const groupedOrder = draft?.groupedOrder ?? serverGroupedOrder
+  const hidden = draft?.hidden ?? serverHidden
+  const dirty = draft !== null
 
   const sensors = useSensors(
     // 拖动 8px 才算开始:否则点开关和抓手柄会互相抢事件。
     useSensor(PointerSensor, { activationConstraint: { distance: 8 } })
   )
 
-  const byTo = new Map(allLinks.map((l) => [l.to, l]))
-  const rows = order.map((to) => byTo.get(to)).filter(Boolean) as NavLink[]
+  const updateGroupOrder = (group: NavGroup, nextGroupOrder: string[]) => {
+    setDraft((prev) => {
+      const baseGroupedOrder = prev?.groupedOrder ?? serverGroupedOrder
+      const baseHidden = prev?.hidden ?? serverHidden
+      return {
+        groupedOrder: {
+          ...baseGroupedOrder,
+          [group]: nextGroupOrder,
+        },
+        hidden: baseHidden,
+      }
+    })
+  }
 
-  const onDragEnd = (e: DragEndEvent) => {
+  const onGroupDragEnd = (group: NavGroup, e: DragEndEvent) => {
     const { active, over } = e
     if (!over || active.id === over.id) return
-    const from = order.indexOf(String(active.id))
-    const to = order.indexOf(String(over.id))
+    const currentOrder = groupedOrder[group] ?? []
+    const from = currentOrder.indexOf(String(active.id))
+    const to = currentOrder.indexOf(String(over.id))
     if (from < 0 || to < 0) return
-    setOrder(arrayMove(order, from, to))
-    setDirty(true)
+    updateGroupOrder(group, arrayMove(currentOrder, from, to))
   }
 
   const saveMutation = useMutation({
-    mutationFn: async () =>
-      (await api.put('/api/admin/system-settings/nav-menu', { order, hidden }))
-        .data,
-    onSuccess: () => {
-      setDirty(false)
+    mutationFn: async (payload: NavMenuConfig) =>
+      (await api.put('/api/admin/system-settings/nav-menu', payload)).data,
+    onSuccess: (_res, payload) => {
+      queryClient.setQueryData(['nav-menu'], payload)
+      setDraft(null)
       queryClient.invalidateQueries({ queryKey: ['nav-menu'] })
       toast.success('菜单设置已保存')
     },
@@ -203,44 +234,92 @@ export function NavMenuCard() {
           <Menu className='size-5' /> 菜单排序
         </CardTitle>
         <CardDescription>
-          拖动排序、开关显隐，对所有用户生效。隐藏仅收起导航入口，不作为权限控制（直接访问路径仍可进入）。
+          按分组拖动排序、开关显隐，对所有用户生效。隐藏仅收起顶栏与移动端导航入口，不作为权限控制（直接访问路径或使用
+          ⌘K 命令面板仍可进入）。
         </CardDescription>
       </CardHeader>
-      <CardContent className='space-y-3'>
-        <DndContext
-          sensors={sensors}
-          collisionDetection={closestCenter}
-          onDragEnd={onDragEnd}
-        >
-          <SortableContext items={order} strategy={verticalListSortingStrategy}>
-            <div className='space-y-2'>
-              {rows.map((link, i) => (
-                <SortableRow
-                  key={link.to}
-                  link={link}
-                  hidden={hidden.includes(link.to)}
-                  isFirst={i === 0}
-                  isLast={i === rows.length - 1}
-                  onMove={(dir) => {
-                    setOrder(moveItem(order, order.indexOf(link.to), dir))
-                    setDirty(true)
-                  }}
-                  onToggle={(to, visible) => {
-                    setHidden((h) =>
-                      visible ? h.filter((x) => x !== to) : [...h, to]
-                    )
-                    setDirty(true)
-                  }}
-                />
-              ))}
+      <CardContent className='space-y-4'>
+        {navGroupOrder.map((group, groupIndex) => {
+          const groupOrder = groupedOrder[group] ?? []
+          const rows = groupOrder
+            .map((to) => byTo.get(to))
+            .filter(Boolean) as NavLink[]
+          return (
+            <div
+              key={group}
+              className={
+                groupIndex > 0
+                  ? 'border-border/70 space-y-2 border-t pt-4'
+                  : 'space-y-2'
+              }
+            >
+              <div className='flex items-center justify-between gap-2'>
+                <h3 className='text-sm font-medium'>{navGroupLabels[group]}</h3>
+                <Badge
+                  variant='secondary'
+                  className='text-muted-foreground font-normal'
+                >
+                  {navGroupPlacementLabels[group]}
+                </Badge>
+              </div>
+              <DndContext
+                sensors={sensors}
+                collisionDetection={closestCenter}
+                onDragEnd={(e) => onGroupDragEnd(group, e)}
+              >
+                <SortableContext
+                  items={groupOrder}
+                  strategy={verticalListSortingStrategy}
+                >
+                  <div className='space-y-2'>
+                    {rows.map((link, i) => (
+                      <SortableRow
+                        key={link.to}
+                        link={link}
+                        hidden={hidden.includes(link.to)}
+                        isFirst={i === 0}
+                        isLast={i === rows.length - 1}
+                        onMove={(dir) => {
+                          const idx = groupOrder.indexOf(link.to)
+                          const next = moveItem(groupOrder, idx, dir)
+                          if (next !== groupOrder) {
+                            updateGroupOrder(group, next)
+                          }
+                        }}
+                        onToggle={(to, visible) => {
+                          setDraft((prev) => {
+                            const baseGroupedOrder =
+                              prev?.groupedOrder ?? serverGroupedOrder
+                            const baseHidden = prev?.hidden ?? serverHidden
+                            const nextHidden = visible
+                              ? baseHidden.filter((x) => x !== to)
+                              : baseHidden.includes(to)
+                                ? baseHidden
+                                : [...baseHidden, to]
+                            return {
+                              groupedOrder: baseGroupedOrder,
+                              hidden: nextHidden,
+                            }
+                          })
+                        }}
+                      />
+                    ))}
+                  </div>
+                </SortableContext>
+              </DndContext>
             </div>
-          </SortableContext>
-        </DndContext>
+          )
+        })}
 
         <div className='flex gap-2 pt-1'>
           <Button
             disabled={!dirty || saveMutation.isPending}
-            onClick={() => saveMutation.mutate()}
+            onClick={() =>
+              saveMutation.mutate({
+                order: flattenGroupedNavOrder(groupedOrder),
+                hidden,
+              })
+            }
           >
             {saveMutation.isPending && (
               <Loader2 className='mr-2 size-4 animate-spin' />
@@ -251,9 +330,10 @@ export function NavMenuCard() {
             variant='outline'
             disabled={saveMutation.isPending}
             onClick={() => {
-              setOrder(allLinks.map((l) => l.to))
-              setHidden([])
-              setDirty(true)
+              setDraft({
+                groupedOrder: buildGroupedNavOrder(allLinks, null),
+                hidden: [],
+              })
             }}
           >
             <RotateCcw className='mr-2 size-4' /> 恢复默认

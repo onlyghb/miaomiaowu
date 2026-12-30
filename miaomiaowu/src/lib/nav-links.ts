@@ -72,7 +72,7 @@ export const adminNavLinks: NavLink[] = [
 ]
 
 /** 管理员配的菜单顺序与隐藏项。 */
-interface NavMenuConfig {
+export interface NavMenuConfig {
   order: string[]
   hidden: string[]
 }
@@ -92,6 +92,25 @@ function dedupeKnownPaths(
   return result
 }
 
+function sortLinksByOrder<T extends { to: string }>(
+  links: T[],
+  order: string[]
+): T[] {
+  if (order.length === 0) return links
+  const rank = new Map(order.map((to, i) => [to, i]))
+  return links
+    .map((link, i) => ({ link, i }))
+    .sort((a, b) => {
+      const ra = rank.get(a.link.to)
+      const rb = rank.get(b.link.to)
+      if (ra === undefined && rb === undefined) return a.i - b.i
+      if (ra === undefined) return 1
+      if (rb === undefined) return -1
+      return ra - rb
+    })
+    .map((x) => x.link)
+}
+
 /**
  * 规范化后端持久化的菜单配置：过滤已移除的旧顶层路由（如 /generator、/subscribe-files）并去重，
  * 避免旧配置在顶栏或设置卡片中产生残留项。
@@ -107,6 +126,61 @@ export function normalizeNavMenuConfig(
     order: dedupeKnownPaths(config?.order, known),
     hidden: dedupeKnownPaths(config?.hidden, known),
   }
+}
+
+/**
+ * 按分组归一化菜单顺序：每个分组保留其在历史扁平 order 中的相对顺序，
+ * 并将未记录的新路由按默认顺序追加到所属分组末尾。
+ */
+export function buildGroupedNavOrder(
+  links: Pick<NavLink, 'to' | 'group'>[],
+  config?: NavMenuConfig | null
+): Record<NavGroup, string[]> {
+  const normalized = normalizeNavMenuConfig(
+    config,
+    links.map((link) => link.to)
+  )
+  const grouped = {} as Record<NavGroup, string[]>
+  for (const group of navGroupOrder) {
+    const groupPaths = links
+      .filter((link) => link.group === group)
+      .map((link) => link.to)
+    const groupSet = new Set(groupPaths)
+    const savedInGroup = normalized.order.filter((to) => groupSet.has(to))
+    const savedSet = new Set(savedInGroup)
+    const rest = groupPaths.filter((to) => !savedSet.has(to))
+    grouped[group] = [...savedInGroup, ...rest]
+  }
+  return grouped
+}
+
+/** 按 navGroupOrder 拼接各分组顺序，序列化为后端兼容的扁平 order 数组。 */
+export function flattenGroupedNavOrder(
+  grouped: Record<NavGroup, string[]>
+): string[] {
+  return navGroupOrder.flatMap((group) => grouped[group] ?? [])
+}
+
+/**
+ * 按管理员配置排序全部有权限访问的路由，但保留隐藏项并标记其是否已在顶栏隐藏。
+ * 供命令面板 (⌘K) 等全局导航索引使用，确保隐藏页面仍可搜索跳转。
+ */
+export function resolveNavMenuLinks<T extends { to: string }>(
+  links: T[],
+  config?: NavMenuConfig | null
+): (T & { hidden: boolean })[] {
+  if (!config) {
+    return links.map((link) => ({ ...link, hidden: false }))
+  }
+  const normalized = normalizeNavMenuConfig(
+    config,
+    links.map((link) => link.to)
+  )
+  const hidden = new Set(normalized.hidden)
+  return sortLinksByOrder(links, normalized.order).map((link) => ({
+    ...link,
+    hidden: hidden.has(link.to),
+  }))
 }
 
 /**
@@ -128,20 +202,25 @@ export function applyNavMenuConfig<T extends { to: string }>(
   )
   const hidden = new Set(normalized.hidden)
   const visible = links.filter((l) => !hidden.has(l.to))
-  const order = normalized.order
-  if (order.length === 0) return visible
-  const rank = new Map(order.map((to, i) => [to, i]))
-  return visible
-    .map((link, i) => ({ link, i }))
-    .sort((a, b) => {
-      const ra = rank.get(a.link.to)
-      const rb = rank.get(b.link.to)
-      if (ra === undefined && rb === undefined) return a.i - b.i
-      if (ra === undefined) return 1
-      if (rb === undefined) return -1
-      return ra - rb
-    })
-    .map((x) => x.link)
+  return sortLinksByOrder(visible, normalized.order)
+}
+
+/** 按 navGroupOrder 分组导航项，并自动省略没有可见项的空分组。 */
+export function groupNavLinks<T extends { group: NavGroup }>(
+  links: T[]
+): { group: NavGroup; label: string; links: T[] }[] {
+  const groups: { group: NavGroup; label: string; links: T[] }[] = []
+  for (const group of navGroupOrder) {
+    const groupLinks = links.filter((link) => link.group === group)
+    if (groupLinks.length > 0) {
+      groups.push({
+        group,
+        label: navGroupLabels[group],
+        links: groupLinks,
+      })
+    }
+  }
+  return groups
 }
 
 /** 读管理员配的菜单顺序/隐藏。所有登录用户都要拿(导航是每个人都渲染的)。 */
