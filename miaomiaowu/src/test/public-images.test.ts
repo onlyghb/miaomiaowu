@@ -33,10 +33,10 @@ const REQUIRED_BRAND_FILES = [
   'pwa-192x192.png',
   'pwa-512x512.png',
   'pwa-maskable-512x512.png',
+  'admin-avatar.webp',
 ] as const
 
 const PRESERVED_NON_BRAND_ASSETS = [
-  'admin-avatar.webp',
   'user-avatar.png',
   'anime-favicon.png',
   'anime-lace.svg',
@@ -64,6 +64,15 @@ describe('public/images branding assets', () => {
       expect(fs.existsSync(path.join(PUBLIC_IMAGES_DIR, entry))).toBe(true)
     }
   )
+
+  it('provides admin-avatar.webp as a compact valid WebP asset', () => {
+    const target = path.join(PUBLIC_IMAGES_DIR, 'admin-avatar.webp')
+    const data = fs.readFileSync(target)
+
+    expect(data.subarray(0, 4).toString('ascii')).toBe('RIFF')
+    expect(data.subarray(8, 12).toString('ascii')).toBe('WEBP')
+    expect(data.byteLength).toBeLessThan(100 * 1024)
+  })
 
   it('uses a root-relative BRAND_LOGO_SRC that resolves to an existing public image', () => {
     expect(BRAND_LOGO_SRC).toBe('/images/logo-transparent-1024x1024.png')
