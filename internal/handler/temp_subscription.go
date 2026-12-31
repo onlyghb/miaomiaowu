@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"miaomiaowu/internal/auth"
+	"miaomiaowu/internal/singbox"
 	"miaomiaowu/internal/storage"
 	"miaomiaowu/internal/util"
 
@@ -218,10 +219,8 @@ func (h *TempSubscriptionAccessHandler) ServeHTTP(w http.ResponseWriter, r *http
 		return
 	}
 
-	// Validate User-Agent: must contain ClashMetaForAndroid or Mihomo (case-insensitive)
-	userAgent := strings.ToLower(r.Header.Get("User-Agent"))
-	if !strings.Contains(userAgent, "clashmetaforandroid") && !strings.Contains(userAgent, "mihomo") {
-		http.Error(w, "Invalid client", http.StatusForbidden)
+	// 可选 UA 拦截（放在 Get 之前，避免拒绝请求消耗 max_access）
+	if rejectBlockedSubscriptionUA(w, r) {
 		return
 	}
 
@@ -248,6 +247,59 @@ func (h *TempSubscriptionAccessHandler) ServeHTTP(w http.ResponseWriter, r *http
 		return
 	}
 
+	clientType := resolveClientType(r)
+	if clientType == "clash" || clientType == "clashmeta" {
+		h.serveClashYAML(w, sub)
+		return
+	}
+	h.serveSingboxJSON(w, sub)
+}
+
+func (h *TempSubscriptionAccessHandler) serveSingboxJSON(w http.ResponseWriter, sub *TempSubscription) {
+	nodes := make([]singboxNodeInput, 0, len(sub.Proxies))
+	for _, proxy := range sub.Proxies {
+		proxyMap, ok := proxy.(map[string]any)
+		if !ok || len(proxyMap) == 0 {
+			continue
+		}
+
+		isSingbox := singbox.LooksLikeSingboxConfig(proxyMap)
+		sbMap, kind, err := singbox.ConvertClashProxyToSingbox(proxyMap)
+		if err != nil {
+			continue
+		}
+		if !isSingbox {
+			if dp, _ := proxyMap["dialer-proxy"].(string); dp != "" {
+				if _, hasDetour := sbMap["detour"]; !hasDetour {
+					sbMap["detour"] = dp
+				}
+			}
+		}
+		tag, _ := sbMap["tag"].(string)
+		tag = strings.TrimSpace(tag)
+		if tag == "" {
+			continue
+		}
+		nodes = append(nodes, singboxNodeInput{
+			Tag:          tag,
+			ResourceKind: kind,
+			Data:         sbMap,
+			Selectable:   true,
+		})
+	}
+
+	sbConfig, err := buildSingboxConfigFromNodes(nodes, nil)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, errors.New("failed to generate subscription"))
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	w.Write(sbConfig)
+}
+
+func (h *TempSubscriptionAccessHandler) serveClashYAML(w http.ResponseWriter, sub *TempSubscription) {
 	// Build YAML with ordered proxy properties using yaml.Node
 	rootNode := &yaml.Node{
 		Kind: yaml.MappingNode,
@@ -258,9 +310,24 @@ func (h *TempSubscriptionAccessHandler) ServeHTTP(w http.ResponseWriter, r *http
 	proxiesListNode := &yaml.Node{Kind: yaml.SequenceNode}
 
 	for _, proxy := range sub.Proxies {
-		if proxyMap, ok := proxy.(map[string]any); ok {
-			proxiesListNode.Content = append(proxiesListNode.Content, util.ReorderProxyFieldsToNode(proxyMap))
+		proxyMap, ok := proxy.(map[string]any)
+		if !ok || len(proxyMap) == 0 {
+			continue
 		}
+		clashMap := proxyMap
+		if singbox.LooksLikeSingboxConfig(proxyMap) {
+			converted, err := singbox.ConvertSingboxToClashProxy(proxyMap)
+			if err != nil {
+				continue
+			}
+			clashMap = converted
+		}
+		proxiesListNode.Content = append(proxiesListNode.Content, util.ReorderProxyFieldsToNode(clashMap))
+	}
+
+	if len(proxiesListNode.Content) == 0 {
+		writeError(w, http.StatusInternalServerError, errors.New("failed to generate subscription"))
+		return
 	}
 
 	rootNode.Content = append(rootNode.Content, proxiesKeyNode, proxiesListNode)

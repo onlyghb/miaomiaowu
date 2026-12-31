@@ -78,6 +78,41 @@ func TestConvertSingboxToClashProxy_AllProtocols(t *testing.T) {
 				if ro["public-key"] != "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" || ro["short-id"] != "a1b2c3d4" {
 					t.Errorf("unexpected reality-opts: %+v", ro)
 				}
+				if _, has := ro["support-x25519mlkem768"]; has {
+					t.Errorf("unexpected support-x25519mlkem768 when curve_preferences unset: %+v", ro)
+				}
+			},
+		},
+		{
+			name: "vless reality with curve_preferences X25519MLKEM768",
+			sb: map[string]any{
+				"type":        "vless",
+				"tag":         "JP-Reality-MLKEM",
+				"server":      "jp.example.com",
+				"server_port": 443,
+				"uuid":        "11111111-2222-3333-4444-555555555555",
+				"flow":        "xtls-rprx-vision",
+				"tls": map[string]any{
+					"enabled":           true,
+					"server_name":       "www.microsoft.com",
+					"curve_preferences": []any{"X25519", "X25519MLKEM768"},
+					"utls":              map[string]any{"enabled": true, "fingerprint": "chrome"},
+					"reality": map[string]any{
+						"enabled":    true,
+						"public_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+						"short_id":   "a1b2c3d4",
+					},
+				},
+			},
+			wantType: "vless",
+			check: func(t *testing.T, got map[string]any) {
+				ro, _ := got["reality-opts"].(map[string]any)
+				if ro["public-key"] != "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" || ro["short-id"] != "a1b2c3d4" {
+					t.Errorf("unexpected reality-opts: %+v", ro)
+				}
+				if ro["support-x25519mlkem768"] != true {
+					t.Errorf("expected reality-opts.support-x25519mlkem768=true, got %+v", ro)
+				}
 			},
 		},
 		{

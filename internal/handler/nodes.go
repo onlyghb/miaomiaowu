@@ -976,7 +976,8 @@ func (h *nodesHandler) handleBatchDisableSkipCert(w http.ResponseWriter, r *http
 }
 
 // handleBatchRealityOptions 批量开关 VLESS REALITY 节点的 X25519MLKEM768 后量子密钥交换。
-// 只改客户端配置里的 reality-opts.support-x25519mlkem768,服务端不用动;关闭时直接删掉该键。
+// 优先修改规范 sing-box 配置里的 tls.curve_preferences（追加/移除 X25519MLKEM768）；
+// 兼容旧 Clash ParsedConfig 里的 reality-opts.support-x25519mlkem768。
 func (h *nodesHandler) handleBatchRealityOptions(w http.ResponseWriter, r *http.Request) {
 	username := auth.UsernameFromContext(r.Context())
 	if username == "" {
@@ -1028,7 +1029,9 @@ func (h *nodesHandler) handleBatchRealityOptions(w http.ResponseWriter, r *http.
 	})
 }
 
-// updateRealityMLKEMInJSON 只处理 type=vless 且带 reality-opts 的 clash 配置:enable 写 true,disable 删键。
+// updateRealityMLKEMInJSON 开关 VLESS REALITY 节点的 X25519MLKEM768：
+//   - 规范 sing-box 配置（type=vless 且 tls.reality.enabled=true）：操作 tls.curve_preferences；
+//   - 兼容旧 Clash 配置（type=vless 且带 reality-opts）：操作 reality-opts.support-x25519mlkem768。
 func updateRealityMLKEMInJSON(raw *string, enable bool) bool {
 	if raw == nil || strings.TrimSpace(*raw) == "" {
 		return false
@@ -1037,6 +1040,54 @@ func updateRealityMLKEMInJSON(raw *string, enable bool) bool {
 	if json.Unmarshal([]byte(*raw), &m) != nil || !strings.EqualFold(fmt.Sprint(m["type"]), "vless") {
 		return false
 	}
+
+	const mlkemCurve = "X25519MLKEM768"
+
+	// Canonical sing-box VLESS REALITY config: tls.reality.enabled == true
+	if tlsMap, ok := m["tls"].(map[string]any); ok && tlsMap != nil {
+		if reality, ok := tlsMap["reality"].(map[string]any); ok && reality != nil {
+			if rEnabled, _ := reality["enabled"].(bool); rEnabled {
+				curves := extractCurvePreferences(tlsMap["curve_preferences"])
+				hasMLKEM := false
+				for _, c := range curves {
+					if strings.EqualFold(c, mlkemCurve) {
+						hasMLKEM = true
+						break
+					}
+				}
+				if enable {
+					if hasMLKEM {
+						return false
+					}
+					curves = append(curves, mlkemCurve)
+					tlsMap["curve_preferences"] = curves
+				} else {
+					if !hasMLKEM {
+						return false
+					}
+					remaining := make([]string, 0, len(curves))
+					for _, c := range curves {
+						if !strings.EqualFold(c, mlkemCurve) {
+							remaining = append(remaining, c)
+						}
+					}
+					if len(remaining) == 0 {
+						delete(tlsMap, "curve_preferences")
+					} else {
+						tlsMap["curve_preferences"] = remaining
+					}
+				}
+				b, err := json.Marshal(m)
+				if err != nil {
+					return false
+				}
+				*raw = string(b)
+				return true
+			}
+		}
+	}
+
+	// Legacy Clash ParsedConfig fallback: reality-opts.support-x25519mlkem768
 	opts, ok := m["reality-opts"].(map[string]any)
 	if !ok || opts == nil {
 		return false
@@ -1060,6 +1111,34 @@ func updateRealityMLKEMInJSON(raw *string, enable bool) bool {
 	}
 	*raw = string(b)
 	return true
+}
+
+func extractCurvePreferences(raw any) []string {
+	switch v := raw.(type) {
+	case string:
+		if s := strings.TrimSpace(v); s != "" {
+			return []string{s}
+		}
+	case []string:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			if s := strings.TrimSpace(item); s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			if s, ok := item.(string); ok {
+				if s = strings.TrimSpace(s); s != "" {
+					out = append(out, s)
+				}
+			}
+		}
+		return out
+	}
+	return nil
 }
 
 func disableSkipCertVerifyInJSON(raw *string) bool {
