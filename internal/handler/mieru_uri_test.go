@@ -3,12 +3,12 @@ package handler
 import "testing"
 
 // mierus:// is a Clash/mihomo-only protocol unsupported by sing-box v1.14.
-// ParseProxyURL rejects it cleanly, while ParseV2raySubscription skips unsupported URIs
-// and returns canonical sing-box configs for supported protocols.
+// ParseV2raySubscription rejects subscriptions containing only unsupported URIs,
+// while skipping unsupported URIs and returning canonical sing-box configs for supported protocols.
 func TestParseMieruShareURIRejectedBySingbox(t *testing.T) {
 	raw := "mierus://r2RYIiZSxS:GuoNTOfndr@116.126.122.66?handshake-mode=HANDSHAKE_NO_WAIT&mtu=1400&multiplexing=MULTIPLEXING_OFF&port=11211&profile=default&protocol=TCP"
 
-	if _, err := ParseProxyURL(raw); err == nil {
+	if _, err := ParseV2raySubscription(raw); err == nil {
 		t.Fatalf("expected unsupported mierus:// URI to be rejected for canonical sing-box parsing")
 	}
 }

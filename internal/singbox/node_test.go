@@ -136,10 +136,14 @@ func TestConvertClashProxyToSingbox(t *testing.T) {
 }
 
 func TestParseURI_NativeSingbox(t *testing.T) {
-	pn, err := ParseURI("ss://YWVzLTEyOC1nY206c2VjcmV0@1.2.3.4:8388#MySS")
+	nodes, err := ParseSubscription("ss://YWVzLTEyOC1nY206c2VjcmV0@1.2.3.4:8388#MySS")
 	if err != nil {
-		t.Fatalf("ParseURI failed: %v", err)
+		t.Fatalf("ParseSubscription failed: %v", err)
 	}
+	if len(nodes) != 1 {
+		t.Fatalf("expected 1 parsed node, got %d: %+v", len(nodes), nodes)
+	}
+	pn := nodes[0]
 	if pn.Protocol != "shadowsocks" || pn.Tag != "MySS" || pn.ResourceKind != ResourceKindOutbound {
 		t.Fatalf("unexpected parsed node: %+v", pn)
 	}
