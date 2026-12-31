@@ -555,7 +555,7 @@ func parseVersion(v string) []int {
 	result := make([]int, len(parts))
 	for i, p := range parts {
 		var num int
-		fmt.Sscanf(p, "%d", &num)
+		_, _ = fmt.Sscanf(p, "%d", &num)
 		result[i] = num
 	}
 	return result

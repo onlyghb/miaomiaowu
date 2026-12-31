@@ -132,7 +132,7 @@ func (h *SpeedTestHandler) handleTesterCreate(w http.ResponseWriter, r *http.Req
 	var req struct {
 		Name string `json:"name"`
 	}
-	json.NewDecoder(r.Body).Decode(&req)
+	_ = json.NewDecoder(r.Body).Decode(&req)
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {
 		writeError(w, http.StatusInternalServerError, err)

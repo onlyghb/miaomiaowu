@@ -21,7 +21,7 @@ func ReorderProxyFieldsToNode(proxy map[string]any) *yaml.Node {
 		if val, exists := proxy[key]; exists {
 			keyNode := &yaml.Node{Kind: yaml.ScalarNode, Value: key}
 			valNode := &yaml.Node{}
-			valNode.Encode(val)
+			_ = valNode.Encode(val)
 			node.Content = append(node.Content, keyNode, valNode)
 		}
 	}
@@ -31,7 +31,7 @@ func ReorderProxyFieldsToNode(proxy map[string]any) *yaml.Node {
 		if !isPriorityField(key) {
 			keyNode := &yaml.Node{Kind: yaml.ScalarNode, Value: key}
 			valNode := &yaml.Node{}
-			valNode.Encode(val)
+			_ = valNode.Encode(val)
 			node.Content = append(node.Content, keyNode, valNode)
 		}
 	}

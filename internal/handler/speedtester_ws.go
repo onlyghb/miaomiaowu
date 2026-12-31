@@ -85,7 +85,7 @@ func (h *SpeedTesterWSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	}
 	h.conns.Store(tester.ID, tc)
 	log.Printf("[SpeedTester] tester %d (%s) connected", tester.ID, tester.Name)
-	h.repo.TouchSpeedTester(context.Background(), tester.ID)
+	_ = h.repo.TouchSpeedTester(context.Background(), tester.ID)
 
 	defer func() {
 		conn.Close()
@@ -114,7 +114,7 @@ func (h *SpeedTesterWSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 				}
 			}
 		case "hello", "ping":
-			h.repo.TouchSpeedTester(context.Background(), tester.ID)
+			_ = h.repo.TouchSpeedTester(context.Background(), tester.ID)
 			_ = tc.send(stWSMsg{Type: "pong"})
 		}
 	}

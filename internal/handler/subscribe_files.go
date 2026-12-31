@@ -64,7 +64,7 @@ func (h *subscribeFilesHandler) validateCustomShortCode(ctx context.Context, raw
 		return "", nil
 	}
 	for _, c := range code {
-		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) {
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') {
 			return "", errors.New("自定义连接只能包含字母和数字")
 		}
 	}
