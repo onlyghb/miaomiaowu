@@ -26,13 +26,9 @@ resolve_github_repo() {
 GITHUB_REPO="$(resolve_github_repo)"
 BUMP_TYPE="${1:-patch}"
 
-# 先校验 README.md 是否包含 changelog 插入标记，避免修改文件后再失败
+# 检查 README.md 是否已有 changelog 插入标记；若尚未创建则在更新阶段自动追加
 CHANGELOG_MARKER='<summary>更新日志</summary>'
 INSERT_LINE="$(grep -n -m 1 -F "$CHANGELOG_MARKER" "$PROJECT_ROOT/README.md" | cut -d: -f1 || true)"
-if [ -z "$INSERT_LINE" ]; then
-  echo "[ERROR] README.md 缺少 ${CHANGELOG_MARKER} 标记，无法更新 changelog" >&2
-  exit 1
-fi
 
 # 校验 Git 暂存区是否干净，避免无关的已暂存改动被带入发布 commit
 if ! git diff --cached --quiet; then
@@ -89,16 +85,29 @@ trap cleanup EXIT
   echo "$COMMITS"
 } > "$TMPFILE"
 
-# 找到插入点（<summary>更新日志</summary> 后的空行），在其后插入
-INSERT_LINE="$((INSERT_LINE + 1))"
+if [ -n "$INSERT_LINE" ]; then
+  # 找到插入点（<summary>更新日志</summary> 后的空行），在其后插入
+  INSERT_LINE="$((INSERT_LINE + 1))"
 
-# 用 head/tail 拼接
-{
-  head -n "$INSERT_LINE" "$PROJECT_ROOT/README.md"
-  cat "$TMPFILE"
-  tail -n +"$((INSERT_LINE + 1))" "$PROJECT_ROOT/README.md"
-} > "$PROJECT_ROOT/README.md.tmp"
-mv "$PROJECT_ROOT/README.md.tmp" "$PROJECT_ROOT/README.md"
+  # 用 head/tail 拼接
+  {
+    head -n "$INSERT_LINE" "$PROJECT_ROOT/README.md"
+    cat "$TMPFILE"
+    tail -n +"$((INSERT_LINE + 1))" "$PROJECT_ROOT/README.md"
+  } > "$PROJECT_ROOT/README.md.tmp"
+  mv "$PROJECT_ROOT/README.md.tmp" "$PROJECT_ROOT/README.md"
+else
+  {
+    cat "$PROJECT_ROOT/README.md"
+    echo ""
+    echo "<details>"
+    echo "${CHANGELOG_MARKER}"
+    echo ""
+    cat "$TMPFILE"
+    echo "</details>"
+  } > "$PROJECT_ROOT/README.md.tmp"
+  mv "$PROJECT_ROOT/README.md.tmp" "$PROJECT_ROOT/README.md"
+fi
 rm -f "$TMPFILE"
 
 echo "  -> README 已更新"

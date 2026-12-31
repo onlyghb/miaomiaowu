@@ -607,23 +607,11 @@ func (h *subscribeFilesHandler) handleUpdate(w http.ResponseWriter, r *http.Requ
 	if req.Type != "" {
 		existing.Type = req.Type
 	}
-	if req.AutoSyncCustomRules != nil {
-		existing.AutoSyncCustomRules = *req.AutoSyncCustomRules
-	}
-	if req.SelectedCustomRuleIDs != nil {
-		existing.SelectedCustomRuleIDs = req.SelectedCustomRuleIDs
-	}
-	if req.SelectedOverrideScriptIDs != nil {
-		existing.SelectedOverrideScriptIDs = req.SelectedOverrideScriptIDs
-	}
 	if req.RawOutput != nil {
 		existing.RawOutput = *req.RawOutput
 	}
 	if req.TrafficLimit != nil {
 		existing.TrafficLimit = req.TrafficLimit
-	}
-	if req.StatsServerIDs != nil {
-		existing.StatsServerIDs = *req.StatsServerIDs
 	}
 	templateJustBound := false
 	tagsChanged := false
@@ -820,46 +808,38 @@ func parseFilenameFromContentDisposition(header string) string {
 }
 
 type subscribeFileRequest struct {
-	Name                      string   `json:"name"`
-	Description               *string  `json:"description,omitempty"`
-	URL                       string   `json:"url"`
-	Type                      string   `json:"type"`
-	Filename                  string   `json:"filename"`
-	AutoSyncCustomRules       *bool    `json:"auto_sync_custom_rules,omitempty"`
-	SelectedCustomRuleIDs     []int64  `json:"selected_custom_rule_ids,omitempty"`
-	SelectedOverrideScriptIDs []int64  `json:"selected_override_script_ids,omitempty"`
-	TemplateFilename          *string  `json:"template_filename,omitempty"`
-	SelectedTags              []string `json:"selected_tags,omitempty"`
-	SelectedNodeIDs           []int64  `json:"selected_node_ids,omitempty"`
-	AllNodes                  *bool    `json:"all_nodes,omitempty"`
-	CustomShortCode           *string  `json:"custom_short_code,omitempty"` // 自定义短链接码
-	ExpireAt                  *string  `json:"expire_at,omitempty"`
-	RawOutput                 *bool    `json:"raw_output,omitempty"` // 非Clash配置，直接输出原始内容
-	TrafficLimit              *float64 `json:"traffic_limit,omitempty"`
-	StatsServerIDs            *string  `json:"stats_server_ids,omitempty"`
+	Name             string   `json:"name"`
+	Description      *string  `json:"description,omitempty"`
+	URL              string   `json:"url"`
+	Type             string   `json:"type"`
+	Filename         string   `json:"filename"`
+	TemplateFilename *string  `json:"template_filename,omitempty"`
+	SelectedTags     []string `json:"selected_tags,omitempty"`
+	SelectedNodeIDs  []int64  `json:"selected_node_ids,omitempty"`
+	AllNodes         *bool    `json:"all_nodes,omitempty"`
+	CustomShortCode  *string  `json:"custom_short_code,omitempty"` // 自定义短链接码
+	ExpireAt         *string  `json:"expire_at,omitempty"`
+	RawOutput        *bool    `json:"raw_output,omitempty"` // 非Clash配置，直接输出原始内容
+	TrafficLimit     *float64 `json:"traffic_limit,omitempty"`
 }
 
 type subscribeFileDTO struct {
-	ID                        int64      `json:"id"`
-	Name                      string     `json:"name"`
-	Description               string     `json:"description"`
-	Type                      string     `json:"type"`
-	Filename                  string     `json:"filename"`
-	ExpireAt                  *time.Time `json:"expire_at,omitempty"`
-	AutoSyncCustomRules       bool       `json:"auto_sync_custom_rules"`
-	SelectedCustomRuleIDs     []int64    `json:"selected_custom_rule_ids"`
-	SelectedOverrideScriptIDs []int64    `json:"selected_override_script_ids"`
-	TemplateFilename          string     `json:"template_filename"`
-	SelectedTags              []string   `json:"selected_tags"`
-	SelectedNodeIDs           []int64    `json:"selected_node_ids"`
-	AllNodes                  bool       `json:"all_nodes"`
-	CustomShortCode           string     `json:"custom_short_code"`
-	RawOutput                 bool       `json:"raw_output"`
-	TrafficLimit              *float64   `json:"traffic_limit"`
-	StatsServerIDs            string     `json:"stats_server_ids"`
-	CreatedAt                 time.Time  `json:"created_at"`
-	UpdatedAt                 time.Time  `json:"updated_at"`
-	LatestVersion             int64      `json:"latest_version,omitempty"`
+	ID               int64      `json:"id"`
+	Name             string     `json:"name"`
+	Description      string     `json:"description"`
+	Type             string     `json:"type"`
+	Filename         string     `json:"filename"`
+	ExpireAt         *time.Time `json:"expire_at,omitempty"`
+	TemplateFilename string     `json:"template_filename"`
+	SelectedTags     []string   `json:"selected_tags"`
+	SelectedNodeIDs  []int64    `json:"selected_node_ids"`
+	AllNodes         bool       `json:"all_nodes"`
+	CustomShortCode  string     `json:"custom_short_code"`
+	RawOutput        bool       `json:"raw_output"`
+	TrafficLimit     *float64   `json:"traffic_limit"`
+	CreatedAt        time.Time  `json:"created_at"`
+	UpdatedAt        time.Time  `json:"updated_at"`
+	LatestVersion    int64      `json:"latest_version,omitempty"`
 }
 
 func convertSubscribeFile(file storage.SubscribeFile) subscribeFileDTO {
@@ -871,34 +851,22 @@ func convertSubscribeFile(file storage.SubscribeFile) subscribeFileDTO {
 	if selectedNodeIDs == nil {
 		selectedNodeIDs = []int64{}
 	}
-	ruleIDs := file.SelectedCustomRuleIDs
-	if ruleIDs == nil {
-		ruleIDs = []int64{}
-	}
-	scriptIDs := file.SelectedOverrideScriptIDs
-	if scriptIDs == nil {
-		scriptIDs = []int64{}
-	}
 	return subscribeFileDTO{
-		ID:                        file.ID,
-		Name:                      file.Name,
-		Description:               file.Description,
-		Type:                      file.Type,
-		Filename:                  file.Filename,
-		ExpireAt:                  file.ExpireAt,
-		AutoSyncCustomRules:       file.AutoSyncCustomRules,
-		SelectedCustomRuleIDs:     ruleIDs,
-		SelectedOverrideScriptIDs: scriptIDs,
-		TemplateFilename:          file.TemplateFilename,
-		SelectedTags:              selectedTags,
-		SelectedNodeIDs:           selectedNodeIDs,
-		AllNodes:                  file.AllNodes,
-		CustomShortCode:           file.CustomShortCode,
-		RawOutput:                 file.RawOutput,
-		TrafficLimit:              file.TrafficLimit,
-		StatsServerIDs:            file.StatsServerIDs,
-		CreatedAt:                 file.CreatedAt,
-		UpdatedAt:                 file.UpdatedAt,
+		ID:               file.ID,
+		Name:             file.Name,
+		Description:      file.Description,
+		Type:             file.Type,
+		Filename:         file.Filename,
+		ExpireAt:         file.ExpireAt,
+		TemplateFilename: file.TemplateFilename,
+		SelectedTags:     selectedTags,
+		SelectedNodeIDs:  selectedNodeIDs,
+		AllNodes:         file.AllNodes,
+		CustomShortCode:  file.CustomShortCode,
+		RawOutput:        file.RawOutput,
+		TrafficLimit:     file.TrafficLimit,
+		CreatedAt:        file.CreatedAt,
+		UpdatedAt:        file.UpdatedAt,
 	}
 }
 
@@ -941,7 +909,6 @@ func (h *subscribeFilesHandler) handleCreateFromConfig(w http.ResponseWriter, r 
 		SelectedTags     []string `json:"selected_tags"`     // V3 legacy:按标签选节点
 		SelectedNodeIDs  []int64  `json:"selected_node_ids"` // V3 新:按节点 ID 精确选;非空优先于 SelectedTags
 		TrafficLimit     *float64 `json:"traffic_limit"`
-		StatsServerIDs   string   `json:"stats_server_ids"`
 	}
 
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -1030,7 +997,6 @@ func (h *subscribeFilesHandler) handleCreateFromConfig(w http.ResponseWriter, r 
 		SelectedTags:     req.SelectedTags,
 		SelectedNodeIDs:  req.SelectedNodeIDs,
 		TrafficLimit:     req.TrafficLimit,
-		StatsServerIDs:   req.StatsServerIDs,
 	}
 
 	created, err := h.repo.CreateSubscribeFile(r.Context(), file)
@@ -1203,7 +1169,6 @@ func (h *subscribeFilesHandler) handleCreateAggregate(w http.ResponseWriter, r *
 		ExpireAt         *string  `json:"expire_at,omitempty"`
 		CustomShortCode  *string  `json:"custom_short_code,omitempty"`
 		TrafficLimit     *float64 `json:"traffic_limit"`
-		StatsServerIDs   string   `json:"stats_server_ids"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeBadRequest(w, "请求格式不正确")
@@ -1357,7 +1322,6 @@ func (h *subscribeFilesHandler) handleCreateAggregate(w http.ResponseWriter, r *
 		ExpireAt:         expireAt,
 		CustomShortCode:  customShortCode,
 		TrafficLimit:     req.TrafficLimit,
-		StatsServerIDs:   req.StatsServerIDs,
 	}
 
 	created, err := h.repo.CreateSubscribeFile(r.Context(), file)

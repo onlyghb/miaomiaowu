@@ -15,11 +15,11 @@ export interface ProxyNode {
   'spider-x'?: string
 }
 
-// Clash 节点格式
-export interface ClashProxy {
-  name: string
-  type: string
-  server: string
-  port: number
+// sing-box 节点配置格式（outbound / endpoint）
+export interface SingboxProxy {
+  tag?: string
+  type?: string
+  server?: string
+  server_port?: number
   [key: string]: unknown
 }

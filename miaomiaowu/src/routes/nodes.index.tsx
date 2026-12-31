@@ -21,7 +21,7 @@ import {
 } from '@/lib/country-flag'
 import { getApiErrorMessage } from '@/lib/handle-server-error'
 import { profileQueryFn } from '@/lib/profile'
-import { type ClashProxy, type ProxyNode } from '@/lib/proxy-types'
+import { type ProxyNode, type SingboxProxy } from '@/lib/proxy-types'
 import URI_Producer from '@/lib/substore/producers/uri'
 import { useExternalSyncSelection } from '@/hooks/use-external-sync-selection'
 import {
@@ -172,11 +172,11 @@ function toggleSetItem<T>(prev: Set<T>, item: T): Set<T> {
 }
 
 function buildTempNodeFromSaved(node: ParsedNode): TempNode {
-  let parsedCfg: Record<string, unknown> | null = null
+  let parsedCfg: SingboxProxy | null = null
   try {
     const raw = node.singbox_config || node.parsed_config
     if (raw) {
-      parsedCfg = JSON.parse(raw) as Record<string, unknown>
+      parsedCfg = JSON.parse(raw) as SingboxProxy
     }
   } catch {
     parsedCfg = null
@@ -221,7 +221,7 @@ function buildTempNodeFromSaved(node: ParsedNode): TempNode {
     rawUrl: node.raw_url,
     name: node.node_name,
     parsed: proxyNode,
-    clash: (parsedCfg ?? proxyNode) as unknown as ClashProxy,
+    singbox: parsedCfg ?? proxyNode,
     enabled: node.enabled,
     originalServer: node.original_server,
     tag: node.tag,
@@ -619,7 +619,7 @@ function NodesPage() {
   const batchCreateMutation = useMutation({
     mutationFn: async ({ nodes, tag }: { nodes: TempNode[]; tag: string }) => {
       const payload = nodes.map((n) => {
-        const rawCfg = (n.clash ?? n.parsed ?? {}) as Record<string, unknown>
+        const rawCfg = (n.singbox ?? n.parsed ?? {}) as Record<string, unknown>
         const kind = inferResourceKind(rawCfg)
         const ordered = reorderSingboxConfig({ ...rawCfg, tag: n.name })
         const json = JSON.stringify(ordered)
@@ -725,10 +725,10 @@ function NodesPage() {
             server,
             port,
           },
-          clash: {
-            ...(ordered as Record<string, unknown>),
+          singbox: {
+            ...ordered,
             resource_kind: inferResourceKind(raw),
-          } as unknown as ClashProxy,
+          },
           enabled: true,
           tag: finalTag,
         }

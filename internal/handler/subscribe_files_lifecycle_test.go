@@ -192,7 +192,7 @@ func TestSubscribeFilesUploadSingboxYAMLAndRawOutput(t *testing.T) {
 	}
 }
 
-func TestSubscribeFilesCreateFromConfigValidatesAcrossV2AndV3(t *testing.T) {
+func TestSubscribeFilesCreateFromConfigValidatesSingboxJSON(t *testing.T) {
 	t.Chdir(t.TempDir())
 	repo := relayTestRepo(t)
 	ctx := context.Background()
@@ -210,53 +210,24 @@ func TestSubscribeFilesCreateFromConfigValidatesAcrossV2AndV3(t *testing.T) {
 		return rec
 	}
 
-	for _, tmplVer := range []string{"v2", "v3"} {
-		if err := repo.UpsertUserSettings(ctx, storage.UserSettings{
-			Username:        "admin",
-			TemplateVersion: tmplVer,
-		}); err != nil {
-			t.Fatalf("UpsertUserSettings(%s): %v", tmplVer, err)
-		}
-
-		// Invalid sing-box JSON must be rejected for both v2 and v3
-		badPayload, _ := json.Marshal(map[string]any{
-			"name":    "bad-" + tmplVer,
-			"content": invalidSingboxSubscriptionJSON,
-		})
-		rec := postCreate(string(badPayload))
-		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("template_version=%s: invalid sing-box status = %d, want 400; body = %s", tmplVer, rec.Code, rec.Body.String())
-		}
-
-		// Valid sing-box JSON succeeds and defaults to .json
-		goodPayload, _ := json.Marshal(map[string]any{
-			"name":    "good-" + tmplVer,
-			"content": validSingboxSubscriptionJSON,
-		})
-		rec = postCreate(string(goodPayload))
-		if rec.Code != http.StatusCreated {
-			t.Fatalf("template_version=%s: valid sing-box status = %d, body = %s", tmplVer, rec.Code, rec.Body.String())
-		}
-		var resp struct {
-			File subscribeFileDTO `json:"file"`
-		}
-		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
-			t.Fatal(err)
-		}
-		wantFilename := "good-" + tmplVer + ".json"
-		if resp.File.Filename != wantFilename {
-			t.Fatalf("template_version=%s: filename = %q, want %q", tmplVer, resp.File.Filename, wantFilename)
-		}
+	// Invalid sing-box JSON must always be rejected
+	badPayload, _ := json.Marshal(map[string]any{
+		"name":    "bad-singbox",
+		"content": invalidSingboxSubscriptionJSON,
+	})
+	rec := postCreate(string(badPayload))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid sing-box status = %d, want 400; body = %s", rec.Code, rec.Body.String())
 	}
 
-	// Legacy YAML still works and defaults to .yaml
-	yamlPayload, _ := json.Marshal(map[string]any{
-		"name":    "legacy-config",
-		"content": validLegacyClashYAML,
+	// Valid sing-box JSON succeeds and defaults to .json
+	goodPayload, _ := json.Marshal(map[string]any{
+		"name":    "good-singbox",
+		"content": validSingboxSubscriptionJSON,
 	})
-	rec := postCreate(string(yamlPayload))
+	rec = postCreate(string(goodPayload))
 	if rec.Code != http.StatusCreated {
-		t.Fatalf("legacy YAML create-from-config status = %d, body = %s", rec.Code, rec.Body.String())
+		t.Fatalf("valid sing-box status = %d, body = %s", rec.Code, rec.Body.String())
 	}
 	var resp struct {
 		File subscribeFileDTO `json:"file"`
@@ -264,7 +235,27 @@ func TestSubscribeFilesCreateFromConfigValidatesAcrossV2AndV3(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatal(err)
 	}
-	if resp.File.Filename != "legacy-config.yaml" {
-		t.Fatalf("legacy YAML filename = %q, want %q", resp.File.Filename, "legacy-config.yaml")
+	wantFilename := "good-singbox.json"
+	if resp.File.Filename != wantFilename {
+		t.Fatalf("filename = %q, want %q", resp.File.Filename, wantFilename)
+	}
+
+	// Legacy YAML still works and defaults to .yaml
+	yamlPayload, _ := json.Marshal(map[string]any{
+		"name":    "legacy-config",
+		"content": validLegacyClashYAML,
+	})
+	rec = postCreate(string(yamlPayload))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("legacy YAML create-from-config status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var yamlResp struct {
+		File subscribeFileDTO `json:"file"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &yamlResp); err != nil {
+		t.Fatal(err)
+	}
+	if yamlResp.File.Filename != "legacy-config.yaml" {
+		t.Fatalf("legacy YAML filename = %q, want %q", yamlResp.File.Filename, "legacy-config.yaml")
 	}
 }

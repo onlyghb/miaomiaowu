@@ -30,7 +30,7 @@ function makeNode(type: string, name = 'Test Node'): TempNode {
       server: 'example.com',
       port: 443,
     },
-    clash: null,
+    singbox: null,
   }
 }
 

@@ -758,7 +758,7 @@ function SystemSettingsPage() {
                       label='客户端兼容模式'
                       labelClassName='cursor-pointer'
                       side='top'
-                      tooltip='自动过滤不兼容的节点（如 WireGuard），仅记录日志不报错。'
+                      tooltip='输出为 Clash、Shadowrocket、V2Ray、Surge、Loon、Quantumult X 等非 sing-box 客户端格式时，自动过滤不兼容的节点（如 WireGuard），仅记录日志不报错。'
                     />
                     <Switch
                       id='client-compatibility-mode'
@@ -924,7 +924,7 @@ function SystemSettingsPage() {
                       label='订阅响应头流量信息'
                       labelClassName='cursor-pointer'
                       side='top'
-                      tooltip='开启后，获取订阅时读取探针和外部订阅流量数据，并在响应头中写入 subscription-userinfo 信息。关闭后跳过流量读取，不写入流量响应头。'
+                      tooltip='开启后，获取订阅时读取外部订阅流量数据，并在响应头中写入 subscription-userinfo 信息。关闭后跳过流量读取，不写入流量响应头。'
                     />
                     <Switch
                       id='enable-sub-traffic-header'

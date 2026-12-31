@@ -8,14 +8,14 @@ interface NodeConfigActionsProps {
   variant: 'mobile' | 'icon'
   buttonClassName?: string
   iconClassName?: string
-  openClashDialogOnEdit?: boolean
+  openSingboxDialogOnEdit?: boolean
   showEmptyPlaceholder?: boolean
   showTempSubButton?: boolean
   requireSavedForCopyAndTempSub?: boolean
   copyButtonTitle?: string
   renderEditButton?: (button: React.ReactNode) => React.ReactNode
-  onEditClashConfig: (node: ParsedNode | TempNode) => void
-  onOpenClashDialog?: () => void
+  onEditSingboxConfig: (node: ParsedNode | TempNode) => void
+  onOpenSingboxDialog?: () => void
   onCopyUri: (dbNode: ParsedNode) => void
   onShowQrCode: (dbNode: ParsedNode) => void
   onOpenTempSub?: (dbId: number) => void
@@ -26,14 +26,14 @@ export function NodeConfigActions({
   variant,
   buttonClassName = 'h-7 w-7',
   iconClassName = 'h-4 w-4',
-  openClashDialogOnEdit = true,
+  openSingboxDialogOnEdit = true,
   showEmptyPlaceholder = false,
   showTempSubButton = false,
   requireSavedForCopyAndTempSub = true,
   copyButtonTitle,
   renderEditButton,
-  onEditClashConfig,
-  onOpenClashDialog,
+  onEditSingboxConfig,
+  onOpenSingboxDialog,
   onCopyUri,
   onShowQrCode,
   onOpenTempSub,
@@ -43,17 +43,17 @@ export function NodeConfigActions({
       e.stopPropagation()
     }
     if (node.isSaved && node.dbNode) {
-      onEditClashConfig(node.dbNode)
+      onEditSingboxConfig(node.dbNode)
     } else if (!node.isSaved) {
-      onEditClashConfig(node)
+      onEditSingboxConfig(node)
     }
-    if (openClashDialogOnEdit && onOpenClashDialog) {
-      onOpenClashDialog()
+    if (openSingboxDialogOnEdit && onOpenSingboxDialog) {
+      onOpenSingboxDialog()
     }
   }
 
   if (variant === 'mobile') {
-    if (!node.clash) return null
+    if (!node.singbox) return null
 
     return (
       <>
@@ -96,7 +96,7 @@ export function NodeConfigActions({
     )
   }
 
-  if (!node.clash) {
+  if (!node.singbox) {
     return showEmptyPlaceholder ? (
       <span className='text-muted-foreground text-xs'>-</span>
     ) : null

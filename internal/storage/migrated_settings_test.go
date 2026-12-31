@@ -9,13 +9,11 @@ func TestMigratedDefaultTemplatesPersist(t *testing.T) {
 	repo := newTestRepo(t)
 	ctx := context.Background()
 	settings := UserSettings{
-		Username:                     "alice",
-		MatchRule:                    "node_name",
-		SyncScope:                    "saved_only",
-		KeepNodeName:                 true,
-		TemplateVersion:              "v2",
-		DefaultTemplateFilename:      "alice.yaml",
-		DefaultSurgeTemplateFilename: "alice.conf",
+		Username:                       "alice",
+		MatchRule:                      "node_name",
+		SyncScope:                      "saved_only",
+		KeepNodeName:                   true,
+		DefaultSingboxTemplateFilename: "alice.json",
 	}
 	if err := repo.UpsertUserSettings(ctx, settings); err != nil {
 		t.Fatal(err)
@@ -24,7 +22,7 @@ func TestMigratedDefaultTemplatesPersist(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.DefaultTemplateFilename != "alice.yaml" || got.DefaultSurgeTemplateFilename != "alice.conf" {
+	if got.DefaultSingboxTemplateFilename != "alice.json" {
 		t.Fatalf("defaults were not persisted: %+v", got)
 	}
 }

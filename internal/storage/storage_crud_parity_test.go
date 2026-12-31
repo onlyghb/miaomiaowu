@@ -425,24 +425,19 @@ func TestSubscribeFileWriteValidationParity(t *testing.T) {
 		t.Fatalf("UpdateSubscribeFile(ID=0) err = %v, want 'subscribe file id is required'", err)
 	}
 
-	// Create with mixed-case type, whitespace, upload type with empty URL, and AutoSyncCustomRules=false
-	// (CreateSubscribeFile must still persist auto_sync_custom_rules = 1).
+	// Create with mixed-case type, whitespace, and upload type with empty URL.
 	created, err := repo.CreateSubscribeFile(ctx, SubscribeFile{
-		Name:                "  Upload Sub  ",
-		Description:         "  desc  ",
-		Type:                "  UPLOAD  ",
-		Filename:            "  upload.yaml  ",
-		AutoSyncCustomRules: false,
-		RawOutput:           true,
+		Name:        "  Upload Sub  ",
+		Description: "  desc  ",
+		Type:        "  UPLOAD  ",
+		Filename:    "  upload.yaml  ",
+		RawOutput:   true,
 	})
 	if err != nil {
 		t.Fatalf("CreateSubscribeFile: %v", err)
 	}
 	if created.Name != "Upload Sub" || created.Description != "desc" || created.Type != SubscribeTypeUpload || created.Filename != "upload.yaml" {
 		t.Fatalf("trimmed/normalized subscribe file mismatch: %+v", created)
-	}
-	if !created.AutoSyncCustomRules {
-		t.Fatalf("CreateSubscribeFile AutoSyncCustomRules = false, want true (hardcoded 1 on insert)")
 	}
 	if !created.RawOutput {
 		t.Fatalf("CreateSubscribeFile RawOutput = false, want true")

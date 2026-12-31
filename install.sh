@@ -450,7 +450,7 @@ main() {
         check_root
         uninstall_service
     else
-        echo_info "开始安装妙妙屋个人Clash订阅管理系统..."
+        echo_info "开始安装妙妙屋个人 sing-box 订阅管理系统..."
         echo ""
 
         check_root

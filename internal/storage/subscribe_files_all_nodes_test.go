@@ -125,35 +125,31 @@ func TestSubscribeFileReadMethodsHydrationAndNotFound(t *testing.T) {
 	expireAt := time.Date(2027, 6, 15, 12, 30, 0, 0, time.UTC)
 	trafficLimit := 1024.5
 	createdRich, err := repo.CreateSubscribeFile(ctx, SubscribeFile{
-		Name:                      "rich-sub",
-		Description:               "full fields test",
-		URL:                       "https://example.com/sub.yaml",
-		Type:                      SubscribeTypeImport,
-		Filename:                  "rich-sub.yaml",
-		TemplateFilename:          "templates/base.yaml",
-		SelectedTags:              []string{"hk", "jp"},
-		SelectedNodeIDs:           []int64{10, 20, 30},
-		SelectedCustomRuleIDs:     []int64{100, 200},
-		SelectedOverrideScriptIDs: []int64{7, 8},
-		ExpireAt:                  &expireAt,
-		RawOutput:                 true,
-		TrafficLimit:              &trafficLimit,
-		StatsServerIDs:            "srv-1,srv-2",
-		AllNodes:                  true,
+		Name:             "rich-sub",
+		Description:      "full fields test",
+		URL:              "https://example.com/sub.yaml",
+		Type:             SubscribeTypeImport,
+		Filename:         "rich-sub.yaml",
+		TemplateFilename: "templates/base.yaml",
+		SelectedTags:     []string{"hk", "jp"},
+		SelectedNodeIDs:  []int64{10, 20, 30},
+		ExpireAt:         &expireAt,
+		RawOutput:        true,
+		TrafficLimit:     &trafficLimit,
+		AllNodes:         true,
 	})
 	if err != nil {
 		t.Fatalf("create rich subscribe file: %v", err)
 	}
 
-	// Update AutoSyncCustomRules to false and set CustomShortCode to verify both boolean states and update persistence.
-	createdRich.AutoSyncCustomRules = false
+	// Set CustomShortCode to verify update persistence.
 	createdRich.CustomShortCode = "custom-code"
 	rich, err := repo.UpdateSubscribeFile(ctx, createdRich)
 	if err != nil {
 		t.Fatalf("update rich subscribe file: %v", err)
 	}
 
-	// Create a second record with nil nullable fields, default AutoSyncCustomRules=true, RawOutput=false, empty slices.
+	// Create a second record with nil nullable fields, RawOutput=false, empty slices.
 	minimal, err := repo.CreateSubscribeFile(ctx, SubscribeFile{
 		Name:     "minimal-sub",
 		Type:     SubscribeTypeCreate,
@@ -168,11 +164,8 @@ func TestSubscribeFileReadMethodsHydrationAndNotFound(t *testing.T) {
 		if got.ID != rich.ID || got.Name != "rich-sub" || got.Description != "full fields test" ||
 			got.URL != "https://example.com/sub.yaml" || got.Type != SubscribeTypeImport ||
 			got.Filename != "rich-sub.yaml" || got.CustomShortCode != "custom-code" ||
-			got.TemplateFilename != "templates/base.yaml" || got.StatsServerIDs != "srv-1,srv-2" {
+			got.TemplateFilename != "templates/base.yaml" {
 			t.Fatalf("scalar fields mismatch: %+v", got)
-		}
-		if got.AutoSyncCustomRules {
-			t.Fatalf("expected AutoSyncCustomRules=false, got true")
 		}
 		if !got.RawOutput {
 			t.Fatalf("expected RawOutput=true, got false")
@@ -192,17 +185,11 @@ func TestSubscribeFileReadMethodsHydrationAndNotFound(t *testing.T) {
 		if !reflect.DeepEqual(got.SelectedNodeIDs, []int64{10, 20, 30}) {
 			t.Fatalf("SelectedNodeIDs mismatch: %v", got.SelectedNodeIDs)
 		}
-		if !reflect.DeepEqual(got.SelectedCustomRuleIDs, []int64{100, 200}) {
-			t.Fatalf("SelectedCustomRuleIDs mismatch: %v", got.SelectedCustomRuleIDs)
-		}
-		if !reflect.DeepEqual(got.SelectedOverrideScriptIDs, []int64{7, 8}) {
-			t.Fatalf("SelectedOverrideScriptIDs mismatch: %v", got.SelectedOverrideScriptIDs)
-		}
 	}
 
 	assertMinimalFields := func(t *testing.T, got SubscribeFile) {
 		t.Helper()
-		if got.ID != minimal.ID || !got.AutoSyncCustomRules || got.RawOutput || got.AllNodes {
+		if got.ID != minimal.ID || got.RawOutput || got.AllNodes {
 			t.Fatalf("minimal flags mismatch: %+v", got)
 		}
 		if got.ExpireAt != nil {
@@ -211,10 +198,9 @@ func TestSubscribeFileReadMethodsHydrationAndNotFound(t *testing.T) {
 		if got.TrafficLimit != nil {
 			t.Fatalf("expected nil TrafficLimit, got %v", got.TrafficLimit)
 		}
-		if len(got.SelectedTags) != 0 || len(got.SelectedNodeIDs) != 0 ||
-			len(got.SelectedCustomRuleIDs) != 0 || len(got.SelectedOverrideScriptIDs) != 0 {
-			t.Fatalf("expected empty JSON slices, got tags=%v nodes=%v rules=%v scripts=%v",
-				got.SelectedTags, got.SelectedNodeIDs, got.SelectedCustomRuleIDs, got.SelectedOverrideScriptIDs)
+		if len(got.SelectedTags) != 0 || len(got.SelectedNodeIDs) != 0 {
+			t.Fatalf("expected empty JSON slices, got tags=%v nodes=%v",
+				got.SelectedTags, got.SelectedNodeIDs)
 		}
 	}
 

@@ -15,34 +15,26 @@ const (
 	SubscribeTypeUpload = "upload"
 )
 
-const subscribeFileSelectColumns = `id, name, COALESCE(description, ''), url, type, filename, COALESCE(file_short_code, ''), COALESCE(custom_short_code, ''), COALESCE(auto_sync_custom_rules, 0), COALESCE(template_filename, ''), COALESCE(selected_tags, '[]'), COALESCE(selected_node_ids, '[]'), COALESCE(selected_custom_rule_ids, '[]'), COALESCE(selected_override_script_ids, '[]'), expire_at, COALESCE(raw_output, 0), COALESCE(sort_order, 0), created_at, updated_at, traffic_limit, COALESCE(stats_server_ids, ''), COALESCE(all_nodes, 0)`
+const subscribeFileSelectColumns = `id, name, COALESCE(description, ''), url, type, filename, COALESCE(file_short_code, ''), COALESCE(custom_short_code, ''), COALESCE(template_filename, ''), COALESCE(selected_tags, '[]'), COALESCE(selected_node_ids, '[]'), expire_at, COALESCE(raw_output, 0), COALESCE(sort_order, 0), created_at, updated_at, traffic_limit, COALESCE(all_nodes, 0)`
 
-func parseSubscribeFileJSONFields(file *SubscribeFile, tagsJSON, nodeIDsJSON, ruleIDsJSON, scriptIDsJSON string) {
+func parseSubscribeFileJSONFields(file *SubscribeFile, tagsJSON, nodeIDsJSON string) {
 	if tagsJSON != "" && tagsJSON != "[]" {
 		_ = json.Unmarshal([]byte(tagsJSON), &file.SelectedTags)
 	}
 	if nodeIDsJSON != "" && nodeIDsJSON != "[]" {
 		_ = json.Unmarshal([]byte(nodeIDsJSON), &file.SelectedNodeIDs)
 	}
-	if ruleIDsJSON != "" && ruleIDsJSON != "[]" {
-		_ = json.Unmarshal([]byte(ruleIDsJSON), &file.SelectedCustomRuleIDs)
-	}
-	if scriptIDsJSON != "" && scriptIDsJSON != "[]" {
-		_ = json.Unmarshal([]byte(scriptIDsJSON), &file.SelectedOverrideScriptIDs)
-	}
 }
 
 func scanSubscribeFile(scanner rowScanner) (SubscribeFile, error) {
 	var file SubscribeFile
-	var autoSync int
 	var rawOutput int
 	var expireAt sql.NullTime
-	var selectedTagsJSON, selectedNodeIDsJSON, selectedRuleIDsJSON, selectedScriptIDsJSON string
+	var selectedTagsJSON, selectedNodeIDsJSON string
 	var trafficLimit sql.NullFloat64
-	if err := scanner.Scan(&file.ID, &file.Name, &file.Description, &file.URL, &file.Type, &file.Filename, &file.FileShortCode, &file.CustomShortCode, &autoSync, &file.TemplateFilename, &selectedTagsJSON, &selectedNodeIDsJSON, &selectedRuleIDsJSON, &selectedScriptIDsJSON, &expireAt, &rawOutput, &file.SortOrder, &file.CreatedAt, &file.UpdatedAt, &trafficLimit, &file.StatsServerIDs, &file.AllNodes); err != nil {
+	if err := scanner.Scan(&file.ID, &file.Name, &file.Description, &file.URL, &file.Type, &file.Filename, &file.FileShortCode, &file.CustomShortCode, &file.TemplateFilename, &selectedTagsJSON, &selectedNodeIDsJSON, &expireAt, &rawOutput, &file.SortOrder, &file.CreatedAt, &file.UpdatedAt, &trafficLimit, &file.AllNodes); err != nil {
 		return SubscribeFile{}, err
 	}
-	file.AutoSyncCustomRules = autoSync != 0
 	file.RawOutput = rawOutput != 0
 	if expireAt.Valid {
 		file.ExpireAt = &expireAt.Time
@@ -51,7 +43,7 @@ func scanSubscribeFile(scanner rowScanner) (SubscribeFile, error) {
 		v := trafficLimit.Float64
 		file.TrafficLimit = &v
 	}
-	parseSubscribeFileJSONFields(&file, selectedTagsJSON, selectedNodeIDsJSON, selectedRuleIDsJSON, selectedScriptIDsJSON)
+	parseSubscribeFileJSONFields(&file, selectedTagsJSON, selectedNodeIDsJSON)
 	return file, nil
 }
 
@@ -170,13 +162,11 @@ func (r *TrafficRepository) GetSubscribeFileByFilename(ctx context.Context, file
 }
 
 type preparedSubscribeFileWrite struct {
-	file              SubscribeFile
-	expireAt          any
-	rawOutput         int
-	selectedTagsJSON  string
-	selectedNodeIDs   string
-	selectedRuleIDs   string
-	selectedScriptIDs string
+	file             SubscribeFile
+	expireAt         any
+	rawOutput        int
+	selectedTagsJSON string
+	selectedNodeIDs  string
 }
 
 func prepareSubscribeFileWrite(file SubscribeFile) (preparedSubscribeFileWrite, error) {
@@ -212,21 +202,17 @@ func prepareSubscribeFileWrite(file SubscribeFile) (preparedSubscribeFileWrite, 
 		}
 	}
 	selectedNodeIDsJSON := serializeInt64Slice(file.SelectedNodeIDs)
-	selectedRuleIDsJSON := serializeInt64Slice(file.SelectedCustomRuleIDs)
-	selectedScriptIDsJSON := serializeInt64Slice(file.SelectedOverrideScriptIDs)
 	rawOutput := 0
 	if file.RawOutput {
 		rawOutput = 1
 	}
 
 	return preparedSubscribeFileWrite{
-		file:              file,
-		expireAt:          expireAt,
-		rawOutput:         rawOutput,
-		selectedTagsJSON:  selectedTagsJSON,
-		selectedNodeIDs:   selectedNodeIDsJSON,
-		selectedRuleIDs:   selectedRuleIDsJSON,
-		selectedScriptIDs: selectedScriptIDsJSON,
+		file:             file,
+		expireAt:         expireAt,
+		rawOutput:        rawOutput,
+		selectedTagsJSON: selectedTagsJSON,
+		selectedNodeIDs:  selectedNodeIDsJSON,
 	}, nil
 }
 
@@ -249,10 +235,9 @@ func (r *TrafficRepository) CreateSubscribeFile(ctx context.Context, file Subscr
 			return SubscribeFile{}, fmt.Errorf("generate file short code: %w", err)
 		}
 
-		// Default auto_sync_custom_rules to 1 (enabled) for new subscribe files
 		// template_filename 默认为空，创建时不绑定模板
-		res, err := r.db.ExecContext(ctx, `INSERT INTO subscribe_files (name, description, url, type, filename, file_short_code, custom_short_code, auto_sync_custom_rules, template_filename, selected_tags, selected_node_ids, selected_custom_rule_ids, selected_override_script_ids, expire_at, raw_output, traffic_limit, stats_server_ids, all_nodes) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			prepared.file.Name, prepared.file.Description, prepared.file.URL, prepared.file.Type, prepared.file.Filename, newFileShortCode, prepared.file.CustomShortCode, prepared.file.TemplateFilename, prepared.selectedTagsJSON, prepared.selectedNodeIDs, prepared.selectedRuleIDs, prepared.selectedScriptIDs, prepared.expireAt, prepared.rawOutput, prepared.file.TrafficLimit, prepared.file.StatsServerIDs, prepared.file.AllNodes)
+		res, err := r.db.ExecContext(ctx, `INSERT INTO subscribe_files (name, description, url, type, filename, file_short_code, custom_short_code, template_filename, selected_tags, selected_node_ids, expire_at, raw_output, traffic_limit, all_nodes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			prepared.file.Name, prepared.file.Description, prepared.file.URL, prepared.file.Type, prepared.file.Filename, newFileShortCode, prepared.file.CustomShortCode, prepared.file.TemplateFilename, prepared.selectedTagsJSON, prepared.selectedNodeIDs, prepared.expireAt, prepared.rawOutput, prepared.file.TrafficLimit, prepared.file.AllNodes)
 		if err != nil {
 			if strings.Contains(strings.ToLower(err.Error()), "unique") && strings.Contains(strings.ToLower(err.Error()), "file_short_code") {
 				// File short code collision, retry
@@ -290,12 +275,8 @@ func (r *TrafficRepository) UpdateSubscribeFile(ctx context.Context, file Subscr
 		return SubscribeFile{}, err
 	}
 
-	var autoSyncInt int
-	if prepared.file.AutoSyncCustomRules {
-		autoSyncInt = 1
-	}
-	res, err := r.db.ExecContext(ctx, `UPDATE subscribe_files SET name = ?, description = ?, url = ?, type = ?, filename = ?, auto_sync_custom_rules = ?, template_filename = ?, selected_tags = ?, selected_node_ids = ?, selected_custom_rule_ids = ?, selected_override_script_ids = ?, custom_short_code = ?, expire_at = ?, raw_output = ?, traffic_limit = ?, stats_server_ids = ?, all_nodes = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-		prepared.file.Name, prepared.file.Description, prepared.file.URL, prepared.file.Type, prepared.file.Filename, autoSyncInt, prepared.file.TemplateFilename, prepared.selectedTagsJSON, prepared.selectedNodeIDs, prepared.selectedRuleIDs, prepared.selectedScriptIDs, prepared.file.CustomShortCode, prepared.expireAt, prepared.rawOutput, prepared.file.TrafficLimit, prepared.file.StatsServerIDs, prepared.file.AllNodes, prepared.file.ID)
+	res, err := r.db.ExecContext(ctx, `UPDATE subscribe_files SET name = ?, description = ?, url = ?, type = ?, filename = ?, template_filename = ?, selected_tags = ?, selected_node_ids = ?, custom_short_code = ?, expire_at = ?, raw_output = ?, traffic_limit = ?, all_nodes = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+		prepared.file.Name, prepared.file.Description, prepared.file.URL, prepared.file.Type, prepared.file.Filename, prepared.file.TemplateFilename, prepared.selectedTagsJSON, prepared.selectedNodeIDs, prepared.file.CustomShortCode, prepared.expireAt, prepared.rawOutput, prepared.file.TrafficLimit, prepared.file.AllNodes, prepared.file.ID)
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") {
 			return SubscribeFile{}, ErrSubscribeFileExists
@@ -428,69 +409,4 @@ func (r *TrafficRepository) GetSubscribeFilesWithTemplate(ctx context.Context) (
 	defer rows.Close()
 
 	return scanSubscribeFiles(rows, "iterate subscribe files with template")
-}
-
-// CleanupStatsServerIDs removes invalid server IDs from all subscribe files' stats_server_ids.
-func (r *TrafficRepository) CleanupStatsServerIDs(ctx context.Context, validServerIDs []string) error {
-	if r == nil || r.db == nil {
-		return errors.New("traffic repository not initialized")
-	}
-
-	validSet := make(map[string]struct{}, len(validServerIDs))
-	for _, id := range validServerIDs {
-		validSet[id] = struct{}{}
-	}
-
-	rows, err := r.db.QueryContext(ctx, `SELECT id, stats_server_ids FROM subscribe_files WHERE stats_server_ids != ''`)
-	if err != nil {
-		return fmt.Errorf("query stats_server_ids: %w", err)
-	}
-	defer rows.Close()
-
-	type record struct {
-		id  int64
-		ids string
-	}
-	var records []record
-	for rows.Next() {
-		var rec record
-		if err := rows.Scan(&rec.id, &rec.ids); err != nil {
-			return fmt.Errorf("scan stats_server_ids: %w", err)
-		}
-		records = append(records, rec)
-	}
-
-	for _, rec := range records {
-		parts := strings.Split(rec.ids, ",")
-		var kept []string
-		for _, p := range parts {
-			p = strings.TrimSpace(p)
-			if p == "" {
-				continue
-			}
-			if _, ok := validSet[p]; ok {
-				kept = append(kept, p)
-			}
-		}
-		newVal := strings.Join(kept, ",")
-		if newVal != rec.ids {
-			if _, err := r.db.ExecContext(ctx, `UPDATE subscribe_files SET stats_server_ids = ? WHERE id = ?`, newVal, rec.id); err != nil {
-				return fmt.Errorf("update stats_server_ids for file %d: %w", rec.id, err)
-			}
-		}
-	}
-
-	return nil
-}
-
-// ClearAllStatsServerIDs resets stats_server_ids for all subscribe files.
-func (r *TrafficRepository) ClearAllStatsServerIDs(ctx context.Context) error {
-	if r == nil || r.db == nil {
-		return errors.New("traffic repository not initialized")
-	}
-	_, err := r.db.ExecContext(ctx, `UPDATE subscribe_files SET stats_server_ids = '' WHERE stats_server_ids != ''`)
-	if err != nil {
-		return fmt.Errorf("clear all stats_server_ids: %w", err)
-	}
-	return nil
 }

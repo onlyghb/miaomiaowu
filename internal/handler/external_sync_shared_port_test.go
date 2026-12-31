@@ -48,7 +48,7 @@ func TestExternalSync_SharedPort_CredMatchProtectsOtherUser(t *testing.T) {
 			t.Fatalf("seed B: %v", err)
 		}
 
-		settings := storage.UserSettings{Username: user, MatchRule: matchRule, SyncScope: "saved_only", TemplateVersion: "v3"}
+		settings := storage.UserSettings{Username: user, MatchRule: matchRule, SyncScope: "saved_only"}
 		if err := repo.UpsertUserSettings(ctx, settings); err != nil {
 			t.Fatalf("settings: %v", err)
 		}

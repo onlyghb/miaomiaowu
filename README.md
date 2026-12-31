@@ -186,8 +186,3 @@ go build -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_tailscale" -
 - 问题反馈与功能建议：[GitHub Issues](https://github.com/onlyghb/miaomiaowu/issues)
 - 开源协议：MIT License
 - 免责声明：本程序仅供学习与合法网络管理使用，使用本程序请遵守当地法律法规。
-
-<details>
-<summary>更新日志</summary>
-
-</details>

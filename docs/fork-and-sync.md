@@ -1,6 +1,6 @@
 # 推送自己的定制版本，并持续同步作者更新
 
-推荐在 GitHub **Fork `iluobei/miaomiaowu`**，然后继续使用现有的本地 clone，不需要重新下载。Fork 让 GitHub 识别上游关系，方便比较和同步；普通独立仓库也能用 Git 的 `upstream` 合并，但本项目提供的同步 PR Action 依赖 Fork 关系。
+推荐在 GitHub **Fork `onlyghb/miaomiaowu`**，然后继续使用现有的本地 clone，不需要重新下载。Fork 让 GitHub 识别上游关系，方便比较和同步；普通独立仓库也能用 Git 的 `upstream` 合并，但本项目提供的同步 PR Action 依赖 Fork 关系。
 
 建议让你自己的 `main` 保存定制版本；平时开发可从 `main` 新建功能分支，通过 PR 合并回来。上游更新通过 merge 引入，保留双方历史。[GitHub 官方 Fork 同步说明](https://docs.github.com/en/pull-requests/how-tos/work-with-forks/syncing-a-fork)
 
@@ -92,8 +92,8 @@ git push origin main
 
 ## 4. 镜像构建与上游同步是两件事
 
-已有的 **Docker GHCR** Action 在推送 `main` 后构建并发布你自己的镜像，镜像名由 `${{ github.repository }}` 自动决定，无需修改作者用户名。
+已有的 **Docker GHCR** Action（`.github/workflows/docker-ghcr.yml`）仅在推送 `v*` 标签或手动触发 `workflow_dispatch` 时构建并发布你自己的镜像，镜像名由 `${{ github.repository }}` 自动决定，无需修改作者用户名。
 
-新加的 **Sync upstream** Action 只负责提出同步 PR。你合并 PR 后，对 `main` 的推送才触发自己的镜像发布；随后 VPS 拉取该镜像，或从自己的最新源码重新构建。
+新加的 **Sync upstream** Action 只负责提出同步 PR。你合并 PR 到 `main` 后，不会自动触发 GHCR 镜像构建；如需发布自己的镜像，请推送 `v*` 标签或在 GitHub **Actions → Docker GHCR → Run workflow** 手动触发，随后 VPS 拉取该镜像，或从自己的最新源码重新构建。
 
 **Git 同步代码 → 验证合并 → 构建自己的镜像 → 更新 VPS**，这四步可以分开完成。不要通过应用内“系统更新”更新定制版本，原因见 [部署说明](cloudflare-tunnel.md)。
