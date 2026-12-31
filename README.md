@@ -1,6 +1,10 @@
-# Miaomiaowu (`onlyghb/miaomiaowu`) — sing-box 1.14+ 代理节点与订阅管理平台
+<p align="center">
+  <img src="miaomiaowu/public/images/logo-transparent-1024x1024.png" alt="Panda's House Logo" width="160" />
+</p>
 
-一个轻量级、单二进制、面向 **sing-box 1.14+** 的代理节点与订阅管理平台。内置原生 `sing-box v1.14.12` 核心库进行严格 Schema 校验与订阅组装，搭配现代化的节点工作台、侧滑配置检查器、可视化模板工作室与全局 `Cmd+K` 命令面板。
+# Panda's House (`onlyghb/miaomiaowu`) — sing-box 1.14+ 代理节点与订阅管理平台
+
+**Panda's House** 是一个轻量级、单二进制、面向 **sing-box 1.14+** 的代理节点与订阅管理平台。内置原生 `sing-box v1.14.12` 核心库进行严格 Schema 校验与订阅组装，搭配现代化的节点工作台、侧滑配置检查器、可视化模板工作室与全局 `Cmd+K` 命令面板。
 
 ---
 

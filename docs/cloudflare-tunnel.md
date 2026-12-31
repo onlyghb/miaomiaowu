@@ -1,6 +1,6 @@
-# Docker Compose + Cloudflare Tunnel 零端口暴露部署
+# Panda's House — Docker Compose + Cloudflare Tunnel 零端口暴露部署
 
-此配置通过 Cloudflare Tunnel 暴露 `onlyghb/miaomiaowu`（默认拉取 `ghcr.io/onlyghb/miaomiaowu:latest`，支持通过 `MMW_IMAGE` 覆盖镜像），无需在 VPS 上映射任何入站端口。访问路径为：
+此配置通过 Cloudflare Tunnel 暴露 **Panda's House**（仓库 `onlyghb/miaomiaowu`，默认拉取 `ghcr.io/onlyghb/miaomiaowu:latest`，支持通过 `MMW_IMAGE` 覆盖镜像），无需在 VPS 上映射任何入站端口。访问路径为：
 
 ```text
 浏览器 / sing-box 客户端 → https://mmw.example.com → Cloudflare Tunnel

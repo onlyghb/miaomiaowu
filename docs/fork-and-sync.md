@@ -1,6 +1,6 @@
-# 推送自己的定制版本，并持续同步作者更新
+# Panda's House — 推送自己的定制版本，并持续同步作者更新
 
-推荐在 GitHub **Fork `onlyghb/miaomiaowu`**，然后继续使用现有的本地 clone，不需要重新下载。Fork 让 GitHub 识别上游关系，方便比较和同步；普通独立仓库也能用 Git 的 `upstream` 合并，但本项目提供的同步 PR Action 依赖 Fork 关系。
+推荐在 GitHub **Fork Panda's House 仓库（`onlyghb/miaomiaowu`）**，然后继续使用现有的本地 clone，不需要重新下载。Fork 让 GitHub 识别上游关系，方便比较和同步；普通独立仓库也能用 Git 的 `upstream` 合并，但本项目提供的同步 PR Action 依赖 Fork 关系。
 
 建议让你自己的 `main` 保存定制版本；平时开发可从 `main` 新建功能分支，通过 PR 合并回来。上游更新通过 merge 引入，保留双方历史。[GitHub 官方 Fork 同步说明](https://docs.github.com/en/pull-requests/how-tos/work-with-forks/syncing-a-fork)
 

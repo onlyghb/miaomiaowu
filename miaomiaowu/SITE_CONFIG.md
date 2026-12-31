@@ -1,8 +1,8 @@
-# 站点配置说明
+# Panda's House 站点配置说明
 
 ## 概述
 
-站点配置系统允许你通过修改 `site.json` 文件来动态配置网站的元数据信息无需手动修改 `index.html`。
+Panda's House 站点配置系统允许你通过修改 `site.json` 文件来动态配置网站的元数据信息，无需手动修改 `index.html`。
 
 ## 配置文件
 
@@ -108,19 +108,20 @@ npm run build
 
 ## 注意事项
 
-1. **路径格式**：图片路径建议使用相对路径（如 `/images/logo.png`），这样在部署时更灵活
-2. **URL 格式**：`url` 字段必须是完整的 URL（包含 `https://`）
+1. **路径格式**：图片与图标路径建议使用根相对路径（如 `/images/favicon.ico`、`/images/pwa-512x512.png`），避免在嵌套路由下加载失败
+2. **URL 格式**：`url` 字段支持填写完整 URL（包含 `https://`），或设为 `"auto"`（留空以自适应当前访问地址）
 3. **颜色格式**：`themeColor` 支持 CSS 颜色值（十六进制、RGB、颜色名称等）
 4. **构建时机**：配置只在构建时注入，开发模式（`npm run dev`）不会应用配置
 5. **仅构建**：如果只想构建不注入配置，可以使用 `npm run build:only`
+6. **保留内置标签**：注入脚本会保持 `<link rel="apple-touch-icon" sizes="180x180" href="/images/apple-touch-icon.png" />` 为根相对路径，并完整保留后端运行时替换所需的 `__MMW_*` 占位符
 
 ## 工作原理
 
 1. **构建流程**：`npm run build` 执行时，会先运行 `build:only` 进行标准构建
 2. **配置注入**：构建完成后，自动执行 `scripts/inject-site-config.js` 脚本
-3. **读取配置**：脚本读取 `site.json` 配置文件
-4. **替换内容**：使用正则表达式替换 `index.html` 中的对应内容
-5. **写入文件**：将更新后的内容写回 `index.html`
+3. **读取配置**：脚本读取 `miaomiaowu/site.json` 配置文件
+4. **替换内容**：使用正则表达式替换构建产物 `internal/web/dist/index.html` 中的对应元数据与图标标签
+5. **写入文件**：将更新后的内容写回 `internal/web/dist/index.html`
 
 ## 脚本位置
 
@@ -129,6 +130,8 @@ npm run build
 如需自定义注入逻辑，可以直接修改此脚本。
 
 ## 示例场景
+
+> 以下示例仅展示需要调整的字段，实际使用时请保留 `site.json` 中的其余默认字段（如 `favicon`、`previewImage`、`twitterImage`、`themeColor`）。
 
 ### 场景 1：更换品牌名称
 
