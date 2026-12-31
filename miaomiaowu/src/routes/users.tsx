@@ -1,12 +1,20 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, redirect } from '@tanstack/react-router'
-import { Pencil } from 'lucide-react'
+import { Pencil, Search, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuthStore } from '@/stores/auth-store'
 import { api } from '@/lib/api'
 import { handleServerError } from '@/lib/handle-server-error'
 import { profileQueryFn } from '@/lib/profile'
+import {
+  DEFAULT_USER_FILTERS,
+  type UserRoleFilter,
+  type UserStatusFilter,
+  filterUsers,
+  hasActiveUserFilters,
+} from '@/lib/user-filters'
+import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -185,6 +193,24 @@ function SubscriptionFetchControl({
   )
 }
 
+const ROLE_FILTER_OPTIONS: ReadonlyArray<{
+  value: UserRoleFilter
+  label: string
+}> = [
+  { value: 'all', label: '全部' },
+  { value: 'admin', label: '管理员' },
+  { value: 'user', label: '普通用户' },
+]
+
+const STATUS_FILTER_OPTIONS: ReadonlyArray<{
+  value: UserStatusFilter
+  label: string
+}> = [
+  { value: 'all', label: '全部' },
+  { value: 'active', label: '已启用' },
+  { value: 'disabled', label: '已禁用' },
+]
+
 const generatePassword = (length = 12) => {
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789'
   return Array.from(
@@ -217,6 +243,15 @@ function UsersPage() {
     null
   )
   const [customCodeInput, setCustomCodeInput] = useState('')
+  const [searchQuery, setSearchQuery] = useState(
+    DEFAULT_USER_FILTERS.searchQuery
+  )
+  const [roleFilter, setRoleFilter] = useState<UserRoleFilter>(
+    DEFAULT_USER_FILTERS.roleFilter
+  )
+  const [statusFilter, setStatusFilter] = useState<UserStatusFilter>(
+    DEFAULT_USER_FILTERS.statusFilter
+  )
 
   const {
     data: profile,
@@ -453,6 +488,46 @@ function UsersPage() {
 
   const users = useMemo(() => usersQuery.data?.users ?? [], [usersQuery.data])
 
+  const roleCounts = useMemo(
+    () => ({
+      all: users.length,
+      admin: users.filter((u) => u.role === 'admin').length,
+      user: users.filter((u) => u.role !== 'admin').length,
+    }),
+    [users]
+  )
+
+  const statusCounts = useMemo(
+    () => ({
+      all: users.length,
+      active: users.filter((u) => u.is_active).length,
+      disabled: users.filter((u) => !u.is_active).length,
+    }),
+    [users]
+  )
+
+  const filteredUsers = useMemo(
+    () =>
+      filterUsers(users, {
+        searchQuery,
+        roleFilter,
+        statusFilter,
+      }),
+    [users, searchQuery, roleFilter, statusFilter]
+  )
+
+  const hasActiveFilters = hasActiveUserFilters({
+    searchQuery,
+    roleFilter,
+    statusFilter,
+  })
+
+  const resetFilters = () => {
+    setSearchQuery(DEFAULT_USER_FILTERS.searchQuery)
+    setRoleFilter(DEFAULT_USER_FILTERS.roleFilter)
+    setStatusFilter(DEFAULT_USER_FILTERS.statusFilter)
+  }
+
   if (profileLoading) {
     return (
       <div className='bg-background min-h-svh'>
@@ -539,218 +614,510 @@ function UsersPage() {
                 onRetry={() => void usersQuery.refetch()}
               />
             ) : (
-              <DataTable
-                data={users}
-                getRowKey={(user) => user.username}
-                emptyText='当前没有可显示的用户'
-                columns={
-                  [
-                    {
-                      header: '用户名',
-                      cell: (user) => user.username,
-                      cellClassName: 'font-medium',
-                      width: '160px',
-                    },
-                    {
-                      header: '昵称',
-                      cell: (user) => user.nickname || '—',
-                      width: '160px',
-                    },
-                    {
-                      header: '邮箱',
-                      cell: (user) => user.email || '—',
-                      cellClassName: 'text-muted-foreground',
-                      width: '200px',
-                    },
-                    {
-                      header: '备注',
-                      cell: (user) => (
-                        <div className='flex items-center gap-2'>
-                          <span
-                            className='max-w-[150px] truncate'
-                            title={user.remark}
-                          >
-                            {user.remark || '—'}
-                          </span>
-                          <Button
-                            variant='ghost'
-                            size='icon'
-                            className='h-6 w-6 shrink-0'
-                            onClick={() =>
-                              setRemarkEditState({
-                                username: user.username,
-                                remark: user.remark || '',
-                              })
-                            }
-                          >
-                            <Pencil className='h-3 w-3' />
-                          </Button>
-                        </div>
-                      ),
-                      width: '200px',
-                    },
-                    {
-                      header: '自定义连接',
-                      cell: (user) => {
-                        const code = user.custom_user_short_code || ''
-                        return (
-                          <Popover
-                            open={customCodeEditUser === user.username}
-                            onOpenChange={(open) => {
-                              if (open) {
-                                setCustomCodeEditUser(user.username)
-                                setCustomCodeInput(code)
-                              } else {
-                                setCustomCodeEditUser(null)
-                              }
-                            }}
-                          >
-                            <PopoverTrigger asChild>
+              <div className='space-y-4'>
+                {users.length > 0 ? (
+                  <div className='flex flex-wrap items-center justify-between gap-3'>
+                    <div className='relative min-w-[240px] flex-1 sm:max-w-md'>
+                      <Search className='text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2' />
+                      <Input
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder='搜索用户名、昵称或邮箱...'
+                        aria-label='搜索用户'
+                        className='h-9 pr-8 pl-9 text-sm'
+                      />
+                      {searchQuery ? (
+                        <button
+                          type='button'
+                          aria-label='清除搜索'
+                          onClick={() => setSearchQuery('')}
+                          className='text-muted-foreground hover:text-foreground absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer rounded p-0.5'
+                        >
+                          <X className='size-3.5' />
+                        </button>
+                      ) : null}
+                    </div>
+
+                    <div className='flex flex-wrap items-center gap-3'>
+                      <div
+                        role='group'
+                        aria-label='角色筛选'
+                        className='flex flex-wrap items-center gap-1.5'
+                      >
+                        {ROLE_FILTER_OPTIONS.map((option) => {
+                          const active = roleFilter === option.value
+                          const count = roleCounts[option.value]
+                          return (
+                            <button
+                              key={option.value}
+                              type='button'
+                              aria-pressed={active}
+                              onClick={() => setRoleFilter(option.value)}
+                              className={cn(
+                                'inline-flex cursor-pointer items-center gap-1 rounded-full border px-3 py-1 text-xs font-medium transition-colors',
+                                active
+                                  ? 'border-primary bg-primary text-primary-foreground shadow-xs'
+                                  : 'border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground'
+                              )}
+                            >
+                              <span>{option.label}</span>
+                              {option.value !== 'all' && count > 0 ? (
+                                <span
+                                  className={cn(
+                                    'font-mono text-[11px]',
+                                    active ? 'opacity-90' : 'opacity-70'
+                                  )}
+                                >
+                                  {count}
+                                </span>
+                              ) : null}
+                            </button>
+                          )
+                        })}
+                      </div>
+
+                      <div
+                        role='group'
+                        aria-label='状态筛选'
+                        className='flex flex-wrap items-center gap-1.5'
+                      >
+                        {STATUS_FILTER_OPTIONS.map((option) => {
+                          const active = statusFilter === option.value
+                          const count = statusCounts[option.value]
+                          return (
+                            <button
+                              key={option.value}
+                              type='button'
+                              aria-pressed={active}
+                              onClick={() => setStatusFilter(option.value)}
+                              className={cn(
+                                'inline-flex cursor-pointer items-center gap-1 rounded-full border px-3 py-1 text-xs font-medium transition-colors',
+                                active
+                                  ? 'border-primary bg-primary text-primary-foreground shadow-xs'
+                                  : 'border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground'
+                              )}
+                            >
+                              <span>{option.label}</span>
+                              {option.value !== 'all' && count > 0 ? (
+                                <span
+                                  className={cn(
+                                    'font-mono text-[11px]',
+                                    active ? 'opacity-90' : 'opacity-70'
+                                  )}
+                                >
+                                  {count}
+                                </span>
+                              ) : null}
+                            </button>
+                          )
+                        })}
+                      </div>
+
+                      {hasActiveFilters ? (
+                        <Button
+                          type='button'
+                          variant='ghost'
+                          size='sm'
+                          className='h-7 px-2 text-xs'
+                          onClick={resetFilters}
+                        >
+                          清空筛选
+                        </Button>
+                      ) : null}
+                    </div>
+                  </div>
+                ) : null}
+
+                {users.length > 0 &&
+                filteredUsers.length === 0 &&
+                hasActiveFilters ? (
+                  <Card className='w-full border-dashed shadow-none'>
+                    <CardHeader className='flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between'>
+                      <div className='space-y-1.5'>
+                        <CardTitle className='text-base'>
+                          未找到匹配的用户
+                        </CardTitle>
+                        <CardDescription>
+                          当前筛选条件下没有符合的用户，请尝试更换关键词或重置筛选条件。
+                        </CardDescription>
+                      </div>
+                      <Button
+                        type='button'
+                        variant='outline'
+                        size='sm'
+                        className='w-fit shrink-0'
+                        onClick={resetFilters}
+                      >
+                        重置筛选
+                      </Button>
+                    </CardHeader>
+                  </Card>
+                ) : (
+                  <DataTable
+                    data={filteredUsers}
+                    getRowKey={(user) => user.username}
+                    emptyText='当前没有可显示的用户'
+                    columns={
+                      [
+                        {
+                          header: '用户名',
+                          cell: (user) => user.username,
+                          cellClassName: 'font-medium',
+                          width: '160px',
+                        },
+                        {
+                          header: '昵称',
+                          cell: (user) => user.nickname || '—',
+                          width: '160px',
+                        },
+                        {
+                          header: '邮箱',
+                          cell: (user) => user.email || '—',
+                          cellClassName: 'text-muted-foreground',
+                          width: '200px',
+                        },
+                        {
+                          header: '备注',
+                          cell: (user) => (
+                            <div className='flex items-center gap-2'>
+                              <span
+                                className='max-w-[150px] truncate'
+                                title={user.remark}
+                              >
+                                {user.remark || '—'}
+                              </span>
                               <Button
                                 variant='ghost'
-                                size='sm'
-                                className='h-7 px-2 font-mono text-xs'
+                                size='icon'
+                                className='h-6 w-6 shrink-0'
+                                onClick={() =>
+                                  setRemarkEditState({
+                                    username: user.username,
+                                    remark: user.remark || '',
+                                  })
+                                }
                               >
-                                {code ? (
-                                  <Tooltip>
-                                    <TooltipTrigger asChild>
-                                      <span>
-                                        {code.length > 6
-                                          ? code.slice(0, 6) + '…'
-                                          : code}
-                                      </span>
-                                    </TooltipTrigger>
-                                    {code.length > 6 && (
-                                      <TooltipContent>{code}</TooltipContent>
-                                    )}
-                                  </Tooltip>
-                                ) : (
-                                  <span className='text-muted-foreground'>
-                                    设置
-                                  </span>
-                                )}
+                                <Pencil className='h-3 w-3' />
                               </Button>
-                            </PopoverTrigger>
-                            <PopoverContent className='w-64 p-3' align='start'>
-                              <div className='space-y-2'>
-                                <Label className='text-xs'>
-                                  自定义用户连接
-                                </Label>
-                                <Input
-                                  value={customCodeInput}
-                                  onChange={(e) =>
-                                    setCustomCodeInput(
-                                      e.target.value.replace(
-                                        /[^a-zA-Z0-9]/g,
-                                        ''
-                                      )
-                                    )
+                            </div>
+                          ),
+                          width: '200px',
+                        },
+                        {
+                          header: '自定义连接',
+                          cell: (user) => {
+                            const code = user.custom_user_short_code || ''
+                            return (
+                              <Popover
+                                open={customCodeEditUser === user.username}
+                                onOpenChange={(open) => {
+                                  if (open) {
+                                    setCustomCodeEditUser(user.username)
+                                    setCustomCodeInput(code)
+                                  } else {
+                                    setCustomCodeEditUser(null)
                                   }
-                                  placeholder='仅字母数字，留空清除'
-                                  className='h-8 font-mono text-xs'
-                                />
-                                <div className='flex gap-2'>
+                                }}
+                              >
+                                <PopoverTrigger asChild>
                                   <Button
+                                    variant='ghost'
                                     size='sm'
-                                    className='h-7 flex-1 text-xs'
-                                    disabled={customCodeMutation.isPending}
-                                    onClick={() =>
-                                      customCodeMutation.mutate({
-                                        username: user.username,
-                                        custom_short_code: customCodeInput,
-                                      })
-                                    }
+                                    className='h-7 px-2 font-mono text-xs'
                                   >
-                                    保存
+                                    {code ? (
+                                      <Tooltip>
+                                        <TooltipTrigger asChild>
+                                          <span>
+                                            {code.length > 6
+                                              ? code.slice(0, 6) + '…'
+                                              : code}
+                                          </span>
+                                        </TooltipTrigger>
+                                        {code.length > 6 && (
+                                          <TooltipContent>
+                                            {code}
+                                          </TooltipContent>
+                                        )}
+                                      </Tooltip>
+                                    ) : (
+                                      <span className='text-muted-foreground'>
+                                        设置
+                                      </span>
+                                    )}
                                   </Button>
-                                  {code && (
-                                    <Button
-                                      size='sm'
-                                      variant='outline'
-                                      className='h-7 text-xs'
-                                      disabled={customCodeMutation.isPending}
-                                      onClick={() =>
-                                        customCodeMutation.mutate({
-                                          username: user.username,
-                                          custom_short_code: '',
-                                        })
+                                </PopoverTrigger>
+                                <PopoverContent
+                                  className='w-64 p-3'
+                                  align='start'
+                                >
+                                  <div className='space-y-2'>
+                                    <Label className='text-xs'>
+                                      自定义用户连接
+                                    </Label>
+                                    <Input
+                                      value={customCodeInput}
+                                      onChange={(e) =>
+                                        setCustomCodeInput(
+                                          e.target.value.replace(
+                                            /[^a-zA-Z0-9]/g,
+                                            ''
+                                          )
+                                        )
                                       }
-                                    >
-                                      清除
-                                    </Button>
-                                  )}
-                                </div>
+                                      placeholder='仅字母数字，留空清除'
+                                      className='h-8 font-mono text-xs'
+                                    />
+                                    <div className='flex gap-2'>
+                                      <Button
+                                        size='sm'
+                                        className='h-7 flex-1 text-xs'
+                                        disabled={customCodeMutation.isPending}
+                                        onClick={() =>
+                                          customCodeMutation.mutate({
+                                            username: user.username,
+                                            custom_short_code: customCodeInput,
+                                          })
+                                        }
+                                      >
+                                        保存
+                                      </Button>
+                                      {code && (
+                                        <Button
+                                          size='sm'
+                                          variant='outline'
+                                          className='h-7 text-xs'
+                                          disabled={
+                                            customCodeMutation.isPending
+                                          }
+                                          onClick={() =>
+                                            customCodeMutation.mutate({
+                                              username: user.username,
+                                              custom_short_code: '',
+                                            })
+                                          }
+                                        >
+                                          清除
+                                        </Button>
+                                      )}
+                                    </div>
+                                  </div>
+                                </PopoverContent>
+                              </Popover>
+                            )
+                          },
+                          width: '140px',
+                        },
+                        {
+                          header: '角色',
+                          cell: (user) => {
+                            const isAdminRow = user.role === 'admin'
+                            return (
+                              <span className='text-sm font-medium'>
+                                {isAdminRow ? '管理员' : '普通用户'}
+                              </span>
+                            )
+                          },
+                          headerClassName: 'text-center',
+                          cellClassName: 'text-center',
+                          width: '100px',
+                        },
+                        {
+                          header: '状态',
+                          cell: (user) => {
+                            const isSelf = user.username === profile?.username
+                            const isAdminRow = user.role === 'admin'
+                            return (
+                              <Switch
+                                checked={user.is_active}
+                                disabled={
+                                  statusMutation.isPending ||
+                                  isSelf ||
+                                  isAdminRow
+                                }
+                                onCheckedChange={(checked) =>
+                                  statusMutation.mutate({
+                                    username: user.username,
+                                    is_active: checked,
+                                  })
+                                }
+                              />
+                            )
+                          },
+                          headerClassName: 'text-center',
+                          cellClassName: 'text-center',
+                          width: '100px',
+                        },
+                        {
+                          header: '订阅获取',
+                          cell: (user) => (
+                            <SubscriptionFetchControl
+                              user={user}
+                              pending={subscriptionFetchMutation.isPending}
+                              onChange={(payload) =>
+                                subscriptionFetchMutation.mutate(payload)
+                              }
+                            />
+                          ),
+                          width: '180px',
+                        },
+                        {
+                          header: '操作',
+                          cell: (user) => {
+                            const isAdminRow = user.role === 'admin'
+                            return isAdminRow ? (
+                              <span className='text-muted-foreground text-sm'>
+                                —
+                              </span>
+                            ) : (
+                              <div className='flex items-center justify-end gap-2'>
+                                <Button
+                                  size='sm'
+                                  variant='outline'
+                                  disabled={resetMutation.isPending}
+                                  onClick={() =>
+                                    setResetState({
+                                      username: user.username,
+                                      password: generatePassword(),
+                                    })
+                                  }
+                                >
+                                  重置密码
+                                </Button>
+                                <Button
+                                  size='sm'
+                                  variant='outline'
+                                  onClick={() =>
+                                    setSubscriptionManageState({
+                                      username: user.username,
+                                      selectedIds: null,
+                                    })
+                                  }
+                                >
+                                  管理订阅
+                                </Button>
+                                <Button
+                                  size='sm'
+                                  variant='destructive'
+                                  disabled={deleteMutation.isPending}
+                                  onClick={() =>
+                                    setDeleteUsername(user.username)
+                                  }
+                                >
+                                  删除
+                                </Button>
                               </div>
-                            </PopoverContent>
-                          </Popover>
-                        )
-                      },
-                      width: '140px',
-                    },
-                    {
-                      header: '角色',
-                      cell: (user) => {
+                            )
+                          },
+                          headerClassName: 'text-right',
+                          cellClassName: 'text-right',
+                          width: '360px',
+                        },
+                      ] as DataTableColumn<UserRow>[]
+                    }
+                    mobileCard={{
+                      header: (user) => {
                         const isAdminRow = user.role === 'admin'
                         return (
-                          <span className='text-sm font-medium'>
-                            {isAdminRow ? '管理员' : '普通用户'}
-                          </span>
+                          <div>
+                            <div className='mb-1 flex items-center justify-between'>
+                              <div className='text-sm font-medium'>
+                                {user.username}
+                              </div>
+                              <Badge
+                                variant={isAdminRow ? 'default' : 'secondary'}
+                                className='text-xs'
+                              >
+                                {isAdminRow ? '管理员' : '普通用户'}
+                              </Badge>
+                            </div>
+                            {user.nickname && (
+                              <div className='text-muted-foreground line-clamp-1 text-xs'>
+                                {user.nickname}
+                              </div>
+                            )}
+                          </div>
                         )
                       },
-                      headerClassName: 'text-center',
-                      cellClassName: 'text-center',
-                      width: '100px',
-                    },
-                    {
-                      header: '状态',
-                      cell: (user) => {
-                        const isSelf = user.username === profile?.username
+                      fields: [
+                        {
+                          label: '邮箱',
+                          value: (user) => (
+                            <span className='break-all'>
+                              {user.email || '—'}
+                            </span>
+                          ),
+                        },
+                        {
+                          label: '备注',
+                          value: (user) => (
+                            <div className='flex items-center gap-2'>
+                              <span className='truncate'>
+                                {user.remark || '—'}
+                              </span>
+                              <Button
+                                variant='ghost'
+                                size='icon'
+                                className='h-6 w-6 shrink-0'
+                                onClick={() =>
+                                  setRemarkEditState({
+                                    username: user.username,
+                                    remark: user.remark || '',
+                                  })
+                                }
+                              >
+                                <Pencil className='h-3 w-3' />
+                              </Button>
+                            </div>
+                          ),
+                        },
+                        {
+                          label: '状态',
+                          value: (user) => {
+                            const isSelf = user.username === profile?.username
+                            const isAdminRow = user.role === 'admin'
+                            return (
+                              <div className='flex items-center gap-2'>
+                                <Switch
+                                  checked={user.is_active}
+                                  disabled={
+                                    statusMutation.isPending ||
+                                    isSelf ||
+                                    isAdminRow
+                                  }
+                                  onCheckedChange={(checked) =>
+                                    statusMutation.mutate({
+                                      username: user.username,
+                                      is_active: checked,
+                                    })
+                                  }
+                                />
+                                <span>{user.is_active ? '启用' : '禁用'}</span>
+                              </div>
+                            )
+                          },
+                        },
+                        {
+                          label: '订阅获取',
+                          value: (user) => (
+                            <SubscriptionFetchControl
+                              user={user}
+                              pending={subscriptionFetchMutation.isPending}
+                              onChange={(payload) =>
+                                subscriptionFetchMutation.mutate(payload)
+                              }
+                            />
+                          ),
+                        },
+                      ],
+                      actions: (user) => {
                         const isAdminRow = user.role === 'admin'
-                        return (
-                          <Switch
-                            checked={user.is_active}
-                            disabled={
-                              statusMutation.isPending || isSelf || isAdminRow
-                            }
-                            onCheckedChange={(checked) =>
-                              statusMutation.mutate({
-                                username: user.username,
-                                is_active: checked,
-                              })
-                            }
-                          />
-                        )
-                      },
-                      headerClassName: 'text-center',
-                      cellClassName: 'text-center',
-                      width: '100px',
-                    },
-                    {
-                      header: '订阅获取',
-                      cell: (user) => (
-                        <SubscriptionFetchControl
-                          user={user}
-                          pending={subscriptionFetchMutation.isPending}
-                          onChange={(payload) =>
-                            subscriptionFetchMutation.mutate(payload)
-                          }
-                        />
-                      ),
-                      width: '180px',
-                    },
-                    {
-                      header: '操作',
-                      cell: (user) => {
-                        const isAdminRow = user.role === 'admin'
-                        return isAdminRow ? (
-                          <span className='text-muted-foreground text-sm'>
-                            —
-                          </span>
-                        ) : (
-                          <div className='flex items-center justify-end gap-2'>
+                        return isAdminRow ? null : (
+                          <>
                             <Button
-                              size='sm'
                               variant='outline'
+                              size='sm'
+                              className='flex-1'
                               disabled={resetMutation.isPending}
                               onClick={() =>
                                 setResetState({
@@ -762,8 +1129,9 @@ function UsersPage() {
                               重置密码
                             </Button>
                             <Button
-                              size='sm'
                               variant='outline'
+                              size='sm'
+                              className='flex-1'
                               onClick={() =>
                                 setSubscriptionManageState({
                                   username: user.username,
@@ -774,156 +1142,21 @@ function UsersPage() {
                               管理订阅
                             </Button>
                             <Button
-                              size='sm'
                               variant='destructive'
+                              size='sm'
+                              className='flex-1'
                               disabled={deleteMutation.isPending}
                               onClick={() => setDeleteUsername(user.username)}
                             >
                               删除
                             </Button>
-                          </div>
+                          </>
                         )
                       },
-                      headerClassName: 'text-right',
-                      cellClassName: 'text-right',
-                      width: '360px',
-                    },
-                  ] as DataTableColumn<UserRow>[]
-                }
-                mobileCard={{
-                  header: (user) => {
-                    const isAdminRow = user.role === 'admin'
-                    return (
-                      <div>
-                        <div className='mb-1 flex items-center justify-between'>
-                          <div className='text-sm font-medium'>
-                            {user.username}
-                          </div>
-                          <Badge
-                            variant={isAdminRow ? 'default' : 'secondary'}
-                            className='text-xs'
-                          >
-                            {isAdminRow ? '管理员' : '普通用户'}
-                          </Badge>
-                        </div>
-                        {user.nickname && (
-                          <div className='text-muted-foreground line-clamp-1 text-xs'>
-                            {user.nickname}
-                          </div>
-                        )}
-                      </div>
-                    )
-                  },
-                  fields: [
-                    {
-                      label: '邮箱',
-                      value: (user) => (
-                        <span className='break-all'>{user.email || '—'}</span>
-                      ),
-                    },
-                    {
-                      label: '备注',
-                      value: (user) => (
-                        <div className='flex items-center gap-2'>
-                          <span className='truncate'>{user.remark || '—'}</span>
-                          <Button
-                            variant='ghost'
-                            size='icon'
-                            className='h-6 w-6 shrink-0'
-                            onClick={() =>
-                              setRemarkEditState({
-                                username: user.username,
-                                remark: user.remark || '',
-                              })
-                            }
-                          >
-                            <Pencil className='h-3 w-3' />
-                          </Button>
-                        </div>
-                      ),
-                    },
-                    {
-                      label: '状态',
-                      value: (user) => {
-                        const isSelf = user.username === profile?.username
-                        const isAdminRow = user.role === 'admin'
-                        return (
-                          <div className='flex items-center gap-2'>
-                            <Switch
-                              checked={user.is_active}
-                              disabled={
-                                statusMutation.isPending || isSelf || isAdminRow
-                              }
-                              onCheckedChange={(checked) =>
-                                statusMutation.mutate({
-                                  username: user.username,
-                                  is_active: checked,
-                                })
-                              }
-                            />
-                            <span>{user.is_active ? '启用' : '禁用'}</span>
-                          </div>
-                        )
-                      },
-                    },
-                    {
-                      label: '订阅获取',
-                      value: (user) => (
-                        <SubscriptionFetchControl
-                          user={user}
-                          pending={subscriptionFetchMutation.isPending}
-                          onChange={(payload) =>
-                            subscriptionFetchMutation.mutate(payload)
-                          }
-                        />
-                      ),
-                    },
-                  ],
-                  actions: (user) => {
-                    const isAdminRow = user.role === 'admin'
-                    return isAdminRow ? null : (
-                      <>
-                        <Button
-                          variant='outline'
-                          size='sm'
-                          className='flex-1'
-                          disabled={resetMutation.isPending}
-                          onClick={() =>
-                            setResetState({
-                              username: user.username,
-                              password: generatePassword(),
-                            })
-                          }
-                        >
-                          重置密码
-                        </Button>
-                        <Button
-                          variant='outline'
-                          size='sm'
-                          className='flex-1'
-                          onClick={() =>
-                            setSubscriptionManageState({
-                              username: user.username,
-                              selectedIds: null,
-                            })
-                          }
-                        >
-                          管理订阅
-                        </Button>
-                        <Button
-                          variant='destructive'
-                          size='sm'
-                          className='flex-1'
-                          disabled={deleteMutation.isPending}
-                          onClick={() => setDeleteUsername(user.username)}
-                        >
-                          删除
-                        </Button>
-                      </>
-                    )
-                  },
-                }}
-              />
+                    }}
+                  />
+                )}
+              </div>
             )}
           </CardContent>
         </Card>
