@@ -2,8 +2,11 @@ package web
 
 import (
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"hash"
 	"io/fs"
 	"net/http"
 	"strconv"
@@ -31,7 +34,14 @@ const (
 )
 
 // currentPWAEnabled 系统设置里的 PWA 开关(默认开),受 apprMu 保护。
-var currentPWAEnabled = true
+// currentSWVersion 本次构建的 SW 指纹,在 initialize() 时计算,受 apprMu 保护。
+var (
+	currentPWAEnabled = true
+	currentSWVersion  string
+)
+
+// swUnhashedDirs 列出 public/ 下不经 Vite 内容哈希、但被 sw.js 缓存优先策略接管的目录。
+var swUnhashedDirs = []string{"images", "fonts"}
 
 type manifestIcon struct {
 	Src     string `json:"src"`
@@ -102,12 +112,54 @@ self.addEventListener('activate', function (event) {
 })
 `
 
-// swVersion 本次构建的指纹:取嵌入的 index.html(替换占位符之前的原始字节)的哈希。
-// index.html 引用的是带内容哈希的 chunk,前端一重新构建它就变;只改后端时它不变,
-// 浏览器里的静态缓存也就不必作废。
-func swVersion() string {
-	sum := sha256.Sum256(indexBytes)
+func writeHashField(h hash.Hash, name string, data []byte) {
+	var lenBuf [8]byte
+	binary.BigEndian.PutUint64(lenBuf[:], uint64(len(name)))
+	_, _ = h.Write(lenBuf[:])
+	_, _ = h.Write([]byte(name))
+	binary.BigEndian.PutUint64(lenBuf[:], uint64(len(data)))
+	_, _ = h.Write(lenBuf[:])
+	_, _ = h.Write(data)
+}
+
+// computeSWVersion 计算本次构建的 SW 指纹:合并原始 index.html 以及 staticFS 中
+// images/ 和 fonts/ 下所有嵌入文件的路径与内容,确保未经过 Vite 内容哈希的静态资源更新时
+// 也能触发浏览器 Service Worker 缓存失效。
+func computeSWVersion(fsys fs.FS, index []byte) string {
+	h := sha256.New()
+	writeHashField(h, "index.html", index)
+	if fsys != nil {
+		for _, dir := range swUnhashedDirs {
+			_ = fs.WalkDir(fsys, dir, func(p string, d fs.DirEntry, err error) error {
+				if err != nil {
+					if errors.Is(err, fs.ErrNotExist) {
+						return nil
+					}
+					return err
+				}
+				if d.IsDir() {
+					return nil
+				}
+				data, readErr := fs.ReadFile(fsys, p)
+				if readErr != nil {
+					return readErr
+				}
+				writeHashField(h, p, data)
+				return nil
+			})
+		}
+	}
+	sum := h.Sum(nil)
 	return hex.EncodeToString(sum[:6])
+}
+
+// swVersion 返回本次构建的 SW 指纹(覆盖 index.html 与 images/、fonts/ 下的静态资源)。
+func swVersion() string {
+	initOnce.Do(initialize)
+	apprMu.RLock()
+	version := currentSWVersion
+	apprMu.RUnlock()
+	return version
 }
 
 func serveServiceWorker(w http.ResponseWriter, r *http.Request) {
@@ -117,6 +169,7 @@ func serveServiceWorker(w http.ResponseWriter, r *http.Request) {
 	}
 	apprMu.RLock()
 	enabled := currentPWAEnabled
+	version := currentSWVersion
 	apprMu.RUnlock()
 
 	var body []byte
@@ -128,7 +181,7 @@ func serveServiceWorker(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
-		body = []byte(strings.ReplaceAll(string(raw), swVersionPlaceholder, swVersion()))
+		body = []byte(strings.ReplaceAll(string(raw), swVersionPlaceholder, version))
 	} else {
 		body = []byte(swKillScript)
 	}

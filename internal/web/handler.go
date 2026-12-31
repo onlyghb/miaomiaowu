@@ -87,6 +87,7 @@ func initialize() {
 
 	apprMu.Lock()
 	rebuildServedIndexLocked()
+	currentSWVersion = computeSWVersion(staticFS, indexBytes)
 	apprMu.Unlock()
 }
 
