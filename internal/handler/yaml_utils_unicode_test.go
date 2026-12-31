@@ -1,7 +1,7 @@
 package handler
 
 import (
-	"math/rand"
+	"math/rand/v2"
 	"reflect"
 	"strings"
 	"testing"
@@ -134,11 +134,11 @@ func TestRemoveUnicodeEscapeQuotesInvalidYAMLUntouched(t *testing.T) {
 // 映射的键和值里,连续写回三轮:数据不能变,文本不能越写越长。
 func TestRemoveUnicodeEscapeQuotesRandomRoundTrip(t *testing.T) {
 	pieces := []string{"🔒", "🇭🇰", "国内", "a", "B", "0", " ", `\`, `\.`, `"`, "'", ",", "[", "]", "{", "}", ": ", ":", " #", "#", "-", "- ", "?", "!", "&", "*", "|", ">", "%", "@", `\u4e00`, `\U0001F512`, "\t", "true", "~"}
-	rng := rand.New(rand.NewSource(7))
+	rng := rand.New(rand.NewPCG(7, 0))
 	str := func() string {
 		var b strings.Builder
-		for i, n := 0, 1+rng.Intn(6); i < n; i++ {
-			b.WriteString(pieces[rng.Intn(len(pieces))])
+		for i, n := 0, 1+rng.IntN(6); i < n; i++ {
+			b.WriteString(pieces[rng.IntN(len(pieces))])
 		}
 		return b.String()
 	}
