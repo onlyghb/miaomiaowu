@@ -113,30 +113,6 @@ func (r *TrafficRepository) GetSubscribeFileByID(ctx context.Context, id int64) 
 	return file, nil
 }
 
-// GetSubscribeFileByName retrieves a subscribe file by name.
-func (r *TrafficRepository) GetSubscribeFileByName(ctx context.Context, name string) (SubscribeFile, error) {
-	var file SubscribeFile
-	if r == nil || r.db == nil {
-		return file, errors.New("traffic repository not initialized")
-	}
-
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return file, errors.New("subscribe file name is required")
-	}
-
-	row := r.db.QueryRowContext(ctx, `SELECT `+subscribeFileSelectColumns+` FROM subscribe_files WHERE name = ? LIMIT 1`, name)
-	file, err := scanSubscribeFile(row)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return file, ErrSubscribeFileNotFound
-		}
-		return file, fmt.Errorf("get subscribe file by name: %w", err)
-	}
-
-	return file, nil
-}
-
 // GetSubscribeFileByFilename retrieves a subscribe file by filename.
 func (r *TrafficRepository) GetSubscribeFileByFilename(ctx context.Context, filename string) (SubscribeFile, error) {
 	var file SubscribeFile
@@ -363,50 +339,4 @@ func (r *TrafficRepository) DeleteSubscribeFile(ctx context.Context, id int64) e
 	}
 
 	return nil
-}
-
-// GetSubscribeFilesByTemplate 获取绑定了指定模板的所有订阅文件
-// templateFilename 为模板文件名（如 "templates/my-template.yaml"）
-func (r *TrafficRepository) GetSubscribeFilesByTemplate(ctx context.Context, templateFilename string) ([]SubscribeFile, error) {
-	if r == nil || r.db == nil {
-		return nil, errors.New("traffic repository not initialized")
-	}
-
-	templateFilename = strings.TrimSpace(templateFilename)
-	if templateFilename == "" {
-		return nil, errors.New("template filename is required")
-	}
-
-	const query = `SELECT ` + subscribeFileSelectColumns + `
-		FROM subscribe_files
-		WHERE template_filename = ?
-		ORDER BY sort_order ASC, created_at DESC`
-
-	rows, err := r.db.QueryContext(ctx, query, templateFilename)
-	if err != nil {
-		return nil, fmt.Errorf("get subscribe files by template: %w", err)
-	}
-	defer rows.Close()
-
-	return scanSubscribeFiles(rows, "iterate subscribe files")
-}
-
-// GetSubscribeFilesWithTemplate 获取所有绑定了模板的订阅文件
-func (r *TrafficRepository) GetSubscribeFilesWithTemplate(ctx context.Context) ([]SubscribeFile, error) {
-	if r == nil || r.db == nil {
-		return nil, errors.New("traffic repository not initialized")
-	}
-
-	const query = `SELECT ` + subscribeFileSelectColumns + `
-		FROM subscribe_files
-		WHERE template_filename IS NOT NULL AND template_filename != ''
-		ORDER BY sort_order ASC, created_at DESC`
-
-	rows, err := r.db.QueryContext(ctx, query)
-	if err != nil {
-		return nil, fmt.Errorf("get subscribe files with template: %w", err)
-	}
-	defer rows.Close()
-
-	return scanSubscribeFiles(rows, "iterate subscribe files with template")
 }

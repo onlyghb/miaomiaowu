@@ -9,10 +9,14 @@ import (
 
 func TestParseVLESSURIToCanonicalSingbox(t *testing.T) {
 	const uuid = "11111111-1111-1111-1111-111111111111"
-	node, err := ParseProxyURL("vless://" + uuid + "@example.com:443?security=tls&sni=example.com#pinned")
+	nodes, err := ParseV2raySubscription("vless://" + uuid + "@example.com:443?security=tls&sni=example.com#pinned")
 	if err != nil {
 		t.Fatalf("parse VLESS URI: %v", err)
 	}
+	if len(nodes) != 1 {
+		t.Fatalf("expected 1 VLESS node, got %d: %#v", len(nodes), nodes)
+	}
+	node := nodes[0]
 	if node["type"] != "vless" || node["tag"] != "pinned" || node["server"] != "example.com" || node["server_port"] != float64(443) || node["uuid"] != uuid {
 		t.Fatalf("unexpected canonical sing-box vless node: %#v", node)
 	}

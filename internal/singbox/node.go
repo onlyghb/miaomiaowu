@@ -291,15 +291,6 @@ type ParsedNode struct {
 	ConfigJSON   string
 }
 
-// ParseURI parses a single share URI directly into a canonical sing-box outbound/endpoint map.
-func ParseURI(uri string) (ParsedNode, error) {
-	clashMap, err := proxyparser.Parse(uri)
-	if err != nil {
-		return ParsedNode{}, err
-	}
-	return parsedNodeFromClashMap(clashMap)
-}
-
 // ParseSubscription parses a base64 or plaintext list of share URIs into canonical sing-box nodes.
 func ParseSubscription(content string) ([]ParsedNode, error) {
 	clashMaps, err := proxyparser.ParseSubscription(content)

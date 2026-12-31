@@ -161,7 +161,13 @@ func TestPermanentSubscriptionStartsEmptyAndUsesBoundSingboxTemplate(t *testing.
 	if w.Code != http.StatusCreated {
 		t.Fatalf("create with no nodes: %d %s", w.Code, w.Body.String())
 	}
-	sf, err := repo.GetSubscribeFileByName(ctx, "empty")
+	var response struct {
+		File subscribeFileDTO `json:"file"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	sf, err := repo.GetSubscribeFileByID(ctx, response.File.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

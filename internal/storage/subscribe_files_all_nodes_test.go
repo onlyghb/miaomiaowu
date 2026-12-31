@@ -44,7 +44,6 @@ func TestSubscribeFileAllNodesPersistence(t *testing.T) {
 		get  func() (SubscribeFile, error)
 	}{
 		{"id", func() (SubscribeFile, error) { return repo.GetSubscribeFileByID(ctx, permanent.ID) }},
-		{"name", func() (SubscribeFile, error) { return repo.GetSubscribeFileByName(ctx, permanent.Name) }},
 		{"filename", func() (SubscribeFile, error) { return repo.GetSubscribeFileByFilename(ctx, permanent.Filename) }},
 	}
 	for _, check := range checks {
@@ -55,27 +54,21 @@ func TestSubscribeFileAllNodesPersistence(t *testing.T) {
 			}
 		})
 	}
-	for _, list := range []func() ([]SubscribeFile, error){
-		func() ([]SubscribeFile, error) { return repo.ListSubscribeFiles(ctx) },
-		func() ([]SubscribeFile, error) { return repo.GetSubscribeFilesByTemplate(ctx, "test.yaml") },
-		func() ([]SubscribeFile, error) { return repo.GetSubscribeFilesWithTemplate(ctx) },
-	} {
-		files, err := list()
-		if err != nil {
-			t.Fatal(err)
-		}
-		found := false
-		for _, file := range files {
-			if file.ID == permanent.ID {
-				found = true
-				if !file.AllNodes {
-					t.Fatal("list lost the permanent subscription flag")
-				}
+	files, err := repo.ListSubscribeFiles(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, file := range files {
+		if file.ID == permanent.ID {
+			found = true
+			if !file.AllNodes {
+				t.Fatal("list lost the permanent subscription flag")
 			}
 		}
-		if !found {
-			t.Fatal("list did not return the permanent subscription")
-		}
+	}
+	if !found {
+		t.Fatal("list did not return the permanent subscription")
 	}
 	permanent.Name = "renamed"
 	updated, err := repo.UpdateSubscribeFile(ctx, permanent)
@@ -98,19 +91,12 @@ func TestSubscribeFileReadMethodsHydrationAndNotFound(t *testing.T) {
 	if files, err := repo.ListSubscribeFiles(ctx); err != nil || files != nil {
 		t.Fatalf("ListSubscribeFiles on empty db = (%v, %v), want (nil, nil)", files, err)
 	}
-	if files, err := repo.GetSubscribeFilesWithTemplate(ctx); err != nil || files != nil {
-		t.Fatalf("GetSubscribeFilesWithTemplate on empty db = (%v, %v), want (nil, nil)", files, err)
-	}
-	if files, err := repo.GetSubscribeFilesByTemplate(ctx, "missing.yaml"); err != nil || files != nil {
-		t.Fatalf("GetSubscribeFilesByTemplate on empty db = (%v, %v), want (nil, nil)", files, err)
-	}
 
 	notFoundChecks := []struct {
 		name string
 		get  func() (SubscribeFile, error)
 	}{
 		{"by_id", func() (SubscribeFile, error) { return repo.GetSubscribeFileByID(ctx, 99999) }},
-		{"by_name", func() (SubscribeFile, error) { return repo.GetSubscribeFileByName(ctx, "nonexistent") }},
 		{"by_filename", func() (SubscribeFile, error) { return repo.GetSubscribeFileByFilename(ctx, "nonexistent.yaml") }},
 	}
 	for _, tc := range notFoundChecks {
@@ -209,7 +195,6 @@ func TestSubscribeFileReadMethodsHydrationAndNotFound(t *testing.T) {
 		get  func() (SubscribeFile, error)
 	}{
 		{"by_id", func() (SubscribeFile, error) { return repo.GetSubscribeFileByID(ctx, rich.ID) }},
-		{"by_name", func() (SubscribeFile, error) { return repo.GetSubscribeFileByName(ctx, rich.Name) }},
 		{"by_filename", func() (SubscribeFile, error) { return repo.GetSubscribeFileByFilename(ctx, rich.Filename) }},
 	}
 	for _, tc := range singleLookups {
@@ -234,8 +219,6 @@ func TestSubscribeFileReadMethodsHydrationAndNotFound(t *testing.T) {
 		wantCount int
 	}{
 		{"list_all", func() ([]SubscribeFile, error) { return repo.ListSubscribeFiles(ctx) }, 2},
-		{"by_template", func() ([]SubscribeFile, error) { return repo.GetSubscribeFilesByTemplate(ctx, "templates/base.yaml") }, 1},
-		{"with_template", func() ([]SubscribeFile, error) { return repo.GetSubscribeFilesWithTemplate(ctx) }, 1},
 	}
 	for _, tc := range listChecks {
 		t.Run(tc.name, func(t *testing.T) {
