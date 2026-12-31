@@ -26,6 +26,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
+import { UnsavedChangesAlertDialog } from '@/components/subscription/unsaved-changes-alert-dialog'
 import { SingboxJsonPreview } from './singbox-json-preview'
 import {
   DnsSection,
@@ -86,19 +87,33 @@ export function SingboxTemplateStudioDialog({
   const [validation, setValidation] =
     useState<SingboxTemplateValidationResult | null>(null)
   const [isValidating, setIsValidating] = useState(false)
+  const [baselineFilename, setBaselineFilename] = useState(filename)
+  const [baselineContent, setBaselineContent] = useState(initialContent)
+  const [showUnsavedDialog, setShowUnsavedDialog] = useState(false)
 
   const validateSeqRef = useRef(0)
+  const wasOpenRef = useRef(false)
 
-  // Reset state whenever dialog opens or initialContent changes for a new target
+  // Reset state whenever dialog opens (without resetting on filename edits during create mode)
   useEffect(() => {
-    if (!open) return
-    setRawText(initialContent)
-    const parsed = parseSingboxTemplateDoc(initialContent)
-    setDoc(parsed.doc)
-    setLocalParseError(parsed.error)
-    setEditorMode(parsed.doc ? 'visual' : 'json')
-    setActiveSection('outbounds')
-    setValidation(null)
+    if (!open) {
+      wasOpenRef.current = false
+      setShowUnsavedDialog(false)
+      return
+    }
+    if (!wasOpenRef.current) {
+      wasOpenRef.current = true
+      setBaselineFilename(filename)
+      setBaselineContent(initialContent)
+      setRawText(initialContent)
+      const parsed = parseSingboxTemplateDoc(initialContent)
+      setDoc(parsed.doc)
+      setLocalParseError(parsed.error)
+      setEditorMode(parsed.doc ? 'visual' : 'json')
+      setActiveSection('outbounds')
+      setValidation(null)
+      setShowUnsavedDialog(false)
+    }
   }, [open, initialContent, filename, mode])
 
   // Apply external validation diagnostics returned from a failed save attempt
@@ -184,6 +199,16 @@ export function SingboxTemplateStudioDialog({
     ? Math.max(1, validation?.error_count ?? 1)
     : (validation?.error_count ?? 0)
 
+  const isDirty = rawText !== baselineContent || filename !== baselineFilename
+
+  const handleRequestClose = () => {
+    if (isDirty && !isSaving) {
+      setShowUnsavedDialog(true)
+      return
+    }
+    onOpenChange(false)
+  }
+
   const canSave =
     !isSaving &&
     !localParseError &&
@@ -191,271 +216,299 @@ export function SingboxTemplateStudioDialog({
     (validation === null || validation.valid)
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent
-        showCloseButton={false}
-        className='flex h-[min(90vh,760px)] w-[min(96vw,1200px)] max-w-[1200px] flex-col gap-0 overflow-hidden p-0 sm:max-w-[1200px]'
+    <>
+      <Dialog
+        open={open}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) {
+            handleRequestClose()
+          } else {
+            onOpenChange(true)
+          }
+        }}
       >
-        {/* Top Dialog Header Bar */}
-        <header className='bg-card flex h-16 shrink-0 items-center justify-between gap-3 border-b px-5 sm:px-6'>
-          <div className='flex min-w-0 items-center gap-3'>
-            <div className='bg-primary/15 text-primary flex size-9 shrink-0 items-center justify-center rounded-lg'>
-              <Code2 className='size-5' />
-            </div>
-            <div className='min-w-0'>
-              {mode === 'create' ? (
-                <div className='flex items-center gap-2'>
-                  <DialogTitle className='sr-only'>
-                    新建 sing-box 1.14 模板
-                  </DialogTitle>
-                  <Input
-                    value={filename}
-                    onChange={(e) => onFilenameChange?.(e.target.value)}
-                    placeholder='singbox_v114_custom.json'
-                    className='h-7 w-56 font-mono text-sm font-semibold'
-                  />
-                </div>
-              ) : (
-                <DialogTitle className='truncate text-base font-semibold tracking-tight'>
-                  {filename}
-                </DialogTitle>
-              )}
-              <DialogDescription className='text-muted-foreground text-xs'>
-                编辑模板配置 · sing-box 1.14 架构
-              </DialogDescription>
-            </div>
-          </div>
-
-          <div className='flex shrink-0 items-center gap-2.5'>
-            {/* Header Validation Status Badge */}
-            {isValidating ? (
-              <span className='bg-muted text-muted-foreground hidden items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium sm:inline-flex'>
-                <Loader2 className='size-3.5 animate-spin' />
-                正在校验 1.14 Schema
-              </span>
-            ) : isValid ? (
-              <span className='bg-secondary text-secondary-foreground hidden items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium sm:inline-flex'>
-                <ShieldCheck className='size-3.5 text-teal-600 dark:text-teal-400' />
-                已通过 1.14 校验
-              </span>
-            ) : (
-              <span className='bg-destructive/10 text-destructive border-destructive/30 hidden items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium sm:inline-flex'>
-                <AlertTriangle className='size-3.5' />
-                发现 {totalErrors} 处问题
-              </span>
-            )}
-
-            <Button
-              type='button'
-              size='sm'
-              disabled={!canSave}
-              onClick={() => onSave(filename.trim(), rawText)}
-            >
-              {isSaving ? (
-                <Loader2 className='mr-1.5 size-4 animate-spin' />
-              ) : (
-                <Save className='mr-1.5 size-4' />
-              )}
-              {mode === 'create' ? '创建' : '保存'}
-            </Button>
-            <Button
-              type='button'
-              variant='outline'
-              size='sm'
-              onClick={() => onOpenChange(false)}
-            >
-              关闭
-            </Button>
-          </div>
-        </header>
-
-        {/* Main Two-Column Split Body */}
-        <div className='flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row'>
-          {/* Left Pane (52% width): Visual Template Studio */}
-          <section className='bg-background flex min-h-0 flex-1 flex-col lg:w-[52%] lg:flex-none'>
-            {/* Segmented Mode Switch + Preset Dropdown */}
-            <div className='flex shrink-0 flex-wrap items-center justify-between gap-3 px-5 pt-4 pb-3 sm:px-6'>
-              <div className='bg-muted inline-flex rounded-lg border p-1'>
-                <button
-                  type='button'
-                  disabled={Boolean(localParseError)}
-                  onClick={() => setEditorMode('visual')}
-                  className={`rounded-md px-3 py-1 text-xs font-medium transition-all ${
-                    editorMode === 'visual'
-                      ? 'bg-background text-foreground shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground'
-                  } ${localParseError ? 'cursor-not-allowed opacity-50' : ''}`}
-                >
-                  可视化工作室
-                </button>
-                <button
-                  type='button'
-                  onClick={() => setEditorMode('json')}
-                  className={`rounded-md px-3 py-1 text-xs font-medium transition-all ${
-                    editorMode === 'json'
-                      ? 'bg-background text-foreground shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground'
-                  }`}
-                >
-                  JSON 源码
-                </button>
+        <DialogContent
+          showCloseButton={false}
+          className='flex h-[min(90vh,760px)] w-[min(96vw,1200px)] max-w-[1200px] flex-col gap-0 overflow-hidden p-0 sm:max-w-[1200px]'
+        >
+          {/* Top Dialog Header Bar */}
+          <header className='bg-card flex h-16 shrink-0 items-center justify-between gap-3 border-b px-5 sm:px-6'>
+            <div className='flex min-w-0 items-center gap-3'>
+              <div className='bg-primary/15 text-primary flex size-9 shrink-0 items-center justify-center rounded-lg'>
+                <Code2 className='size-5' />
               </div>
-
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    type='button'
-                    variant='outline'
-                    size='sm'
-                    className='h-8 text-xs'
-                  >
-                    <SlidersHorizontal className='mr-1.5 size-3.5' />
-                    载入 1.14 预设
-                    <ChevronDown className='ml-1 size-3.5 opacity-70' />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align='end' className='w-64'>
-                  <DropdownMenuLabel className='text-xs'>
-                    sing-box v1.14 预设模板
-                  </DropdownMenuLabel>
-                  <DropdownMenuSeparator />
-                  {SINGBOX_V114_PRESETS.map((preset) => (
-                    <DropdownMenuItem
-                      key={preset.id}
-                      onClick={() => handleLoadPreset(preset.doc)}
-                      className='flex flex-col items-start gap-0.5 py-2'
-                    >
-                      <span className='text-xs font-medium'>
-                        {preset.label}
-                      </span>
-                      <span className='text-muted-foreground text-[11px]'>
-                        {preset.description}
-                      </span>
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
-
-            {editorMode === 'visual' && doc ? (
-              <>
-                {/* Five Horizontal Section Tabs */}
-                <nav
-                  aria-label='模板配置分类'
-                  className='flex shrink-0 items-center gap-4 overflow-x-auto border-b px-5 sm:gap-6 sm:px-6'
-                >
-                  {SECTION_TABS.map((tab) => {
-                    const isActive = activeSection === tab.id
-                    const errCount = sectionErrorCounts[tab.id] ?? 0
-                    return (
-                      <button
-                        key={tab.id}
-                        type='button'
-                        onClick={() => setActiveSection(tab.id)}
-                        className={`relative flex shrink-0 items-center gap-1.5 border-b-2 py-2.5 text-xs font-medium transition-colors sm:text-sm ${
-                          isActive
-                            ? 'border-primary text-primary'
-                            : 'text-muted-foreground hover:text-foreground border-transparent'
-                        }`}
-                      >
-                        <span>{tab.label}</span>
-                        {errCount > 0 && (
-                          <span className='bg-destructive text-destructive-foreground inline-flex size-4 items-center justify-center rounded-full text-[10px] font-semibold'>
-                            {errCount}
-                          </span>
-                        )}
-                      </button>
-                    )
-                  })}
-                </nav>
-
-                {/* Scrollable Section Body */}
-                <div className='min-h-0 flex-1 overflow-y-auto p-5 sm:p-6'>
-                  {activeSection === 'outbounds' && (
-                    <OutboundsSection
-                      doc={doc}
-                      onChange={handleDocChange}
-                      onNavigateSection={setActiveSection}
-                    />
+              <div className='min-w-0'>
+                <div className='flex items-center gap-2'>
+                  {mode === 'create' ? (
+                    <>
+                      <DialogTitle className='sr-only'>
+                        新建 sing-box 1.14 模板
+                      </DialogTitle>
+                      <Input
+                        aria-label='模板文件名'
+                        value={filename}
+                        onChange={(e) => onFilenameChange?.(e.target.value)}
+                        placeholder='singbox_v114_custom.json'
+                        className='h-7 w-64 font-mono text-sm font-semibold'
+                      />
+                    </>
+                  ) : (
+                    <DialogTitle className='truncate text-base font-semibold tracking-tight'>
+                      {filename}
+                    </DialogTitle>
                   )}
-                  {activeSection === 'endpoints' && (
-                    <EndpointsSection
-                      doc={doc}
-                      onChange={handleDocChange}
-                      onNavigateSection={setActiveSection}
-                    />
-                  )}
-                  {activeSection === 'route' && (
-                    <RouteSection
-                      doc={doc}
-                      onChange={handleDocChange}
-                      onNavigateSection={setActiveSection}
-                    />
-                  )}
-                  {activeSection === 'dns' && (
-                    <DnsSection
-                      doc={doc}
-                      onChange={handleDocChange}
-                      onNavigateSection={setActiveSection}
-                    />
-                  )}
-                  {activeSection === 'http_clients' && (
-                    <HttpClientsSection
-                      doc={doc}
-                      onChange={handleDocChange}
-                      onNavigateSection={setActiveSection}
-                    />
+                  {isDirty && (
+                    <span className='bg-primary/10 text-primary border-primary/25 inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-[11px] font-medium'>
+                      未保存
+                    </span>
                   )}
                 </div>
-              </>
-            ) : (
-              /* Raw JSON Source Editor */
-              <div className='flex min-h-0 flex-1 flex-col gap-2 border-t p-5 sm:p-6'>
-                <div className='flex items-center justify-between text-xs'>
-                  <span className='text-muted-foreground'>
-                    直接编辑完整
-                    JSON（支持注释与末尾逗号，未知顶层字段将原样保留）
-                  </span>
-                  {doc && (
+                <DialogDescription className='text-muted-foreground text-xs'>
+                  编辑模板配置 · sing-box 1.14 架构
+                </DialogDescription>
+              </div>
+            </div>
+
+            <div className='flex shrink-0 items-center gap-2.5'>
+              {/* Header Validation Status Badge */}
+              {isValidating ? (
+                <span className='bg-muted text-muted-foreground hidden items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium sm:inline-flex'>
+                  <Loader2 className='size-3.5 animate-spin' />
+                  正在校验 1.14 Schema
+                </span>
+              ) : isValid ? (
+                <span className='bg-secondary text-secondary-foreground hidden items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium sm:inline-flex'>
+                  <ShieldCheck className='size-3.5 text-teal-600 dark:text-teal-400' />
+                  已通过 1.14 校验
+                </span>
+              ) : (
+                <span className='bg-destructive/10 text-destructive border-destructive/30 hidden items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium sm:inline-flex'>
+                  <AlertTriangle className='size-3.5' />
+                  发现 {totalErrors} 处问题
+                </span>
+              )}
+
+              <Button
+                type='button'
+                size='sm'
+                disabled={!canSave}
+                onClick={() => onSave(filename.trim(), rawText)}
+              >
+                {isSaving ? (
+                  <Loader2 className='mr-1.5 size-4 animate-spin' />
+                ) : (
+                  <Save className='mr-1.5 size-4' />
+                )}
+                {mode === 'create' ? '创建' : '保存'}
+              </Button>
+              <Button
+                type='button'
+                variant='outline'
+                size='sm'
+                onClick={handleRequestClose}
+              >
+                关闭
+              </Button>
+            </div>
+          </header>
+
+          {/* Main Two-Column Split Body */}
+          <div className='flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row'>
+            {/* Left Pane (52% width): Visual Template Studio */}
+            <section className='bg-background flex min-h-0 flex-1 flex-col lg:w-[52%] lg:flex-none'>
+              {/* Segmented Mode Switch + Preset Dropdown */}
+              <div className='flex shrink-0 flex-wrap items-center justify-between gap-3 px-5 pt-4 pb-3 sm:px-6'>
+                <div className='bg-muted inline-flex rounded-lg border p-1'>
+                  <button
+                    type='button'
+                    disabled={Boolean(localParseError)}
+                    onClick={() => setEditorMode('visual')}
+                    className={`rounded-md px-3 py-1 text-xs font-medium transition-all ${
+                      editorMode === 'visual'
+                        ? 'bg-background text-foreground shadow-xs'
+                        : 'text-muted-foreground hover:text-foreground'
+                    } ${localParseError ? 'cursor-not-allowed opacity-50' : ''}`}
+                  >
+                    可视化工作室
+                  </button>
+                  <button
+                    type='button'
+                    onClick={() => setEditorMode('json')}
+                    className={`rounded-md px-3 py-1 text-xs font-medium transition-all ${
+                      editorMode === 'json'
+                        ? 'bg-background text-foreground shadow-xs'
+                        : 'text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    JSON 源码
+                  </button>
+                </div>
+
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
                     <Button
                       type='button'
-                      variant='ghost'
+                      variant='outline'
                       size='sm'
-                      className='h-7 px-2 text-xs'
-                      onClick={() =>
-                        setRawText(serializeSingboxTemplateDoc(doc))
-                      }
+                      className='h-8 text-xs'
                     >
-                      格式化
+                      <SlidersHorizontal className='mr-1.5 size-3.5' />
+                      载入 1.14 预设
+                      <ChevronDown className='ml-1 size-3.5 opacity-70' />
                     </Button>
-                  )}
-                </div>
-                <Textarea
-                  value={rawText}
-                  onChange={(e) => handleRawTextChange(e.target.value)}
-                  className='min-h-0 flex-1 resize-none font-mono text-xs leading-relaxed'
-                  spellCheck={false}
-                />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align='end' className='w-64'>
+                    <DropdownMenuLabel className='text-xs'>
+                      sing-box v1.14 预设模板
+                    </DropdownMenuLabel>
+                    <DropdownMenuSeparator />
+                    {SINGBOX_V114_PRESETS.map((preset) => (
+                      <DropdownMenuItem
+                        key={preset.id}
+                        onClick={() => handleLoadPreset(preset.doc)}
+                        className='flex flex-col items-start gap-0.5 py-2'
+                      >
+                        <span className='text-xs font-medium'>
+                          {preset.label}
+                        </span>
+                        <span className='text-muted-foreground text-[11px]'>
+                          {preset.description}
+                        </span>
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </div>
-            )}
-          </section>
 
-          {/* Right Pane (48% width): Live Schema-Validated JSON Preview */}
-          <SingboxJsonPreview
-            jsonText={rawText}
-            validation={validation}
-            isValidating={isValidating}
-            localParseError={localParseError}
-            onRevalidate={() => void runBackendValidation(rawText)}
-            onSelectSection={(section) => {
-              if (!localParseError && doc) {
-                setEditorMode('visual')
-                setActiveSection(section)
-              }
-            }}
-          />
-        </div>
-      </DialogContent>
-    </Dialog>
+              {editorMode === 'visual' && doc ? (
+                <>
+                  {/* Five Horizontal Section Tabs */}
+                  <nav
+                    aria-label='模板配置分类'
+                    className='flex shrink-0 items-center gap-4 overflow-x-auto border-b px-5 sm:gap-6 sm:px-6'
+                  >
+                    {SECTION_TABS.map((tab) => {
+                      const isActive = activeSection === tab.id
+                      const errCount = sectionErrorCounts[tab.id] ?? 0
+                      return (
+                        <button
+                          key={tab.id}
+                          type='button'
+                          onClick={() => setActiveSection(tab.id)}
+                          className={`relative flex shrink-0 items-center gap-1.5 border-b-2 py-2.5 text-xs font-medium transition-colors sm:text-sm ${
+                            isActive
+                              ? 'border-primary text-primary'
+                              : 'text-muted-foreground hover:text-foreground border-transparent'
+                          }`}
+                        >
+                          <span>{tab.label}</span>
+                          {errCount > 0 && (
+                            <span className='bg-destructive text-destructive-foreground inline-flex size-4 items-center justify-center rounded-full text-[10px] font-semibold'>
+                              {errCount}
+                            </span>
+                          )}
+                        </button>
+                      )
+                    })}
+                  </nav>
+
+                  {/* Scrollable Section Body */}
+                  <div className='min-h-0 flex-1 overflow-y-auto p-5 sm:p-6'>
+                    {activeSection === 'outbounds' && (
+                      <OutboundsSection
+                        doc={doc}
+                        onChange={handleDocChange}
+                        onNavigateSection={setActiveSection}
+                      />
+                    )}
+                    {activeSection === 'endpoints' && (
+                      <EndpointsSection
+                        doc={doc}
+                        onChange={handleDocChange}
+                        onNavigateSection={setActiveSection}
+                      />
+                    )}
+                    {activeSection === 'route' && (
+                      <RouteSection
+                        doc={doc}
+                        onChange={handleDocChange}
+                        onNavigateSection={setActiveSection}
+                      />
+                    )}
+                    {activeSection === 'dns' && (
+                      <DnsSection
+                        doc={doc}
+                        onChange={handleDocChange}
+                        onNavigateSection={setActiveSection}
+                      />
+                    )}
+                    {activeSection === 'http_clients' && (
+                      <HttpClientsSection
+                        doc={doc}
+                        onChange={handleDocChange}
+                        onNavigateSection={setActiveSection}
+                      />
+                    )}
+                  </div>
+                </>
+              ) : (
+                /* Raw JSON Source Editor */
+                <div className='flex min-h-0 flex-1 flex-col gap-2 border-t p-5 sm:p-6'>
+                  <div className='flex items-center justify-between text-xs'>
+                    <span className='text-muted-foreground'>
+                      直接编辑完整
+                      JSON（支持注释与末尾逗号，未知顶层字段将原样保留）
+                    </span>
+                    {doc && (
+                      <Button
+                        type='button'
+                        variant='ghost'
+                        size='sm'
+                        className='h-7 px-2 text-xs'
+                        onClick={() =>
+                          setRawText(serializeSingboxTemplateDoc(doc))
+                        }
+                      >
+                        格式化
+                      </Button>
+                    )}
+                  </div>
+                  <Textarea
+                    value={rawText}
+                    onChange={(e) => handleRawTextChange(e.target.value)}
+                    className='min-h-0 flex-1 resize-none font-mono text-xs leading-relaxed'
+                    spellCheck={false}
+                  />
+                </div>
+              )}
+            </section>
+
+            {/* Right Pane (48% width): Live Schema-Validated JSON Preview */}
+            <SingboxJsonPreview
+              jsonText={rawText}
+              validation={validation}
+              isValidating={isValidating}
+              localParseError={localParseError}
+              onRevalidate={() => void runBackendValidation(rawText)}
+              onSelectSection={(section) => {
+                if (!localParseError && doc) {
+                  setEditorMode('visual')
+                  setActiveSection(section)
+                }
+              }}
+            />
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <UnsavedChangesAlertDialog
+        open={showUnsavedDialog}
+        onCancel={() => setShowUnsavedDialog(false)}
+        onDiscard={() => {
+          setShowUnsavedDialog(false)
+          onOpenChange(false)
+        }}
+      />
+    </>
   )
 }

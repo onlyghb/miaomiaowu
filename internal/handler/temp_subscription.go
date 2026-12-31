@@ -296,7 +296,7 @@ func (h *TempSubscriptionAccessHandler) serveSingboxJSON(w http.ResponseWriter, 
 
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
-	w.Write(sbConfig)
+	_, _ = w.Write(sbConfig)
 }
 
 func (h *TempSubscriptionAccessHandler) serveClashYAML(w http.ResponseWriter, sub *TempSubscription) {

@@ -10,6 +10,7 @@ import {
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -32,6 +33,7 @@ import {
   type SingboxRouteRule,
   type SingboxRuleSet,
   type SingboxTemplateDoc,
+  type SingboxWireGuardPeer,
   type StudioSection,
   toStringArray,
 } from './singbox-template-types'
@@ -610,6 +612,118 @@ export function EndpointsSection({ doc, onChange }: SectionProps) {
     })
   }
 
+  const updateEndpointOptionalString = (
+    idx: number,
+    key: keyof SingboxEndpoint,
+    value: string
+  ) => {
+    updateEndpoint(idx, (cur) => {
+      const next: SingboxEndpoint = { ...cur }
+      if (value === '') {
+        delete next[key]
+      } else {
+        next[key] = value
+      }
+      return next
+    })
+  }
+
+  const updateEndpointOptionalInt = (
+    idx: number,
+    key: keyof SingboxEndpoint,
+    raw: string
+  ) => {
+    updateEndpoint(idx, (cur) => {
+      const next: SingboxEndpoint = { ...cur }
+      const trimmed = raw.trim()
+      if (!trimmed) {
+        delete next[key]
+      } else {
+        const parsed = Number.parseInt(trimmed, 10)
+        if (!Number.isNaN(parsed)) {
+          next[key] = parsed
+        }
+      }
+      return next
+    })
+  }
+
+  const updateEndpointOptionalBool = (
+    idx: number,
+    key: keyof SingboxEndpoint,
+    checked: boolean
+  ) => {
+    updateEndpoint(idx, (cur) => {
+      const next: SingboxEndpoint = { ...cur }
+      if (checked) {
+        next[key] = true
+      } else {
+        delete next[key]
+      }
+      return next
+    })
+  }
+
+  const updatePeer = (
+    epIdx: number,
+    peerIdx: number,
+    updater: (peer: SingboxWireGuardPeer) => SingboxWireGuardPeer
+  ) => {
+    updateEndpoint(epIdx, (cur) => {
+      const peers = Array.isArray(cur.peers) ? [...cur.peers] : []
+      peers[peerIdx] = updater(peers[peerIdx] ?? {})
+      return { ...cur, peers }
+    })
+  }
+
+  const addPeer = (epIdx: number) => {
+    updateEndpoint(epIdx, (cur) => {
+      const peers = Array.isArray(cur.peers) ? [...cur.peers] : []
+      peers.push({
+        address: '',
+        port: 51820,
+        public_key: '',
+        allowed_ips: ['0.0.0.0/0', '::/0'],
+      })
+      return { ...cur, peers }
+    })
+  }
+
+  const removePeer = (epIdx: number, peerIdx: number) => {
+    updateEndpoint(epIdx, (cur) => {
+      const peers = (Array.isArray(cur.peers) ? cur.peers : []).filter(
+        (_, i) => i !== peerIdx
+      )
+      return { ...cur, peers }
+    })
+  }
+
+  const switchEndpointType = (idx: number, nextType: string) => {
+    updateEndpoint(idx, (cur) => {
+      if (cur.type === nextType) return cur
+      const next: SingboxEndpoint = { ...cur, type: nextType }
+      if (nextType === 'tailscale') {
+        delete next.address
+        delete next.private_key
+        delete next.listen_port
+        delete next.mtu
+        delete next.peers
+      } else if (nextType === 'wireguard') {
+        delete next.auth_key
+        delete next.control_url
+        delete next.hostname
+        delete next.state_directory
+        delete next.ephemeral
+        delete next.exit_node
+        delete next.exit_node_allow_lan_access
+        if (!next.address) {
+          next.address = ['10.0.0.2/32']
+        }
+      }
+      return next
+    })
+  }
+
   const addEndpoint = () => {
     onChange((prev) => {
       const list = Array.isArray(prev.endpoints) ? [...prev.endpoints] : []
@@ -618,6 +732,14 @@ export function EndpointsSection({ doc, onChange }: SectionProps) {
         tag: `wg-ep-${list.length + 1}`,
         address: ['10.0.0.2/32'],
         private_key: '',
+        peers: [
+          {
+            address: '',
+            port: 51820,
+            public_key: '',
+            allowed_ips: ['0.0.0.0/0', '::/0'],
+          },
+        ],
       })
       return { ...prev, endpoints: list }
     })
@@ -632,97 +754,438 @@ export function EndpointsSection({ doc, onChange }: SectionProps) {
           节点会自动写入 <code className='font-mono'>endpoints</code>。
         </div>
       ) : (
-        endpoints.map((ep, idx) => (
-          <div
-            key={`${ep.tag}-${idx}`}
-            className='bg-card space-y-3 rounded-xl border p-4 shadow-xs'
-          >
-            <div className='flex items-center justify-between gap-2'>
-              <div className='flex items-center gap-2'>
-                <Input
-                  value={ep.tag ?? ''}
-                  onChange={(e) =>
-                    updateEndpoint(idx, (cur) => ({
-                      ...cur,
-                      tag: e.target.value,
+        endpoints.map((ep, idx) => {
+          const peers = Array.isArray(ep.peers) ? ep.peers : []
+          return (
+            <div
+              key={`${ep.tag}-${idx}`}
+              className='bg-card space-y-3.5 rounded-xl border p-4 shadow-xs'
+            >
+              <div className='flex items-center justify-between gap-2'>
+                <div className='flex items-center gap-2'>
+                  <Input
+                    aria-label='端点标签'
+                    value={ep.tag ?? ''}
+                    onChange={(e) =>
+                      updateEndpoint(idx, (cur) => ({
+                        ...cur,
+                        tag: e.target.value,
+                      }))
+                    }
+                    className='h-8 w-44 font-mono text-xs'
+                    placeholder='endpoint tag'
+                  />
+                  <Select
+                    value={ep.type || 'wireguard'}
+                    onValueChange={(val) => switchEndpointType(idx, val)}
+                  >
+                    <SelectTrigger
+                      aria-label='端点类型'
+                      className='h-8 w-32 font-mono text-xs'
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value='wireguard'>wireguard</SelectItem>
+                      <SelectItem value='tailscale'>tailscale</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <Button
+                  type='button'
+                  variant='ghost'
+                  size='icon'
+                  aria-label='删除端点'
+                  className='text-muted-foreground hover:text-destructive size-7'
+                  onClick={() =>
+                    onChange((prev) => ({
+                      ...prev,
+                      endpoints: (prev.endpoints ?? []).filter(
+                        (_, i) => i !== idx
+                      ),
                     }))
                   }
-                  className='h-8 w-44 font-mono text-xs'
-                  placeholder='endpoint tag'
-                />
-                <Select
-                  value={ep.type || 'wireguard'}
-                  onValueChange={(val) =>
-                    updateEndpoint(idx, (cur) => ({ ...cur, type: val }))
-                  }
                 >
-                  <SelectTrigger className='h-8 w-32 font-mono text-xs'>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value='wireguard'>wireguard</SelectItem>
-                    <SelectItem value='tailscale'>tailscale</SelectItem>
-                  </SelectContent>
-                </Select>
+                  <Trash2 className='size-4' />
+                </Button>
               </div>
-              <Button
-                type='button'
-                variant='ghost'
-                size='icon'
-                className='text-muted-foreground hover:text-destructive size-7'
-                onClick={() =>
-                  onChange((prev) => ({
-                    ...prev,
-                    endpoints: (prev.endpoints ?? []).filter(
-                      (_, i) => i !== idx
-                    ),
-                  }))
-                }
-              >
-                <Trash2 className='size-4' />
-              </Button>
+
+              {ep.type === 'wireguard' && (
+                <div className='space-y-3'>
+                  <div className='grid grid-cols-1 gap-2.5 sm:grid-cols-2'>
+                    <div>
+                      <Label className='text-muted-foreground mb-1 block text-[11px]'>
+                        本地地址 (address，逗号分隔)
+                      </Label>
+                      <Input
+                        value={toStringArray(ep.address).join(', ')}
+                        onChange={(e) =>
+                          updateEndpoint(idx, (cur) => ({
+                            ...cur,
+                            address: e.target.value
+                              .split(',')
+                              .map((s) => s.trim())
+                              .filter(Boolean),
+                          }))
+                        }
+                        className='h-8 font-mono text-xs'
+                        placeholder='10.0.0.2/32'
+                      />
+                    </div>
+                    <div>
+                      <Label className='text-muted-foreground mb-1 block text-[11px]'>
+                        私钥 (private_key)
+                      </Label>
+                      <Input
+                        value={ep.private_key ?? ''}
+                        onChange={(e) =>
+                          updateEndpoint(idx, (cur) => ({
+                            ...cur,
+                            private_key: e.target.value,
+                          }))
+                        }
+                        className='h-8 font-mono text-xs'
+                        placeholder='Base64 WireGuard private key'
+                      />
+                    </div>
+                    <div>
+                      <Label className='text-muted-foreground mb-1 block text-[11px]'>
+                        MTU
+                      </Label>
+                      <Input
+                        type='number'
+                        value={ep.mtu ?? ''}
+                        onChange={(e) =>
+                          updateEndpointOptionalInt(idx, 'mtu', e.target.value)
+                        }
+                        className='h-8 font-mono text-xs'
+                        placeholder='1408 (可选)'
+                      />
+                    </div>
+                    <div>
+                      <Label className='text-muted-foreground mb-1 block text-[11px]'>
+                        监听端口 (listen_port)
+                      </Label>
+                      <Input
+                        type='number'
+                        value={ep.listen_port ?? ''}
+                        onChange={(e) =>
+                          updateEndpointOptionalInt(
+                            idx,
+                            'listen_port',
+                            e.target.value
+                          )
+                        }
+                        className='h-8 font-mono text-xs'
+                        placeholder='可选'
+                      />
+                    </div>
+                  </div>
+
+                  {/* WireGuard Peers Multi-Peer List Editor */}
+                  <div className='space-y-2 pt-1'>
+                    <div className='flex items-center justify-between'>
+                      <span className='text-muted-foreground text-[11px] font-semibold tracking-wide uppercase'>
+                        Peers ({peers.length})
+                      </span>
+                    </div>
+
+                    {peers.map((peer, peerIdx) => (
+                      <div
+                        key={`peer-${peerIdx}`}
+                        className='bg-muted/30 space-y-2.5 rounded-lg border p-3'
+                      >
+                        <div className='flex items-center justify-between'>
+                          <span className='text-muted-foreground font-mono text-[11px] font-medium'>
+                            Peer #{peerIdx + 1}
+                          </span>
+                          <Button
+                            type='button'
+                            variant='ghost'
+                            size='icon'
+                            aria-label={`删除 Peer ${peerIdx + 1}`}
+                            className='text-muted-foreground hover:text-destructive size-6'
+                            onClick={() => removePeer(idx, peerIdx)}
+                          >
+                            <Trash2 className='size-3.5' />
+                          </Button>
+                        </div>
+
+                        <div className='grid grid-cols-1 gap-2.5 sm:grid-cols-3'>
+                          <div className='sm:col-span-2'>
+                            <Label className='text-muted-foreground mb-1 block text-[11px]'>
+                              服务器地址 (address)
+                            </Label>
+                            <Input
+                              value={peer.address ?? ''}
+                              onChange={(e) =>
+                                updatePeer(idx, peerIdx, (cur) => ({
+                                  ...cur,
+                                  address: e.target.value,
+                                }))
+                              }
+                              className='h-8 font-mono text-xs'
+                              placeholder='wg.example.com'
+                            />
+                          </div>
+                          <div>
+                            <Label className='text-muted-foreground mb-1 block text-[11px]'>
+                              端口 (port)
+                            </Label>
+                            <Input
+                              type='number'
+                              value={peer.port ?? ''}
+                              onChange={(e) =>
+                                updatePeer(idx, peerIdx, (cur) => {
+                                  const next: SingboxWireGuardPeer = { ...cur }
+                                  const trimmed = e.target.value.trim()
+                                  if (!trimmed) {
+                                    delete next.port
+                                  } else {
+                                    const parsed = Number.parseInt(trimmed, 10)
+                                    if (!Number.isNaN(parsed)) {
+                                      next.port = parsed
+                                    }
+                                  }
+                                  return next
+                                })
+                              }
+                              className='h-8 font-mono text-xs'
+                              placeholder='51820'
+                            />
+                          </div>
+                        </div>
+
+                        <div className='grid grid-cols-1 gap-2.5 sm:grid-cols-2'>
+                          <div>
+                            <Label className='text-muted-foreground mb-1 block text-[11px]'>
+                              公钥 (public_key)
+                            </Label>
+                            <Input
+                              value={peer.public_key ?? ''}
+                              onChange={(e) =>
+                                updatePeer(idx, peerIdx, (cur) => ({
+                                  ...cur,
+                                  public_key: e.target.value,
+                                }))
+                              }
+                              className='h-8 font-mono text-xs'
+                              placeholder='Base64 公钥'
+                            />
+                          </div>
+                          <div>
+                            <Label className='text-muted-foreground mb-1 block text-[11px]'>
+                              预共享密钥 (pre_shared_key)
+                            </Label>
+                            <Input
+                              value={peer.pre_shared_key ?? ''}
+                              onChange={(e) =>
+                                updatePeer(idx, peerIdx, (cur) => {
+                                  const next: SingboxWireGuardPeer = { ...cur }
+                                  if (e.target.value === '') {
+                                    delete next.pre_shared_key
+                                  } else {
+                                    next.pre_shared_key = e.target.value
+                                  }
+                                  return next
+                                })
+                              }
+                              className='h-8 font-mono text-xs'
+                              placeholder='可选'
+                            />
+                          </div>
+                        </div>
+
+                        <div className='grid grid-cols-1 gap-2.5 sm:grid-cols-3'>
+                          <div className='sm:col-span-2'>
+                            <Label className='text-muted-foreground mb-1 block text-[11px]'>
+                              允许网段 (allowed_ips，逗号分隔)
+                            </Label>
+                            <Input
+                              value={toStringArray(peer.allowed_ips).join(', ')}
+                              onChange={(e) =>
+                                updatePeer(idx, peerIdx, (cur) => ({
+                                  ...cur,
+                                  allowed_ips: e.target.value
+                                    .split(',')
+                                    .map((s) => s.trim())
+                                    .filter(Boolean),
+                                }))
+                              }
+                              className='h-8 font-mono text-xs'
+                              placeholder='0.0.0.0/0, ::/0'
+                            />
+                          </div>
+                          <div>
+                            <Label className='text-muted-foreground mb-1 block text-[11px]'>
+                              保活间隔 (秒)
+                            </Label>
+                            <Input
+                              type='number'
+                              value={peer.persistent_keepalive_interval ?? ''}
+                              onChange={(e) =>
+                                updatePeer(idx, peerIdx, (cur) => {
+                                  const next: SingboxWireGuardPeer = { ...cur }
+                                  const trimmed = e.target.value.trim()
+                                  if (!trimmed) {
+                                    delete next.persistent_keepalive_interval
+                                  } else {
+                                    const parsed = Number.parseInt(trimmed, 10)
+                                    if (!Number.isNaN(parsed) && parsed > 0) {
+                                      next.persistent_keepalive_interval =
+                                        parsed
+                                    } else if (parsed <= 0) {
+                                      delete next.persistent_keepalive_interval
+                                    }
+                                  }
+                                  return next
+                                })
+                              }
+                              className='h-8 font-mono text-xs'
+                              placeholder='可选'
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+
+                    <Button
+                      type='button'
+                      variant='outline'
+                      size='sm'
+                      className='w-full border-dashed text-xs'
+                      onClick={() => addPeer(idx)}
+                    >
+                      <Plus className='mr-1.5 size-3.5' />
+                      添加 Peer
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {ep.type === 'tailscale' && (
+                <div className='space-y-3'>
+                  <div className='grid grid-cols-1 gap-2.5 sm:grid-cols-2'>
+                    <div>
+                      <Label className='text-muted-foreground mb-1 block text-[11px]'>
+                        Auth Key (auth_key)
+                      </Label>
+                      <Input
+                        value={ep.auth_key ?? ''}
+                        onChange={(e) =>
+                          updateEndpointOptionalString(
+                            idx,
+                            'auth_key',
+                            e.target.value
+                          )
+                        }
+                        className='h-8 font-mono text-xs'
+                        placeholder='tskey-auth-...'
+                      />
+                    </div>
+                    <div>
+                      <Label className='text-muted-foreground mb-1 block text-[11px]'>
+                        Hostname (hostname)
+                      </Label>
+                      <Input
+                        value={ep.hostname ?? ''}
+                        onChange={(e) =>
+                          updateEndpointOptionalString(
+                            idx,
+                            'hostname',
+                            e.target.value
+                          )
+                        }
+                        className='h-8 font-mono text-xs'
+                        placeholder='mmw-edge'
+                      />
+                    </div>
+                    <div>
+                      <Label className='text-muted-foreground mb-1 block text-[11px]'>
+                        Control URL (control_url)
+                      </Label>
+                      <Input
+                        value={ep.control_url ?? ''}
+                        onChange={(e) =>
+                          updateEndpointOptionalString(
+                            idx,
+                            'control_url',
+                            e.target.value
+                          )
+                        }
+                        className='h-8 font-mono text-xs'
+                        placeholder='https://controlplane.tailscale.com'
+                      />
+                    </div>
+                    <div>
+                      <Label className='text-muted-foreground mb-1 block text-[11px]'>
+                        Exit Node (exit_node)
+                      </Label>
+                      <Input
+                        value={ep.exit_node ?? ''}
+                        onChange={(e) =>
+                          updateEndpointOptionalString(
+                            idx,
+                            'exit_node',
+                            e.target.value
+                          )
+                        }
+                        className='h-8 font-mono text-xs'
+                        placeholder='100.64.0.1'
+                      />
+                    </div>
+                    <div className='sm:col-span-2'>
+                      <Label className='text-muted-foreground mb-1 block text-[11px]'>
+                        State Directory (state_directory)
+                      </Label>
+                      <Input
+                        value={ep.state_directory ?? ''}
+                        onChange={(e) =>
+                          updateEndpointOptionalString(
+                            idx,
+                            'state_directory',
+                            e.target.value
+                          )
+                        }
+                        className='h-8 font-mono text-xs'
+                        placeholder='可选，例如 /var/lib/tailscale'
+                      />
+                    </div>
+                  </div>
+
+                  <div className='flex flex-wrap items-center gap-5 pt-1'>
+                    <label className='inline-flex cursor-pointer items-center gap-2 text-xs'>
+                      <Checkbox
+                        checked={Boolean(ep.ephemeral)}
+                        onCheckedChange={(checked) =>
+                          updateEndpointOptionalBool(
+                            idx,
+                            'ephemeral',
+                            checked === true
+                          )
+                        }
+                      />
+                      <span>Ephemeral</span>
+                    </label>
+                    <label className='inline-flex cursor-pointer items-center gap-2 text-xs'>
+                      <Checkbox
+                        checked={Boolean(ep.exit_node_allow_lan_access)}
+                        onCheckedChange={(checked) =>
+                          updateEndpointOptionalBool(
+                            idx,
+                            'exit_node_allow_lan_access',
+                            checked === true
+                          )
+                        }
+                      />
+                      <span>允许访问局域网</span>
+                    </label>
+                  </div>
+                </div>
+              )}
             </div>
-            {ep.type === 'wireguard' && (
-              <div className='grid grid-cols-1 gap-2.5 sm:grid-cols-2'>
-                <div>
-                  <Label className='text-muted-foreground mb-1 block text-[11px]'>
-                    本地地址 (address，逗号分隔)
-                  </Label>
-                  <Input
-                    value={toStringArray(ep.address).join(', ')}
-                    onChange={(e) =>
-                      updateEndpoint(idx, (cur) => ({
-                        ...cur,
-                        address: e.target.value
-                          .split(',')
-                          .map((s) => s.trim())
-                          .filter(Boolean),
-                      }))
-                    }
-                    className='h-8 font-mono text-xs'
-                    placeholder='10.0.0.2/32'
-                  />
-                </div>
-                <div>
-                  <Label className='text-muted-foreground mb-1 block text-[11px]'>
-                    私钥 (private_key)
-                  </Label>
-                  <Input
-                    value={ep.private_key ?? ''}
-                    onChange={(e) =>
-                      updateEndpoint(idx, (cur) => ({
-                        ...cur,
-                        private_key: e.target.value,
-                      }))
-                    }
-                    className='h-8 font-mono text-xs'
-                    placeholder='Base64 WireGuard private key'
-                  />
-                </div>
-              </div>
-            )}
-          </div>
-        ))
+          )
+        })
       )}
 
       <Button

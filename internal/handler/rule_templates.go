@@ -1,16 +1,34 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"miaomiaowu/internal/auth"
+	"miaomiaowu/internal/singbox"
 	"miaomiaowu/internal/storage"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 )
+
+const (
+	maxTemplatePreviewNodes = 100
+	maxTemplatePreviewBytes = 2 << 20
+)
+
+type SingboxTemplatePreviewResponse struct {
+	Valid          bool                             `json:"valid"`
+	Rendered       string                           `json:"rendered,omitempty"`
+	Validation     *SingboxTemplateValidationResult `json:"validation"`
+	NodeCount      int                              `json:"node_count"`
+	TotalNodeCount int                              `json:"total_node_count"`
+	Truncated      bool                             `json:"truncated,omitempty"`
+	OutboundCount  int                              `json:"outbound_count"`
+	EndpointCount  int                              `json:"endpoint_count"`
+}
 
 type RuleTemplatesHandler struct {
 	repo *storage.TrafficRepository
@@ -21,6 +39,9 @@ func NewRuleTemplatesHandler(repo *storage.TrafficRepository) *RuleTemplatesHand
 }
 
 func (h *RuleTemplatesHandler) isAdmin(r *http.Request) bool {
+	if h.repo == nil {
+		return false
+	}
 	username := auth.UsernameFromContext(r.Context())
 	user, err := h.repo.GetUser(r.Context(), username)
 	return err == nil && user.Role == storage.RoleAdmin
@@ -42,6 +63,16 @@ func (h *RuleTemplatesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		h.handleValidateTemplate(w, r)
+	case "/preview":
+		if r.Method != http.MethodPost {
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !h.isAdmin(r) {
+			http.Error(w, "仅管理员可预览模板", http.StatusForbidden)
+			return
+		}
+		h.handlePreviewTemplate(w, r)
 	case "/upload":
 		if r.Method != http.MethodPost {
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
@@ -379,4 +410,200 @@ func (h *RuleTemplatesHandler) handleValidateTemplate(w http.ResponseWriter, r *
 	result := validateSingboxTemplateDetailed(payload.Content)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(result)
+}
+
+func (h *RuleTemplatesHandler) handlePreviewTemplate(w http.ResponseWriter, r *http.Request) {
+	var payload struct {
+		Content string `json:"content"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, maxTemplatePreviewBytes)).Decode(&payload); err != nil {
+		http.Error(w, "Invalid request body", http.StatusBadRequest)
+		return
+	}
+
+	validation := validateSingboxTemplateDetailed(payload.Content)
+	if !validation.Valid {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(SingboxTemplatePreviewResponse{
+			Valid:      false,
+			Validation: validation,
+		})
+		return
+	}
+
+	username := auth.UsernameFromContext(r.Context())
+	nodes, relayGroups, totalNodes, truncated, err := h.collectWorkspacePreviewNodes(r.Context(), username)
+	if err != nil {
+		validation.add(SingboxTemplateDiagnostic{
+			Level:   "error",
+			Section: "root",
+			Message: fmt.Sprintf("读取工作区节点失败: %v", err),
+		})
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(SingboxTemplatePreviewResponse{
+			Valid:      false,
+			Validation: validation,
+		})
+		return
+	}
+
+	rendered, err := injectSingboxNodesIntoTemplate(payload.Content, nodes, relayGroups)
+	if err != nil {
+		validation.add(SingboxTemplateDiagnostic{
+			Level:   "error",
+			Section: inferSingboxSectionFromMessage(err.Error()),
+			Message: err.Error(),
+		})
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(SingboxTemplatePreviewResponse{
+			Valid:          false,
+			Validation:     validation,
+			NodeCount:      len(nodes),
+			TotalNodeCount: totalNodes,
+			Truncated:      truncated,
+		})
+		return
+	}
+
+	var parsed struct {
+		Outbounds []json.RawMessage `json:"outbounds"`
+		Endpoints []json.RawMessage `json:"endpoints"`
+	}
+	_ = json.Unmarshal([]byte(rendered), &parsed)
+
+	if len(rendered) > maxTemplatePreviewBytes {
+		rendered = rendered[:maxTemplatePreviewBytes]
+		truncated = true
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(SingboxTemplatePreviewResponse{
+		Valid:          true,
+		Rendered:       rendered,
+		Validation:     validation,
+		NodeCount:      len(nodes),
+		TotalNodeCount: totalNodes,
+		Truncated:      truncated,
+		OutboundCount:  len(parsed.Outbounds),
+		EndpointCount:  len(parsed.Endpoints),
+	})
+}
+
+func (h *RuleTemplatesHandler) collectWorkspacePreviewNodes(ctx context.Context, username string) ([]singboxNodeInput, []map[string]any, int, bool, error) {
+	if h.repo == nil {
+		return nil, nil, 0, false, nil
+	}
+	rawNodes, err := h.repo.ListNodes(ctx, username)
+	if err != nil {
+		return nil, nil, 0, false, err
+	}
+	rawNodes = filterProbeRemovedNodes(rawNodes)
+	if settings, err := h.repo.GetUserSettings(ctx, username); err == nil && len(settings.NodeOrder) > 0 {
+		sortNodesByNodeOrder(rawNodes, settings.NodeOrder)
+	}
+
+	nodeIDToName := make(map[int64]string, len(rawNodes))
+	nodeByID := make(map[int64]storage.Node, len(rawNodes))
+	for _, node := range rawNodes {
+		nodeIDToName[node.ID] = node.NodeName
+		nodeByID[node.ID] = node
+	}
+
+	buildNode := func(node storage.Node) (singboxNodeInput, bool) {
+		raw := strings.TrimSpace(node.SingboxConfig)
+		if raw == "" {
+			return singboxNodeInput{}, false
+		}
+		var cfg map[string]any
+		if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+			return singboxNodeInput{}, false
+		}
+		typ, _ := cfg["type"].(string)
+		if strings.TrimSpace(typ) == "" {
+			return singboxNodeInput{}, false
+		}
+		cfg["tag"] = node.NodeName
+		delete(cfg, "name")
+		if node.ChainProxyNodeID != nil {
+			if targetName, ok := nodeIDToName[*node.ChainProxyNodeID]; ok {
+				cfg["detour"] = targetName
+			}
+		}
+		if len(node.RelayGroupNodeIDs) > 0 && node.RelayGroupName != "" {
+			cfg["detour"] = node.RelayGroupName
+		}
+
+		kind := singbox.NormalizeResourceKind(node.ResourceKind, typ)
+		marshaled, err := json.Marshal(cfg)
+		if err != nil {
+			return singboxNodeInput{}, false
+		}
+		if _, err := singbox.ValidateNodeJSON(string(marshaled), kind); err != nil {
+			return singboxNodeInput{}, false
+		}
+		return singboxNodeInput{
+			Tag:          node.NodeName,
+			ResourceKind: kind,
+			Data:         cfg,
+			Selectable:   true,
+		}, true
+	}
+
+	var validNodes []singboxNodeInput
+	var keptStorageNodes []storage.Node
+	seenTags := make(map[string]bool)
+	for _, node := range rawNodes {
+		if !node.Enabled || seenTags[node.NodeName] {
+			continue
+		}
+		item, ok := buildNode(node)
+		if !ok {
+			continue
+		}
+		seenTags[node.NodeName] = true
+		validNodes = append(validNodes, item)
+		keptStorageNodes = append(keptStorageNodes, node)
+	}
+
+	totalNodes := len(validNodes)
+	truncated := false
+	if len(validNodes) > maxTemplatePreviewNodes {
+		validNodes = validNodes[:maxTemplatePreviewNodes]
+		keptStorageNodes = keptStorageNodes[:maxTemplatePreviewNodes]
+		truncated = true
+	}
+
+	relayGroupMap := make(map[string]map[string]any)
+	for _, node := range keptStorageNodes {
+		if len(node.RelayGroupNodeIDs) == 0 || node.RelayGroupName == "" {
+			continue
+		}
+		if _, exists := relayGroupMap[node.RelayGroupName]; exists {
+			continue
+		}
+		var groupProxies []string
+		for _, rid := range node.RelayGroupNodeIDs {
+			member, ok := nodeByID[rid]
+			if !ok || !member.Enabled {
+				continue
+			}
+			groupProxies = append(groupProxies, member.NodeName)
+		}
+		if len(groupProxies) > 0 {
+			relayGroupMap[node.RelayGroupName] = map[string]any{
+				"name":      node.RelayGroupName,
+				"type":      "urltest",
+				"proxies":   groupProxies,
+				"url":       "https://www.gstatic.com/generate_204",
+				"interval":  300,
+				"tolerance": 50,
+			}
+		}
+	}
+	var relayGroups []map[string]any
+	for _, rg := range relayGroupMap {
+		relayGroups = append(relayGroups, rg)
+	}
+
+	return validNodes, relayGroups, totalNodes, truncated, nil
 }

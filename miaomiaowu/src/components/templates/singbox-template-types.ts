@@ -21,6 +21,17 @@ export interface SingboxTemplateValidationResult {
   diagnostics: SingboxTemplateDiagnostic[]
 }
 
+export interface SingboxTemplatePreviewResult {
+  valid: boolean
+  rendered?: string
+  validation: SingboxTemplateValidationResult
+  node_count: number
+  total_node_count?: number
+  truncated?: boolean
+  outbound_count: number
+  endpoint_count: number
+}
+
 export interface SingboxFilterRule {
   action: 'include' | 'exclude' | string
   keywords: string[]
@@ -40,12 +51,31 @@ export interface SingboxOutbound {
   [key: string]: unknown
 }
 
+export interface SingboxWireGuardPeer {
+  address?: string
+  port?: number
+  public_key?: string
+  pre_shared_key?: string
+  allowed_ips?: string[]
+  persistent_keepalive_interval?: number
+  [key: string]: unknown
+}
+
 export interface SingboxEndpoint {
   type: string
   tag: string
   address?: string[]
   private_key?: string
   listen_port?: number
+  mtu?: number
+  peers?: SingboxWireGuardPeer[]
+  auth_key?: string
+  control_url?: string
+  hostname?: string
+  state_directory?: string
+  ephemeral?: boolean
+  exit_node?: string
+  exit_node_allow_lan_access?: boolean
   [key: string]: unknown
 }
 

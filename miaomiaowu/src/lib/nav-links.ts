@@ -47,7 +47,7 @@ export const adminNavLinks: NavLink[] = [
   },
   {
     title: '模板管理',
-    to: '/templates-v3',
+    to: '/templates',
     icon: FileStack,
     group: 'subscription',
   },
@@ -77,6 +77,10 @@ export interface NavMenuConfig {
   hidden: string[]
 }
 
+const LEGACY_NAV_PATH_REMAPS: Record<string, string> = {
+  '/templates-v3': '/templates',
+}
+
 function dedupeKnownPaths(
   paths: string[] | undefined,
   known: Set<string>
@@ -84,7 +88,8 @@ function dedupeKnownPaths(
   if (!Array.isArray(paths) || paths.length === 0) return []
   const seen = new Set<string>()
   const result: string[] = []
-  for (const path of paths) {
+  for (const rawPath of paths) {
+    const path = LEGACY_NAV_PATH_REMAPS[rawPath] ?? rawPath
     if (!known.has(path) || seen.has(path)) continue
     seen.add(path)
     result.push(path)

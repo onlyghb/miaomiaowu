@@ -813,7 +813,7 @@ function SubscriptionFormInner({
           <div className='flex items-center justify-between gap-2'>
             <Label htmlFor='sub-template'>sing-box 模板</Label>
             <Link
-              to='/templates-v3'
+              to='/templates'
               onClick={onRequestClose}
               className='text-primary inline-flex items-center gap-1 text-xs font-medium hover:underline'
             >

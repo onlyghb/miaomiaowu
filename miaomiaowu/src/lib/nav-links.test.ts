@@ -35,6 +35,18 @@ describe('nav-links helpers', () => {
       })
     })
 
+    it('remaps legacy /templates-v3 entries to /templates while preserving order and deduplicating', () => {
+      expect(
+        normalizeNavMenuConfig({
+          order: ['/users', '/templates-v3', '/subscription', '/templates'],
+          hidden: ['/templates-v3', '/logs', '/templates'],
+        })
+      ).toEqual({
+        order: ['/users', '/templates', '/subscription'],
+        hidden: ['/templates', '/logs'],
+      })
+    })
+
     it('handles null and undefined config gracefully', () => {
       expect(normalizeNavMenuConfig(null)).toEqual({ order: [], hidden: [] })
       expect(normalizeNavMenuConfig(undefined)).toEqual({
@@ -48,13 +60,13 @@ describe('nav-links helpers', () => {
     it('returns default grouped order when config is empty or null', () => {
       const grouped = buildGroupedNavOrder(allLinks, null)
       expect(grouped).toEqual({
-        subscription: ['/subscription', '/nodes', '/templates-v3'],
+        subscription: ['/subscription', '/nodes', '/templates'],
         system: ['/users', '/system-settings', '/logs'],
       })
       expect(flattenGroupedNavOrder(grouped)).toEqual([
         '/subscription',
         '/nodes',
-        '/templates-v3',
+        '/templates',
         '/users',
         '/system-settings',
         '/logs',
@@ -74,11 +86,11 @@ describe('nav-links helpers', () => {
       }
       const grouped = buildGroupedNavOrder(allLinks, legacyConfig)
       expect(grouped).toEqual({
-        subscription: ['/templates-v3', '/subscription', '/nodes'],
+        subscription: ['/templates', '/subscription', '/nodes'],
         system: ['/users', '/logs', '/system-settings'],
       })
       expect(flattenGroupedNavOrder(grouped)).toEqual([
-        '/templates-v3',
+        '/templates',
         '/subscription',
         '/nodes',
         '/users',
@@ -90,12 +102,12 @@ describe('nav-links helpers', () => {
     it('concatenates groups strictly in navGroupOrder', () => {
       const serialized = flattenGroupedNavOrder({
         system: ['/logs', '/users', '/system-settings'],
-        subscription: ['/nodes', '/templates-v3', '/subscription'],
+        subscription: ['/nodes', '/templates', '/subscription'],
       })
       expect(navGroupOrder).toEqual(['subscription', 'system'])
       expect(serialized).toEqual([
         '/nodes',
-        '/templates-v3',
+        '/templates',
         '/subscription',
         '/logs',
         '/users',
@@ -107,11 +119,11 @@ describe('nav-links helpers', () => {
   describe('applyNavMenuConfig', () => {
     it('removes hidden routes while keeping saved order for visible routes', () => {
       const result = applyNavMenuConfig(allLinks, {
-        order: ['/templates-v3', '/subscription', '/nodes', '/logs', '/users'],
+        order: ['/templates', '/subscription', '/nodes', '/logs', '/users'],
         hidden: ['/logs'],
       })
       expect(result.map((l) => l.to)).toEqual([
-        '/templates-v3',
+        '/templates',
         '/subscription',
         '/nodes',
         '/users',
@@ -132,7 +144,7 @@ describe('nav-links helpers', () => {
     it('retains hidden routes in sorted order and flags them with hidden: true for command palette indexing', () => {
       const result = resolveNavMenuLinks(allLinks, {
         order: [
-          '/templates-v3',
+          '/templates',
           '/subscription',
           '/nodes',
           '/logs',
@@ -142,7 +154,7 @@ describe('nav-links helpers', () => {
         hidden: ['/logs', '/nodes'],
       })
       expect(result.map((l) => ({ to: l.to, hidden: l.hidden }))).toEqual([
-        { to: '/templates-v3', hidden: false },
+        { to: '/templates', hidden: false },
         { to: '/subscription', hidden: false },
         { to: '/nodes', hidden: true },
         { to: '/logs', hidden: true },
@@ -190,7 +202,7 @@ describe('nav-links helpers', () => {
         {
           group: 'subscription',
           label: navGroupLabels.subscription,
-          paths: ['/templates-v3', '/subscription', '/nodes'],
+          paths: ['/templates', '/subscription', '/nodes'],
         },
         {
           group: 'system',
@@ -213,7 +225,7 @@ describe('nav-links helpers', () => {
           group: 'subscription',
           label: navGroupLabels.subscription,
           items: [
-            { to: '/templates-v3', hidden: false },
+            { to: '/templates', hidden: false },
             { to: '/subscription', hidden: false },
             { to: '/nodes', hidden: false },
           ],
@@ -247,7 +259,7 @@ describe('nav-links helpers', () => {
       const allSubscriptionHidden = groupNavLinks(
         applyNavMenuConfig(allLinks, {
           order: [],
-          hidden: ['/subscription', '/nodes', '/templates-v3'],
+          hidden: ['/subscription', '/nodes', '/templates'],
         })
       )
       expect(allSubscriptionHidden.map((g) => g.group)).toEqual(['system'])

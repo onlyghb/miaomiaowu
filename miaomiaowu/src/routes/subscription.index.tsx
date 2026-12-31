@@ -623,7 +623,7 @@ function SubscriptionPage() {
                 className='h-9 shrink-0'
                 asChild
               >
-                <Link to='/templates-v3'>
+                <Link to='/templates'>
                   <FileStack className='mr-1.5 size-4' />
                   sing-box 模板
                 </Link>

@@ -21,6 +21,7 @@ import { Route as GeneratorRouteImport } from './routes/generator'
 import { Route as ChangePasswordRouteImport } from './routes/change-password'
 import { Route as R404RouteImport } from './routes/404'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as TemplatesIndexRouteImport } from './routes/templates.index'
 import { Route as TemplatesV3IndexRouteImport } from './routes/templates-v3.index'
 import { Route as SubscriptionIndexRouteImport } from './routes/subscription.index'
 import { Route as NodesIndexRouteImport } from './routes/nodes.index'
@@ -85,6 +86,11 @@ const IndexRoute = IndexRouteImport.update({
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const TemplatesIndexRoute = TemplatesIndexRouteImport.update({
+  id: '/templates/',
+  path: '/templates/',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const TemplatesV3IndexRoute = TemplatesV3IndexRouteImport.update({
   id: '/templates-v3/',
   path: '/templates-v3/',
@@ -117,6 +123,7 @@ export interface FileRoutesByFullPath {
   '/nodes/': typeof NodesIndexRoute
   '/subscription/': typeof SubscriptionIndexRoute
   '/templates-v3': typeof TemplatesV3IndexRoute
+  '/templates': typeof TemplatesIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -132,6 +139,7 @@ export interface FileRoutesByTo {
   '/nodes': typeof NodesIndexRoute
   '/subscription': typeof SubscriptionIndexRoute
   '/templates-v3': typeof TemplatesV3IndexRoute
+  '/templates': typeof TemplatesIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -150,6 +158,7 @@ export interface FileRoutesById {
   '/nodes/': typeof NodesIndexRoute
   '/subscription/': typeof SubscriptionIndexRoute
   '/templates-v3/': typeof TemplatesV3IndexRoute
+  '/templates/': typeof TemplatesIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -169,6 +178,7 @@ export interface FileRouteTypes {
     | '/nodes/'
     | '/subscription/'
     | '/templates-v3'
+    | '/templates'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -184,6 +194,7 @@ export interface FileRouteTypes {
     | '/nodes'
     | '/subscription'
     | '/templates-v3'
+    | '/templates'
   id:
     | '__root__'
     | '/'
@@ -201,6 +212,7 @@ export interface FileRouteTypes {
     | '/nodes/'
     | '/subscription/'
     | '/templates-v3/'
+    | '/templates/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -217,6 +229,7 @@ export interface RootRouteChildren {
   SystemSettingsRoute: typeof SystemSettingsRoute
   UsersRoute: typeof UsersRoute
   TemplatesV3IndexRoute: typeof TemplatesV3IndexRoute
+  TemplatesIndexRoute: typeof TemplatesIndexRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -305,6 +318,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/templates/': {
+      id: '/templates/'
+      path: '/templates'
+      fullPath: '/templates'
+      preLoaderRoute: typeof TemplatesIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/templates-v3/': {
       id: '/templates-v3/'
       path: '/templates-v3'
@@ -365,6 +385,7 @@ const rootRouteChildren: RootRouteChildren = {
   SystemSettingsRoute: SystemSettingsRoute,
   UsersRoute: UsersRoute,
   TemplatesV3IndexRoute: TemplatesV3IndexRoute,
+  TemplatesIndexRoute: TemplatesIndexRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

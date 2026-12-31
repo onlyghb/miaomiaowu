@@ -4,7 +4,7 @@ import { cn } from '@/lib/utils'
 const ANIME_NAV_ICONS: Record<string, string> = {
   '/subscription': '/images/anime-nav/subscription.png',
   '/nodes': '/images/anime-nav/nodes.png',
-  '/templates-v3': '/images/anime-nav/templates.png',
+  '/templates': '/images/anime-nav/templates.png',
   '/users': '/images/anime-nav/users.png',
   '/system-settings': '/images/anime-nav/settings.png',
 }

@@ -288,14 +288,14 @@ export function CommandPalette() {
                 <span>新建订阅</span>
               </CommandItem>
               <CommandItem
-                value='sing-box 模板管理 模板 templates /templates-v3'
+                value='sing-box 模板管理 模板 templates /templates'
                 onSelect={() =>
-                  runCommand(() => void navigate({ to: '/templates-v3' }))
+                  runCommand(() => void navigate({ to: '/templates' }))
                 }
               >
                 <FileStack className='size-4' />
                 <span>管理 sing-box 模板</span>
-                <CommandShortcut>/templates-v3</CommandShortcut>
+                <CommandShortcut>/templates</CommandShortcut>
               </CommandItem>
             </CommandGroup>
           </>
