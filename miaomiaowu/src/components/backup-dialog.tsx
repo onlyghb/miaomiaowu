@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
+import { BRAND_SLUG } from '@/config/brand'
 import { Download, Upload, HardDrive, AlertTriangle } from 'lucide-react'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
@@ -37,7 +38,7 @@ export function BackupDialog({ open, onOpenChange }: BackupDialogProps) {
         .toISOString()
         .replace(/[:.]/g, '-')
         .slice(0, 19)
-      link.setAttribute('download', `miaomiaowu-backup-${timestamp}.zip`)
+      link.setAttribute('download', `${BRAND_SLUG}-backup-${timestamp}.zip`)
       document.body.appendChild(link)
       link.click()
       link.remove()

@@ -47,17 +47,21 @@ var ErrNotConfigured = errors.New("backup destination not configured")
 // 但也不能没有上限 —— 卡死的上传会让调度器永远进不到下一轮。
 var httpClient = &http.Client{Timeout: 2 * time.Hour}
 
-// backupNamePrefix 是本系统产生的备份文件名前缀。保留策略只动带这个前缀的文件 ——
+// backupNamePrefix 是本系统产生的备份文件名前缀。保留策略只动带本前缀或历史前缀的文件 ——
 // 目标目录/桶可能不是专用的,误删用户自己的东西比少删几份备份严重得多。
-const backupNamePrefix = "miaomiaowu-backup-"
+const (
+	backupNamePrefix       = "pandas-house-backup-"
+	legacyBackupNamePrefix = "miaomiaowu-backup-"
+)
 
-// IsManagedBackup 判断某个文件名是否由本系统产生。
+// IsManagedBackup 判断某个文件名是否由本系统产生(含历史前缀以兼容旧备份清理)。
 func IsManagedBackup(name string) bool {
 	base := name
 	if i := strings.LastIndex(base, "/"); i >= 0 {
 		base = base[i+1:]
 	}
-	return strings.HasPrefix(base, backupNamePrefix) && strings.HasSuffix(base, ".zip")
+	return (strings.HasPrefix(base, backupNamePrefix) || strings.HasPrefix(base, legacyBackupNamePrefix)) &&
+		strings.HasSuffix(base, ".zip")
 }
 
 // ApplyRetention 删除超出保留份数的旧备份,返回被删掉的文件名。
@@ -127,8 +131,8 @@ func errorFromResponse(action string, resp *http.Response) error {
 func Probe(ctx context.Context, d Destination) error {
 	// 探针名字刻意**不带** backupNamePrefix:带了会被保留策略当成一份真备份计数,
 	// 万一删除失败还会挤掉一份真的。
-	name := fmt.Sprintf("miaomiaowu-probe-%d.txt", time.Now().UnixNano())
-	payload := []byte("miaomiaowu backup destination probe")
+	name := fmt.Sprintf("pandas-house-probe-%d.txt", time.Now().UnixNano())
+	payload := []byte("pandas-house backup destination probe")
 	if err := d.Put(ctx, name, strings.NewReader(string(payload)), int64(len(payload))); err != nil {
 		return fmt.Errorf("写入测试失败: %w", err)
 	}

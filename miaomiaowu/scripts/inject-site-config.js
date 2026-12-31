@@ -39,17 +39,17 @@ html = html
   // 替换 favicon.ico
   .replace(
     /<link\s+rel="icon"\s+type="image\/x-icon"[^>]*\/>/g,
-    `<link rel="icon" type="image/x-icon" href="${faviconIco}" sizes="any" data-default-href="${faviconIco}" />`
+    `<link rel="icon" type="image/x-icon" href="${faviconIco}" sizes="any" />`
   )
   // 替换 32x32 PNG favicon
   .replace(
     /<link\s+rel="icon"\s+type="image\/png"\s+sizes="32x32"[^>]*\/>/g,
-    `<link rel="icon" type="image/png" sizes="32x32" href="${favicon32}" data-default-href="${favicon32}" />`
+    `<link rel="icon" type="image/png" sizes="32x32" href="${favicon32}" />`
   )
   // 替换 16x16 PNG favicon
   .replace(
     /<link\s+rel="icon"\s+type="image\/png"\s+sizes="16x16"[^>]*\/>/g,
-    `<link rel="icon" type="image/png" sizes="16x16" href="${favicon16}" data-default-href="${favicon16}" />`
+    `<link rel="icon" type="image/png" sizes="16x16" href="${favicon16}" />`
   )
   // 替换 Open Graph URL
   .replace(

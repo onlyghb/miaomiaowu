@@ -1,8 +1,6 @@
 // Package captcha 封装 Cloudflare Turnstile 人机验证。配置来自 system_settings 表
 // (turnstile_site_key / turnstile_secret_key),管理员后台改完即生效不需要重启。
 // 两个 key 任一为空 → Enabled()=false,Verify 直接通过 — 升级用户不强制配置。
-//
-// 参考 mmwx-license/internal/captcha/turnstile.go(那边走 env 变量,这边走 DB)。
 package captcha
 
 import (

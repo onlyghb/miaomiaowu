@@ -5,7 +5,6 @@ import {
   LogOut,
   Settings2,
   ExternalLink,
-  BookOpen,
   HardDrive,
   RefreshCw,
   Bug,
@@ -230,17 +229,6 @@ export function UserMenu() {
                 </button>
               ))}
             </div>
-          </DropdownMenuItem>
-
-          <DropdownMenuItem asChild className='cursor-pointer justify-center'>
-            <a
-              href='https://docs.miaomiaowu.net'
-              target='_blank'
-              rel='noopener noreferrer'
-              className='flex items-center gap-2'
-            >
-              <BookOpen className='size-4' /> 使用帮助
-            </a>
           </DropdownMenuItem>
           {profile?.is_admin && (
             <DropdownMenuItem

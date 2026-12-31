@@ -6,8 +6,7 @@
 // 设置只对液态玻璃主题有视觉意义 —— 其他主题是实色背景,壁纸透不出来。卡片里写清了
 // 这一点,免得有人在扁平主题下设了图然后以为坏了。
 //
-// 从妙妙屋X 迁移而来,去掉了「跟随登录页壁纸」(miaomiaowu 面板壁纸经首屏注入对登录页
-// 与面板一体生效)与 license 门控(miaomiaowu 无授权系统,液态玻璃免费)。
+// 面板壁纸经首屏注入对登录页与面板一体生效,液态玻璃主题直接可用。
 import { useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Loader2, Upload, Wallpaper } from 'lucide-react'

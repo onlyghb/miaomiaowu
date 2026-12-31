@@ -43,19 +43,6 @@ export function applyThemeStyleToDocument(style: ThemeStyle): void {
   if (style !== 'miaomiaowu') {
     root.classList.add(`theme-${style}`)
   }
-
-  const favicons =
-    document.querySelectorAll<HTMLLinkElement>("link[rel~='icon']")
-  favicons.forEach((favicon) => {
-    if (!favicon.dataset.defaultHref) {
-      favicon.dataset.defaultHref =
-        favicon.getAttribute('href') || '/images/favicon.ico'
-    }
-    favicon.href =
-      style === 'anime'
-        ? '/images/anime-favicon.png'
-        : favicon.dataset.defaultHref || '/images/favicon.ico'
-  })
 }
 
 interface ThemeStyleStore {

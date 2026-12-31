@@ -27,13 +27,13 @@ func obj(name string, d int) Object {
 	return Object{Name: name, Modified: day(d)}
 }
 
-// 保留策略删最旧的,只留 keep 份。
+// 保留策略删最旧的,只留 keep 份(同时覆盖新前缀与历史前缀混排场景)。
 func TestApplyRetentionKeepsNewest(t *testing.T) {
 	f := &fakeDest{objects: []Object{
-		obj("miaomiaowu-backup-20260103-000000.zip", 3),
+		obj("pandas-house-backup-20260103-000000.zip", 3),
 		obj("miaomiaowu-backup-20260101-000000.zip", 1),
 		obj("miaomiaowu-backup-20260102-000000.zip", 2),
-		obj("miaomiaowu-backup-20260104-000000.zip", 4),
+		obj("pandas-house-backup-20260104-000000.zip", 4),
 	}}
 	deleted, err := applyRetentionOn(t, f, 2)
 	if err != nil {
@@ -51,9 +51,10 @@ func TestApplyRetentionNeverTouchesForeignFiles(t *testing.T) {
 	f := &fakeDest{objects: []Object{
 		obj("我的照片.zip", 1),
 		obj("important-database.zip", 1),
+		obj("pandas-house-probe-123456.txt", 1),
 		obj("miaomiaowu-backup-20260101-000000.zip", 1),
-		obj("miaomiaowu-backup-20260102-000000.zip", 2),
-		obj("miaomiaowu-backup-20260103-000000.zip", 3),
+		obj("pandas-house-backup-20260102-000000.zip", 2),
+		obj("pandas-house-backup-20260103-000000.zip", 3),
 	}}
 	deleted, err := applyRetentionOn(t, f, 1)
 	if err != nil {
@@ -72,12 +73,12 @@ func TestApplyRetentionNeverTouchesForeignFiles(t *testing.T) {
 // keep<=0 = 不清理;份数不超过 keep 也不删。
 func TestApplyRetentionNoops(t *testing.T) {
 	for _, keep := range []int{0, -1} {
-		f := &fakeDest{objects: []Object{obj("miaomiaowu-backup-20260101-000000.zip", 1)}}
+		f := &fakeDest{objects: []Object{obj("pandas-house-backup-20260101-000000.zip", 1)}}
 		if d, _ := applyRetentionOn(t, f, keep); len(d) != 0 {
 			t.Errorf("keep=%d 不该删任何东西,实际 %v", keep, d)
 		}
 	}
-	f := &fakeDest{objects: []Object{obj("miaomiaowu-backup-20260101-000000.zip", 1)}}
+	f := &fakeDest{objects: []Object{obj("pandas-house-backup-20260101-000000.zip", 1)}}
 	if d, _ := applyRetentionOn(t, f, 3); len(d) != 0 {
 		t.Errorf("份数少于 keep 不该删,实际 %v", d)
 	}
@@ -88,7 +89,7 @@ func TestApplyRetentionNoops(t *testing.T) {
 func TestApplyRetentionWorksWithIDBearingObjects(t *testing.T) {
 	f := &fakeDest{kind: "gdrive", objects: []Object{
 		{Name: "miaomiaowu-backup-20260101-000000.zip", ID: "drive-id-1", Modified: day(1)},
-		{Name: "miaomiaowu-backup-20260102-000000.zip", ID: "drive-id-2", Modified: day(2)},
+		{Name: "pandas-house-backup-20260102-000000.zip", ID: "drive-id-2", Modified: day(2)},
 	}}
 	deleted, err := applyRetentionOn(t, f, 1)
 	if err != nil {
@@ -101,12 +102,20 @@ func TestApplyRetentionWorksWithIDBearingObjects(t *testing.T) {
 
 func TestIsManagedBackup(t *testing.T) {
 	yes := []string{
+		"pandas-house-backup-20260101-000000.zip",
+		"/some/dir/pandas-house-backup-20260101-000000.zip",
 		"miaomiaowu-backup-20260101-000000.zip",
 		"/some/dir/miaomiaowu-backup-20260101-000000.zip",
 	}
 	no := []string{
-		"", "backup.zip", "miaomiaowu-backup-20260101-000000.zip.tmp",
-		"my-miaomiaowu-backup-20260101-000000.zip", "miaomiaowu-backup-20260101-000000",
+		"", "backup.zip",
+		"pandas-house-backup-20260101-000000.zip.tmp",
+		"my-pandas-house-backup-20260101-000000.zip",
+		"pandas-house-backup-20260101-000000",
+		"pandas-house-probe-123456.txt",
+		"miaomiaowu-backup-20260101-000000.zip.tmp",
+		"my-miaomiaowu-backup-20260101-000000.zip",
+		"miaomiaowu-backup-20260101-000000",
 	}
 	for _, n := range yes {
 		if !IsManagedBackup(n) {

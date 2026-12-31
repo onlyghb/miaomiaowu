@@ -51,7 +51,7 @@ import { NotifyChannelsCard } from '@/components/system-settings/notify-channels
 import { PanelWallpaperCard } from '@/components/system-settings/panel-wallpaper-card'
 import { PWASettingCard } from '@/components/system-settings/pwa-setting-card'
 
-// 系统设置分选项卡:订阅同步 / 功能 / 安全 / 高级 / 节点探测 / 外观(参照妙妙屋X)
+// 系统设置分选项卡:订阅同步 / 功能 / 安全 / 高级 / 节点探测 / 外观
 const SETTINGS_TABS = [
   { value: 'sub', label: '订阅同步' },
   { value: 'features', label: '功能' },
@@ -719,7 +719,7 @@ function SystemSettingsPage() {
               </CardContent>
             </Card>
 
-            {/* 正规 CA 证书节点不固定证书指纹(从妙妙屋X 移植) */}
+            {/* 正规 CA 证书节点不固定证书指纹 */}
             <CACertNoPinCard />
           </TabsContent>
 
@@ -1243,7 +1243,7 @@ function SystemSettingsPage() {
             {/* 访问控制:仅本机访问开关(issue #106) */}
             <AccessControlCard isAdmin={canAccessAdmin} />
 
-            {/* 自动备份到 WebDAV / S3 / Google Drive(从妙妙屋X 移植) */}
+            {/* 自动备份到 WebDAV / S3 / Google Drive */}
             <AutoBackupCard />
           </TabsContent>
 

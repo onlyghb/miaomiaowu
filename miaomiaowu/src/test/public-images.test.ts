@@ -2,7 +2,8 @@ import { BRAND_LOGO_SRC } from '@/config/brand'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { applyThemeStyleToDocument } from '@/lib/theme-style'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -22,6 +23,7 @@ const REMOVED_LEGACY_FILES = [
   'logo.webp',
   'android-chrome-192x192.png',
   'android-chrome-512x512.png',
+  'anime-favicon.png',
 ] as const
 
 const REQUIRED_BRAND_FILES = [
@@ -38,9 +40,16 @@ const REQUIRED_BRAND_FILES = [
 
 const PRESERVED_NON_BRAND_ASSETS = [
   'user-avatar.png',
-  'anime-favicon.png',
   'anime-lace.svg',
   'anime-nav',
+] as const
+
+const ACTIVE_ANIME_NAV_ICONS = [
+  'nodes.png',
+  'settings.png',
+  'subscription.png',
+  'templates.png',
+  'users.png',
 ] as const
 
 describe('public/images branding assets', () => {
@@ -64,6 +73,47 @@ describe('public/images branding assets', () => {
       expect(fs.existsSync(path.join(PUBLIC_IMAGES_DIR, entry))).toBe(true)
     }
   )
+
+  it('keeps only the 5 active navigation icons in public/images/anime-nav/', () => {
+    const entries = fs
+      .readdirSync(path.join(PUBLIC_IMAGES_DIR, 'anime-nav'))
+      .sort()
+    expect(entries).toEqual([...ACTIVE_ANIME_NAV_ICONS])
+  })
+
+  it('leaves favicon link hrefs unchanged when applying the anime theme', () => {
+    const classes = new Set<string>()
+    const attrs = new Map<string, string>()
+    const icons = [
+      { href: '/images/favicon.ico' },
+      { href: '/images/favicon-32x32.png' },
+      { href: '/images/favicon-16x16.png' },
+    ]
+    const mockDocument = {
+      documentElement: {
+        setAttribute: (k: string, v: string) => attrs.set(k, v),
+        classList: {
+          add: (...items: string[]) => items.forEach((c) => classes.add(c)),
+          remove: (...items: string[]) =>
+            items.forEach((c) => classes.delete(c)),
+        },
+      },
+      querySelectorAll: () => icons,
+    }
+    vi.stubGlobal('document', mockDocument)
+    try {
+      applyThemeStyleToDocument('anime')
+      expect(attrs.get('data-theme')).toBe('anime')
+      expect(classes.has('theme-anime')).toBe(true)
+      expect(icons.map((i) => i.href)).toEqual([
+        '/images/favicon.ico',
+        '/images/favicon-32x32.png',
+        '/images/favicon-16x16.png',
+      ])
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 
   it('provides admin-avatar.webp as a compact valid WebP asset', () => {
     const target = path.join(PUBLIC_IMAGES_DIR, 'admin-avatar.webp')

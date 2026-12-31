@@ -15,7 +15,7 @@ import (
 	"miaomiaowu/internal/brand"
 )
 
-// PWA 安装支持:manifest + service worker,从妙妙屋X 移植。
+// PWA 安装支持:manifest + service worker。
 //
 // manifest 不放 public/ 当静态文件:http.FileServer 认不出 .webmanifest 的 Content-Type,
 // 而且名称 / 图标这类值以后要跟着设置走,放这里一处生成更稳。

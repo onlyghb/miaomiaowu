@@ -459,31 +459,6 @@
   }
 }
 
-/* Logo 里的「X」(AnimatedX):anime 主题下换刻晴紫金渐变。
-   覆盖组件内联 <style> 的橙红渐变——本选择器特异性 (0,3,0) > 内联样式表的 .animated-x-text (0,1,0),故无需 !important。 */
-:root.theme-anime .animated-x-text,
-:root.theme-anime .animated-x-glow {
-  background: linear-gradient(
-    135deg,
-    #8b5cf6 0%,
-    #6a5ae0 18%,
-    #a78bfa 38%,
-    #f0c674 55%,
-    #ec6fb0 72%,
-    #8b5cf6 90%,
-    #6a5ae0 100%
-  );
-  background-size: 300% 300%;
-  -webkit-background-clip: text;
-  background-clip: text;
-}
-:root.theme-anime .animated-x-particles::before {
-  color: #f0c674;
-}
-:root.theme-anime .animated-x-particles::after {
-  color: #a78bfa;
-}
-
 /* 导航彩色图标切换:默认隐藏 anime 图,像素/扁平主题下显示 lucide;anime 主题下反过来。
    见 NavIcon 组件(nav-icon.tsx):同时渲染 lucide <svg> 和彩色 <img>,靠这组规则显隐。 */
 .nav-icon-anime {

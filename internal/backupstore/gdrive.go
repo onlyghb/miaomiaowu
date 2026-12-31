@@ -119,7 +119,7 @@ func (d *gdriveDest) Put(ctx context.Context, name string, r io.Reader, size int
 	if err != nil {
 		return err
 	}
-	const boundary = "miaomiaowu-backup-boundary-7f3a1c"
+	const boundary = "pandas-house-backup-boundary-7f3a1c"
 	head := "--" + boundary + "\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n" +
 		string(metaJSON) + "\r\n--" + boundary + "\r\nContent-Type: application/zip\r\n\r\n"
 	tail := "\r\n--" + boundary + "--\r\n"
@@ -150,7 +150,7 @@ func (d *gdriveDest) List(ctx context.Context) ([]Object, error) {
 	for {
 		q := url.Values{}
 		// trashed=false:回收站里的不算,否则保留策略会把已删的也数进份数。
-		query := "trashed=false and name contains '" + backupNamePrefix + "'"
+		query := "trashed=false and (name contains '" + backupNamePrefix + "' or name contains '" + legacyBackupNamePrefix + "')"
 		if strings.TrimSpace(d.cfg.FolderID) != "" {
 			query += " and '" + strings.TrimSpace(d.cfg.FolderID) + "' in parents"
 		}

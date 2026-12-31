@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { BRAND_SLUG } from '@/config/brand'
 import {
   AlertTriangle,
   ArrowRight,
@@ -1097,7 +1098,7 @@ export function EndpointsSection({ doc, onChange }: SectionProps) {
                           )
                         }
                         className='h-8 font-mono text-xs'
-                        placeholder='mmw-edge'
+                        placeholder={`${BRAND_SLUG}-edge`}
                       />
                     </div>
                     <div>
