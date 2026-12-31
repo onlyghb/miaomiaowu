@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import {
   AlertCircle,
+  AlertTriangle,
   ExternalLink,
   Loader2,
   RefreshCw,
@@ -38,6 +39,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import {
   type SubscriptionNodeSelectionMode,
@@ -59,6 +61,7 @@ export type AdminSubscribeFile = {
   all_nodes: boolean
   custom_short_code: string
   raw_output: boolean
+  traffic_limit?: number | null
   created_at: string
   updated_at: string
 }
@@ -170,7 +173,12 @@ function SubscriptionFormInner({
   const initialTemplateFilename =
     editingFile?.template_filename || NO_TEMPLATE_VALUE
   const initialExpireAtLocal = toDateTimeLocalValue(editingFile?.expire_at)
+  const initialTrafficLimit =
+    editingFile?.traffic_limit != null && editingFile.traffic_limit > 0
+      ? String(editingFile.traffic_limit)
+      : ''
   const initialCustomShortCode = editingFile?.custom_short_code ?? ''
+  const initialRawOutput = Boolean(editingFile?.raw_output)
 
   const [name, setName] = useState(initialName)
   const [description, setDescription] = useState(initialDescription)
@@ -187,7 +195,9 @@ function SubscriptionFormInner({
     initialTemplateFilename
   )
   const [expireAtLocal, setExpireAtLocal] = useState(initialExpireAtLocal)
+  const [trafficLimit, setTrafficLimit] = useState(initialTrafficLimit)
   const [customShortCode, setCustomShortCode] = useState(initialCustomShortCode)
+  const [rawOutput, setRawOutput] = useState(initialRawOutput)
   const [formError, setFormError] = useState<string | null>(null)
 
   const {
@@ -295,6 +305,16 @@ function SubscriptionFormInner({
         expireAtISO = parsedDate.toISOString()
       }
 
+      const trimmedTrafficLimit = trafficLimit.trim()
+      let parsedTrafficLimit: number | null = null
+      if (trimmedTrafficLimit) {
+        const num = Number(trimmedTrafficLimit)
+        if (!Number.isFinite(num) || num <= 0) {
+          throw new Error('流量限制必须为大于 0 的数字')
+        }
+        parsedTrafficLimit = num
+      }
+
       if (isEdit && editingFile) {
         const payload: Record<string, unknown> = {
           name: trimmedName,
@@ -302,6 +322,10 @@ function SubscriptionFormInner({
           template_filename: resolvedTemplate,
           expire_at: expireAtISO,
           custom_short_code: trimmedShortCode,
+          raw_output: rawOutput,
+        }
+        if (trimmedTrafficLimit !== initialTrafficLimit.trim()) {
+          payload.traffic_limit = parsedTrafficLimit
         }
         if (trimmedFilename) {
           payload.filename = trimmedFilename
@@ -339,6 +363,9 @@ function SubscriptionFormInner({
       if (expireAtISO) {
         createPayload.expire_at = expireAtISO
       }
+      if (parsedTrafficLimit !== null) {
+        createPayload.traffic_limit = parsedTrafficLimit
+      }
       if (trimmedShortCode) {
         createPayload.custom_short_code = trimmedShortCode
       }
@@ -372,7 +399,9 @@ function SubscriptionFormInner({
       selectedNodeIds,
       templateFilename,
       expireAtLocal,
+      trafficLimit,
       customShortCode,
+      rawOutput,
     },
     {
       name: initialName,
@@ -383,7 +412,9 @@ function SubscriptionFormInner({
       selectedNodeIds: initialSelectedNodeIds,
       templateFilename: initialTemplateFilename,
       expireAtLocal: initialExpireAtLocal,
+      trafficLimit: initialTrafficLimit,
       customShortCode: initialCustomShortCode,
+      rawOutput: initialRawOutput,
     }
   )
 
@@ -445,6 +476,14 @@ function SubscriptionFormInner({
     if (selectionMode === 'nodes' && selectedNodeIds.length === 0) {
       setFormError('请至少选择一个节点')
       return
+    }
+    const trimmedTrafficLimit = trafficLimit.trim()
+    if (trimmedTrafficLimit) {
+      const parsedTrafficLimit = Number(trimmedTrafficLimit)
+      if (!Number.isFinite(parsedTrafficLimit) || parsedTrafficLimit <= 0) {
+        setFormError('流量限制必须为大于 0 的数字')
+        return
+      }
     }
     const trimmedShortCode = customShortCode.trim()
     if (trimmedShortCode && !SHORT_CODE_REGEX.test(trimmedShortCode)) {
@@ -527,7 +566,9 @@ function SubscriptionFormInner({
               onChange={(e) => setFilename(e.target.value)}
               placeholder={
                 isEdit
-                  ? 'subscription.json（兼容 .yaml）'
+                  ? rawOutput
+                    ? 'custom.conf（原始输出保留任意扩展名）'
+                    : 'subscription.json（兼容 .yaml）'
                   : '留空将按订阅名称自动生成 (.json，兼容 .yaml)'
               }
               disabled={saveMutation.isPending}
@@ -900,22 +941,95 @@ function SubscriptionFormInner({
           </div>
 
           <div className='space-y-1.5'>
-            <Label htmlFor='sub-short-code'>自定义短链接码（可选）</Label>
-            <Input
-              id='sub-short-code'
-              value={customShortCode}
-              onChange={(e) => {
-                setFormError(null)
-                setCustomShortCode(e.target.value)
-              }}
-              placeholder='例如：vip01'
-              disabled={saveMutation.isPending}
-            />
+            <Label htmlFor='sub-traffic-limit'>流量限制 (GB)（可选）</Label>
+            <div className='flex items-center gap-1.5'>
+              <Input
+                id='sub-traffic-limit'
+                type='text'
+                inputMode='decimal'
+                value={trafficLimit}
+                onChange={(e) => {
+                  setFormError(null)
+                  setTrafficLimit(e.target.value)
+                }}
+                placeholder='例如：500'
+                disabled={saveMutation.isPending}
+                className='min-w-0 flex-1'
+              />
+              {trafficLimit ? (
+                <Button
+                  type='button'
+                  variant='ghost'
+                  size='icon'
+                  className='size-9 shrink-0'
+                  title='清除流量限制（设为不限流量）'
+                  aria-label='清除流量限制'
+                  onClick={() => {
+                    setFormError(null)
+                    setTrafficLimit('')
+                  }}
+                  disabled={saveMutation.isPending}
+                >
+                  <X className='size-4' />
+                </Button>
+              ) : null}
+            </div>
             <p className='text-muted-foreground text-[11px]'>
-              仅支持字母和数字，留空使用自动短码
+              留空表示不限流量
             </p>
           </div>
         </div>
+
+        <div className='space-y-1.5'>
+          <Label htmlFor='sub-short-code'>自定义短链接码（可选）</Label>
+          <Input
+            id='sub-short-code'
+            value={customShortCode}
+            onChange={(e) => {
+              setFormError(null)
+              setCustomShortCode(e.target.value)
+            }}
+            placeholder='例如：vip01'
+            disabled={saveMutation.isPending}
+          />
+          <p className='text-muted-foreground text-[11px]'>
+            仅支持字母和数字，留空使用自动短码
+          </p>
+        </div>
+
+        {isEdit ? (
+          <div className='space-y-2 rounded-lg border p-3'>
+            <div className='flex items-center justify-between gap-3'>
+              <div className='space-y-0.5'>
+                <Label htmlFor='sub-raw-output' className='cursor-pointer'>
+                  原始输出
+                </Label>
+                <p className='text-muted-foreground text-xs'>
+                  按磁盘文件原始内容直接下发，支持非 JSON/YAML
+                  文本与自定义扩展名。
+                </p>
+              </div>
+              <Switch
+                id='sub-raw-output'
+                checked={rawOutput}
+                onCheckedChange={(checked) => {
+                  setFormError(null)
+                  setRawOutput(checked)
+                }}
+                disabled={saveMutation.isPending}
+              />
+            </div>
+            {rawOutput ? (
+              <div className='flex items-start gap-2 rounded-md border border-amber-300/80 bg-amber-50/80 px-2.5 py-2 text-xs text-amber-950 dark:border-amber-500/40 dark:bg-amber-950/35 dark:text-amber-200'>
+                <AlertTriangle className='mt-0.5 size-3.5 shrink-0 text-amber-700 dark:text-amber-400' />
+                <span>
+                  开启后将绕过动态节点规则、sing-box
+                  模板与多客户端格式转换，客户端拉取时直接原样返回磁盘文件。
+                </span>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
 
         {formError ? (
           <p className='text-destructive text-xs font-medium'>{formError}</p>

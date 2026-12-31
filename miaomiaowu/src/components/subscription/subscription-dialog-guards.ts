@@ -24,6 +24,30 @@ export function resolveConfigEditorState(
   }
 }
 
+export type SubscriptionDeliveryMode = 'raw' | 'dynamic' | 'static'
+
+export function classifySubscriptionDeliveryMode(file: {
+  raw_output?: boolean
+  all_nodes?: boolean
+  template_filename?: string
+  selected_tags?: string[]
+  selected_node_ids?: number[]
+}): SubscriptionDeliveryMode {
+  if (file.raw_output) {
+    return 'raw'
+  }
+  const tpl = (file.template_filename ?? '').toLowerCase()
+  if (
+    file.all_nodes ||
+    tpl.endsWith('.json') ||
+    (file.selected_tags && file.selected_tags.length > 0) ||
+    (file.selected_node_ids && file.selected_node_ids.length > 0)
+  ) {
+    return 'dynamic'
+  }
+  return 'static'
+}
+
 export type SubscriptionNodeSelectionMode = 'all' | 'tags' | 'nodes' | 'static'
 
 export type SubscriptionFormValues = {
@@ -35,7 +59,9 @@ export type SubscriptionFormValues = {
   selectedNodeIds: number[]
   templateFilename: string
   expireAtLocal: string
+  trafficLimit: string
   customShortCode: string
+  rawOutput: boolean
 }
 
 function haveSameStringSet(a: string[], b: string[]): boolean {
@@ -63,7 +89,9 @@ export function isSubscriptionFormDirty(
     current.selectionMode !== initial.selectionMode ||
     current.templateFilename !== initial.templateFilename ||
     current.expireAtLocal !== initial.expireAtLocal ||
+    current.trafficLimit !== initial.trafficLimit ||
     current.customShortCode !== initial.customShortCode ||
+    current.rawOutput !== initial.rawOutput ||
     !haveSameStringSet(current.selectedTags, initial.selectedTags) ||
     !haveSameNumberSet(current.selectedNodeIds, initial.selectedNodeIds)
   )

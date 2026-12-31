@@ -192,7 +192,7 @@ func TestPermanentSubscriptionStartsEmptyAndUsesBoundSingboxTemplate(t *testing.
 	}
 	h := NewSubscriptionHandlerConcrete(repo, "subscribes")
 	fetch := func() *httptest.ResponseRecorder {
-		r := httptest.NewRequest(http.MethodGet, "/?filename=empty.yaml", nil)
+		r := httptest.NewRequest(http.MethodGet, "/?filename=empty.json", nil)
 		r.Header.Set("User-Agent", "sing-box/1.14.12")
 		r = r.WithContext(auth.ContextWithUsername(ctx, "admin"))
 		w := httptest.NewRecorder()
