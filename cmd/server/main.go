@@ -231,7 +231,7 @@ func main() {
 	mux.Handle("/api/user/external-subscriptions", auth.RequireToken(tokenStore, handler.NewExternalSubscriptionsHandler(repo, subscribeDir)))
 
 	// Debug日志相关endpoint
-	mux.Handle("/api/user/debug/", auth.RequireToken(tokenStore, handler.NewDebugHandler(repo)))
+	mux.Handle("/api/user/debug/", auth.RequireAdmin(tokenStore, userRepo, handler.NewDebugHandler(repo)))
 
 	mux.Handle("/api/subscriptions", auth.RequireToken(tokenStore, handler.NewSubscriptionListHandler(repo)))
 	mux.Handle("/api/dns/resolve", auth.RequireToken(tokenStore, handler.NewDNSHandler()))

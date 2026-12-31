@@ -71,7 +71,7 @@ export function UserMenu() {
         duration?: string
       }
     },
-    enabled: Boolean(auth.accessToken),
+    enabled: Boolean(auth.accessToken && profile?.is_admin),
     refetchInterval: (query) => {
       return query.state.data?.enabled ? 5000 : false
     },
@@ -183,23 +183,26 @@ export function UserMenu() {
           </DropdownMenuItem>
 
           {/* Debug日志开关 */}
-          <DropdownMenuItem
-            className='cursor-pointer justify-between px-2'
-            onSelect={(e) => e.preventDefault()}
-          >
-            <div className='flex items-center gap-2'>
-              <Bug className='size-4' />
-              <span className='text-sm'>Debug 日志</span>
-            </div>
-            <Switch
-              checked={debugStatus?.enabled || false}
-              onCheckedChange={handleDebugToggle}
-              disabled={
-                enableDebugMutation.isPending || disableDebugMutation.isPending
-              }
-              onClick={(e) => e.stopPropagation()}
-            />
-          </DropdownMenuItem>
+          {profile?.is_admin && (
+            <DropdownMenuItem
+              className='cursor-pointer justify-between px-2'
+              onSelect={(e) => e.preventDefault()}
+            >
+              <div className='flex items-center gap-2'>
+                <Bug className='size-4' />
+                <span className='text-sm'>Debug 日志</span>
+              </div>
+              <Switch
+                checked={debugStatus?.enabled || false}
+                onCheckedChange={handleDebugToggle}
+                disabled={
+                  enableDebugMutation.isPending ||
+                  disableDebugMutation.isPending
+                }
+                onClick={(e) => e.stopPropagation()}
+              />
+            </DropdownMenuItem>
+          )}
 
           {/* 界面风格切换（无刷新即时生效） */}
           <DropdownMenuItem

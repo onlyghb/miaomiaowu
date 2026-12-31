@@ -4,6 +4,7 @@ import { Bug, X, Download } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuthStore } from '@/stores/auth-store'
 import { api } from '@/lib/api'
+import { profileQueryFn } from '@/lib/profile'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -32,6 +33,13 @@ export function DebugFloatingViewer() {
   const { auth } = useAuthStore()
   const queryClient = useQueryClient()
 
+  const { data: profile } = useQuery({
+    queryKey: ['profile'],
+    queryFn: profileQueryFn,
+    enabled: Boolean(auth.accessToken),
+    staleTime: 5 * 60 * 1000,
+  })
+
   const { data: debugStatus } = useQuery({
     queryKey: ['debug-status'],
     queryFn: async () => {
@@ -44,7 +52,7 @@ export function DebugFloatingViewer() {
         duration_seconds?: number
       }
     },
-    enabled: Boolean(auth.accessToken),
+    enabled: Boolean(auth.accessToken && profile?.is_admin),
     refetchInterval: (query) => (query.state.data?.enabled ? 5000 : false),
   })
 
@@ -55,7 +63,9 @@ export function DebugFloatingViewer() {
       return response.data as { lines: string; total_size: number }
     },
     enabled:
-      Boolean(auth.accessToken) && debugStatus?.enabled === true && sheetOpen,
+      Boolean(auth.accessToken && profile?.is_admin) &&
+      debugStatus?.enabled === true &&
+      sheetOpen,
     refetchInterval: 2000,
   })
 
@@ -142,7 +152,7 @@ export function DebugFloatingViewer() {
     autoScrollRef.current = scrollHeight - scrollTop - clientHeight < 50
   }
 
-  if (!debugStatus?.enabled) return null
+  if (!profile?.is_admin || !debugStatus?.enabled) return null
 
   return (
     <>
