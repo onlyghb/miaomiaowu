@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/go-webauthn/webauthn/webauthn"
+
+	"miaomiaowu/internal/brand"
 )
 
 // RP ID / origin 按请求 Host 推导,覆盖直连 localhost、反代、裸 IP、upstream 名几种部署形态。
@@ -45,6 +47,9 @@ func TestWebAuthnFor(t *testing.T) {
 			}
 			if wa.Config.RPID != tc.wantRPID {
 				t.Errorf("RPID = %q, want %q", wa.Config.RPID, tc.wantRPID)
+			}
+			if wa.Config.RPDisplayName != brand.Name {
+				t.Errorf("RPDisplayName = %q, want %q", wa.Config.RPDisplayName, brand.Name)
 			}
 			if len(wa.Config.RPOrigins) != 1 || wa.Config.RPOrigins[0] != tc.wantOrigin {
 				t.Errorf("RPOrigins = %v, want [%s]", wa.Config.RPOrigins, tc.wantOrigin)

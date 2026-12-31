@@ -20,6 +20,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"miaomiaowu/internal/brand"
 )
 
 // fakeSMTP 最小 SMTP 服务端:EHLO / STARTTLS / AUTH PLAIN|LOGIN / MAIL / RCPT / DATA / QUIT。
@@ -459,5 +461,34 @@ func TestSMTPChannelReceivesExpiryNotice(t *testing.T) {
 	_, subject, body := parsedMail(t, f.data)
 	if subject != "⏰ 订阅即将到期" || !strings.Contains(body, "用户: alice_01") || !strings.Contains(body, "剩余: 7 天") {
 		t.Fatalf("到期提醒邮件不对: %q %q", subject, body)
+	}
+}
+
+func TestSMTPChannelBrandDefaults(t *testing.T) {
+	ch, err := newSMTPChannel(map[string]string{
+		"host": "127.0.0.1", "security": "none",
+		"from": "noreply@example.com", "to": "a@example.com",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc := ch.(*smtpChannel)
+	if sc.from.Name != brand.Name {
+		t.Fatalf("默认 from.Name = %q, want %q", sc.from.Name, brand.Name)
+	}
+	raw, err := sc.buildMessage(Msg{Event: EventNodeProbeOffline}, time.Unix(0, 0).UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, subject, _ := parsedMail(t, string(raw))
+	if subject != brand.NotificationTitle {
+		t.Fatalf("默认主题 = %q, want %q", subject, brand.NotificationTitle)
+	}
+	from, _ := msg.Header.AddressList("From")
+	if len(from) != 1 || from[0].Name != brand.Name {
+		t.Fatalf("From 头 = %v, want Name %q", from, brand.Name)
+	}
+	if got := msg.Header.Get("X-Miaomiaowu-Event"); got != string(EventNodeProbeOffline) {
+		t.Fatalf("X-Miaomiaowu-Event = %q, want %q", got, EventNodeProbeOffline)
 	}
 }

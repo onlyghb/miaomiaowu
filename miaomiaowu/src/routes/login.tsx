@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, redirect, useNavigate } from '@tanstack/react-router'
+import { BRAND_NAME } from '@/config/brand'
 import { Upload, AlertTriangle, ArrowLeft, KeyRound } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuthStore } from '@/stores/auth-store'
@@ -24,6 +25,7 @@ import {
   InputOTPSlot,
 } from '@/components/ui/input-otp'
 import { Label } from '@/components/ui/label'
+import { BrandLockup } from '@/components/layout/brand-lockup'
 
 export const Route = createFileRoute('/login')({
   beforeLoad: () => {
@@ -198,9 +200,12 @@ function LoginView() {
   return (
     <div className='login-pixel-bg flex min-h-svh items-center justify-center px-4 py-12'>
       <Card className='w-full max-w-sm shadow-lg'>
-        <CardHeader className='space-y-2 text-center'>
-          <CardTitle className='text-2xl font-semibold'>登录妙妙屋</CardTitle>
-          <CardDescription>请输入用户账号以访问妙妙屋</CardDescription>
+        <CardHeader className='items-center space-y-2 text-center'>
+          <BrandLockup variant='stacked' className='mb-1' />
+          <CardTitle className='text-2xl font-semibold'>
+            登录 {BRAND_NAME}
+          </CardTitle>
+          <CardDescription>请输入用户账号以访问 {BRAND_NAME}</CardDescription>
         </CardHeader>
         <CardContent>
           <form className='space-y-6' onSubmit={onSubmit}>
@@ -389,7 +394,8 @@ function TwoFactorStep({
   return (
     <div className='login-pixel-bg flex min-h-svh items-center justify-center px-4 py-12'>
       <Card className='w-full max-w-sm shadow-lg'>
-        <CardHeader className='space-y-2 text-center'>
+        <CardHeader className='items-center space-y-2 text-center'>
+          <BrandLockup variant='stacked' showText className='mb-1' />
           <CardTitle className='text-2xl font-semibold'>两步验证</CardTitle>
           <CardDescription>
             {useRecovery ? '请输入恢复码' : '请输入验证器应用中的 6 位验证码'}
@@ -538,9 +544,10 @@ function InitialSetupView() {
   return (
     <div className='login-pixel-bg flex min-h-svh items-center justify-center px-4 py-12'>
       <Card className='w-full max-w-md shadow-lg'>
-        <CardHeader className='space-y-2 text-center'>
+        <CardHeader className='items-center space-y-2 text-center'>
+          <BrandLockup variant='stacked' className='mb-1' />
           <CardTitle className='text-2xl font-semibold'>
-            欢迎使用妙妙屋
+            欢迎使用 {BRAND_NAME}
           </CardTitle>
           <CardDescription>
             这是首次启动，请创建管理员账号。首次注册的用户将自动成为管理员。

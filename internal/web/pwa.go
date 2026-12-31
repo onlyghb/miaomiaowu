@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+
+	"miaomiaowu/internal/brand"
 )
 
 // PWA 安装支持:manifest + service worker,从妙妙屋X 移植。
@@ -24,8 +26,8 @@ const (
 	pwaEnabledPlaceholder = "__MMW_PWA_ENABLED__"
 	swVersionPlaceholder  = "__MMW_SW_VERSION__"
 
-	manifestAppName    = "妙妙屋"
-	manifestThemeColor = "#ffffff"
+	manifestAppName    = brand.Name
+	manifestThemeColor = "#F5F4EF"
 )
 
 // currentPWAEnabled 系统设置里的 PWA 开关(默认开),受 apprMu 保护。
@@ -39,8 +41,9 @@ type manifestIcon struct {
 }
 
 var builtinManifestIcons = []manifestIcon{
-	{Src: "/images/android-chrome-192x192.png", Sizes: "192x192", Type: "image/png", Purpose: "any"},
-	{Src: "/images/android-chrome-512x512.png", Sizes: "512x512", Type: "image/png", Purpose: "any"},
+	{Src: "/images/pwa-192x192.png", Sizes: "192x192", Type: "image/png", Purpose: "any"},
+	{Src: "/images/pwa-512x512.png", Sizes: "512x512", Type: "image/png", Purpose: "any"},
+	{Src: "/images/pwa-maskable-512x512.png", Sizes: "512x512", Type: "image/png", Purpose: "maskable"},
 }
 
 // SetPWAEnabled 系统设置里的 PWA 开关(默认开)。关掉后首屏 meta 告诉前端不要注册并注销已有的

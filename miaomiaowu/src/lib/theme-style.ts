@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@/config/brand'
 import { create } from 'zustand'
 import { getCookie, setCookie } from '@/lib/cookies'
 
@@ -7,7 +8,7 @@ const THEME_STYLE_COOKIE = 'mmw-theme-style'
 const THEME_STYLE_MAX_AGE = 60 * 60 * 24 * 365
 
 export const THEME_STYLE_OPTIONS: { value: ThemeStyle; label: string }[] = [
-  { value: 'miaomiaowu', label: '妙妙屋' },
+  { value: 'miaomiaowu', label: BRAND_NAME },
   { value: 'flat', label: '扁平' },
   { value: 'anime', label: '二次元' },
   { value: 'glass', label: '液态玻璃' },
@@ -43,11 +44,18 @@ export function applyThemeStyleToDocument(style: ThemeStyle): void {
     root.classList.add(`theme-${style}`)
   }
 
-  const favicon = document.querySelector<HTMLLinkElement>("link[rel~='icon']")
-  if (favicon) {
+  const favicons =
+    document.querySelectorAll<HTMLLinkElement>("link[rel~='icon']")
+  favicons.forEach((favicon) => {
+    if (!favicon.dataset.defaultHref) {
+      favicon.dataset.defaultHref =
+        favicon.getAttribute('href') || '/images/favicon.ico'
+    }
     favicon.href =
-      style === 'anime' ? '/images/anime-favicon.png' : './images/favicon.ico'
-  }
+      style === 'anime'
+        ? '/images/anime-favicon.png'
+        : favicon.dataset.defaultHref || '/images/favicon.ico'
+  })
 }
 
 interface ThemeStyleStore {

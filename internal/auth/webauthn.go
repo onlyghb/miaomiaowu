@@ -13,6 +13,8 @@ import (
 
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
+
+	"miaomiaowu/internal/brand"
 )
 
 // ErrWebAuthnInsecureContext 面板跑在裸 IP 或 http 上时返回。
@@ -67,7 +69,7 @@ func WebAuthnFor(r *http.Request, displayName string) (*webauthn.WebAuthn, error
 	}
 
 	if displayName == "" {
-		displayName = "妙妙屋"
+		displayName = brand.Name
 	}
 
 	return webauthn.New(&webauthn.Config{
