@@ -103,9 +103,18 @@ func TestIndexInjectsPWAPlaceholder(t *testing.T) {
 func withStaticFS(t *testing.T, files fstest.MapFS) {
 	t.Helper()
 	initOnce.Do(initialize)
-	saved := staticFS
+	apprMu.Lock()
+	savedFS := staticFS
+	savedVersion := currentSWVersion
 	staticFS = files
-	t.Cleanup(func() { staticFS = saved })
+	currentSWVersion = computeSWVersion(staticFS, indexBytes)
+	apprMu.Unlock()
+	t.Cleanup(func() {
+		apprMu.Lock()
+		staticFS = savedFS
+		currentSWVersion = savedVersion
+		apprMu.Unlock()
+	})
 }
 
 func TestServiceWorkerHeadersAndVersion(t *testing.T) {
@@ -160,5 +169,84 @@ func TestServiceWorkerMissingIs404(t *testing.T) {
 	Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/sw.js", nil))
 	if rec.Code != 404 {
 		t.Fatalf("status=%d", rec.Code)
+	}
+}
+
+func fetchSWBody(t *testing.T) string {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/sw.js", nil))
+	if rec.Code != 200 {
+		t.Fatalf("GET /sw.js status=%d", rec.Code)
+	}
+	return rec.Body.String()
+}
+
+// 更新 public/images/ 或 public/fonts/ 下的未哈希静态资源时,即使 index.html 没变,
+// swVersion() 和 /sw.js 中注入的版本号也必须随之变化,从而失效旧缓存。
+func TestServiceWorkerVersionChangesOnStaticAssetUpdate(t *testing.T) {
+	SetPWAEnabled(true)
+	const swTemplate = `const VERSION = '__MMW_SW_VERSION__'`
+
+	withStaticFS(t, fstest.MapFS{
+		"sw.js":                    {Data: []byte(swTemplate)},
+		"images/admin-avatar.webp": {Data: []byte("avatar-v1")},
+		"fonts/ui.woff2":           {Data: []byte("font-v1")},
+	})
+	v1 := swVersion()
+	body1 := fetchSWBody(t)
+	if !strings.Contains(body1, v1) {
+		t.Fatalf("/sw.js 未包含 v1=%q: %s", v1, body1)
+	}
+
+	// 相同文件集合应生成完全一致的确定性指纹。
+	withStaticFS(t, fstest.MapFS{
+		"sw.js":                    {Data: []byte(swTemplate)},
+		"images/admin-avatar.webp": {Data: []byte("avatar-v1")},
+		"fonts/ui.woff2":           {Data: []byte("font-v1")},
+	})
+	if got := swVersion(); got != v1 {
+		t.Fatalf("相同静态资源指纹不稳定: got=%q want=%q", got, v1)
+	}
+
+	// 修改 images/admin-avatar.webp 内容必须改变 swVersion() 和 /sw.js 响应。
+	withStaticFS(t, fstest.MapFS{
+		"sw.js":                    {Data: []byte(swTemplate)},
+		"images/admin-avatar.webp": {Data: []byte("avatar-v2")},
+		"fonts/ui.woff2":           {Data: []byte("font-v1")},
+	})
+	v2 := swVersion()
+	body2 := fetchSWBody(t)
+	if v2 == v1 {
+		t.Fatalf("修改 images/admin-avatar.webp 后 swVersion 未变化: %q", v2)
+	}
+	if !strings.Contains(body2, v2) || body2 == body1 {
+		t.Fatalf("/sw.js 未更新版本号: v1=%q v2=%q body=%s", v1, v2, body2)
+	}
+
+	// 修改 fonts/ 下的文件同样应改变 swVersion()。
+	withStaticFS(t, fstest.MapFS{
+		"sw.js":                    {Data: []byte(swTemplate)},
+		"images/admin-avatar.webp": {Data: []byte("avatar-v2")},
+		"fonts/ui.woff2":           {Data: []byte("font-v2")},
+	})
+	v3 := swVersion()
+	body3 := fetchSWBody(t)
+	if v3 == v2 {
+		t.Fatalf("修改 fonts/ui.woff2 后 swVersion 未变化: %q", v3)
+	}
+	if !strings.Contains(body3, v3) || body3 == body2 {
+		t.Fatalf("/sw.js 未随字体更新版本号: v2=%q v3=%q body=%s", v2, v3, body3)
+	}
+
+	// 仅改变文件路径(内容相同)也应改变 swVersion()。
+	withStaticFS(t, fstest.MapFS{
+		"sw.js":                  {Data: []byte(swTemplate)},
+		"images/user-avatar.png": {Data: []byte("avatar-v2")},
+		"fonts/ui.woff2":         {Data: []byte("font-v2")},
+	})
+	v4 := swVersion()
+	if v4 == v3 {
+		t.Fatalf("修改 images/ 下文件路径后 swVersion 未变化: %q", v4)
 	}
 }
