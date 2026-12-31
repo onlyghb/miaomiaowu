@@ -1,5 +1,5 @@
-import fs from 'fs'
 import path from 'path'
+import fs from 'fs'
 import { fileURLToPath } from 'url'
 
 const __filename = fileURLToPath(import.meta.url)
@@ -10,7 +10,8 @@ const siteConfigPath = path.resolve(__dirname, '../site.json')
 const siteConfig = JSON.parse(fs.readFileSync(siteConfigPath, 'utf-8'))
 
 // 如果 url 为空或为 "auto"，使用空字符串（让浏览器使用当前 URL）
-const siteUrl = siteConfig.url && siteConfig.url !== 'auto' ? siteConfig.url : ''
+const siteUrl =
+  siteConfig.url && siteConfig.url !== 'auto' ? siteConfig.url : ''
 
 // 读取 index.html（构建输出在 ../internal/web/dist）
 const indexPath = path.resolve(__dirname, '../../internal/web/dist/index.html')

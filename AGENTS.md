@@ -18,9 +18,12 @@ bash scripts/install-hooks.sh
 This sets `git config core.hooksPath .githooks` and ensures `.githooks/*` are executable:
 
 - `.githooks/pre-commit`: Checks exact staged index contents before committing (exporting the Git index into a temporary directory via `git checkout-index --all` and cleaning it up on exit so unstaged working-tree edits never leak into checks):
-  - Runs `scripts/check-no-binaries.sh --staged` to block compiled binaries or oversized files.
+  - Runs `scripts/check-no-binaries.sh --staged` to block compiled binaries or oversized files (including typechanges replacing symlinks with regular files).
+  - Enforces the single npm frontend lockfile rule (`miaomiaowu/package-lock.json` must be tracked; `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, and `bun.lockb` are rejected) before any early exit.
+  - Runs `scripts/check-shell-scripts.sh --staged --stage-dir "$STAGE_DIR" --allow-missing-shellcheck` on staged non-deleted shell scripts (running `sh -n` or `bash -n` strictly, and `shellcheck` strictly when installed locally).
+  - Runs `go mod verify` inside the staged snapshot whenever `go.mod` or `go.sum` is staged.
   - Runs `gofmt -l` on staged non-deleted `.go` files and `go vet` on affected existing Go packages inside the staged snapshot (creating a temporary `internal/web/dist/.pre-commit-placeholder` inside the snapshot directory without touching the working tree so `//go:embed dist/*` in `internal/web/handler.go` succeeds).
-  - Reuses `miaomiaowu/node_modules` via symlink inside the staged snapshot and runs `npx eslint --no-warn-ignored --max-warnings=0` on staged non-deleted `.ts`/`.tsx` files, `npx prettier --check --ignore-unknown` on staged non-deleted files inside `miaomiaowu/`, TypeScript project checks (`npx tsc --noEmit -p tsconfig.app.json` and `npx tsc --noEmit -p tsconfig.node.json`), and `npx knip` whenever frontend files are staged (including staged deletions).
+  - Reuses `miaomiaowu/node_modules` via symlink inside the staged snapshot and runs `npx eslint --no-warn-ignored --max-warnings=0` on staged non-deleted `.ts`/`.tsx`/`.js` files, `npx prettier --check --ignore-unknown` on staged non-deleted files inside `miaomiaowu/`, TypeScript project checks (`npx tsc --noEmit -p tsconfig.app.json` and `npx tsc --noEmit -p tsconfig.node.json`), and `npx knip` whenever frontend files are staged (including staged deletions).
 - `.githooks/post-commit`: Does **not** trigger releases automatically; prints a reminder to run `bash scripts/release.sh` manually if a commit message contains `[release]`.
 
 ## Important Build Order Requirement
@@ -45,11 +48,12 @@ npm run build
 - `npm run lint` runs `eslint . --max-warnings=0` and fails on any ESLint error or warning.
 - Auto-format frontend files with `npm run format`.
 - `npm run build` runs TypeScript compilation (`tsc -b`), bundles the Vite app into `../internal/web/dist`, and injects site config.
-- To verify repository hygiene and single-lockfile compliance locally (matching `.github/workflows/repo-hygiene.yml`), run from the repository root:
+- To verify repository hygiene, single-lockfile compliance, and shell script syntax/ShellCheck locally (matching `.github/workflows/repo-hygiene.yml`), run from the repository root:
 
 ```bash
 bash scripts/check-no-binaries.sh
 git ls-files --error-unmatch miaomiaowu/package-lock.json >/dev/null && ! git ls-files | grep -Eq '(^|/)(pnpm-lock\.yaml|yarn\.lock|bun\.lock|bun\.lockb)$'
+bash scripts/check-shell-scripts.sh
 ```
 
 ## Go Verification (repository root)
@@ -105,8 +109,18 @@ bash scripts/release.sh
 
 `scripts/release.sh` validates the `<summary>更新日志</summary>` marker in `README.md`, bumps and syncs version files, updates the changelog, stages only the release files, creates a commit with `.githooks/pre-commit` active, tags `v<version>`, and pushes `main` and the tag so `.github/workflows/build.yml` builds and publishes the GitHub Release.
 
-When modifying shell scripts (`scripts/release.sh`, `.githooks/*`, `install.sh`, `quick-install.sh`), also run shell syntax checks:
+When modifying any tracked shell script (all `*.sh` files plus scripts with `#!/bin/sh`, `#!/bin/bash`, or `#!/usr/bin/env bash` shebangs such as `.githooks/*` and `docker-entrypoint.sh`), run the unified shell syntax and ShellCheck guardrail (matching `.github/workflows/repo-hygiene.yml` and `.githooks/pre-commit`):
 
 ```bash
-bash -n scripts/release.sh .githooks/pre-commit .githooks/post-commit install.sh quick-install.sh
+bash scripts/check-shell-scripts.sh
+```
+
+Install `shellcheck` locally if it is not already available:
+
+```bash
+# macOS
+brew install shellcheck
+
+# Debian / Ubuntu
+sudo apt-get install shellcheck
 ```

@@ -61,5 +61,17 @@ export default defineConfig(
       // Prevent duplicate imports from the same module
       'no-duplicate-imports': 'error',
     },
+  },
+  {
+    extends: [js.configs.recommended],
+    files: ['eslint.config.js', 'scripts/**/*.js'],
+    languageOptions: {
+      ecmaVersion: 2022,
+      globals: globals.node,
+    },
+    rules: {
+      'no-console': 'off',
+      'prefer-const': 'error',
+    },
   }
 )

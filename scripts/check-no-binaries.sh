@@ -4,7 +4,7 @@ set -euo pipefail
 # Guardrail script to block compiled binaries (ELF, Mach-O, PE) and files > 5 MB.
 # Usage:
 #   scripts/check-no-binaries.sh           # Check all Git-tracked files
-#   scripts/check-no-binaries.sh --staged  # Check staged (Added/Copied/Modified) files
+#   scripts/check-no-binaries.sh --staged  # Check staged (Added/Copied/Modified/Typechanged) files
 
 MAX_SIZE_BYTES=$((5 * 1024 * 1024)) # 5 MiB
 MODE="tracked"
@@ -140,7 +140,7 @@ check_file() {
 if [[ "$MODE" == "staged" ]]; then
   while IFS= read -r -d '' file; do
     check_file "$file"
-  done < <(git diff --cached --name-only -z --diff-filter=ACM)
+  done < <(git diff --cached --name-only --no-renames -z --diff-filter=ACMT)
 else
   while IFS= read -r -d '' file; do
     check_file "$file"

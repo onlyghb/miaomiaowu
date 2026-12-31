@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# pre-commit hook: check staged Go and frontend files before committing
+# pre-commit hook: check staged Go, frontend, shell, and hygiene rules before committing
 
 set -euo pipefail
 
@@ -7,16 +7,24 @@ REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
 
 STAGED_GO_ALL_FILES=()
+STAGED_GO_MOD_FILES=()
 STAGED_FRONTEND_ALL_FILES=()
+HAS_STAGED_NON_DELETED=0
 
 while IFS= read -r -d '' file; do
   if [[ "$file" == *.go ]]; then
     STAGED_GO_ALL_FILES+=("$file")
+  elif [[ "$file" == "go.mod" || "$file" == "go.sum" ]]; then
+    STAGED_GO_MOD_FILES+=("$file")
   elif [[ "$file" == miaomiaowu/* ]]; then
     rel_path="${file#miaomiaowu/}"
     STAGED_FRONTEND_ALL_FILES+=("$rel_path")
   fi
-done < <(git diff --cached --name-only --no-renames --diff-filter=ACMRD -z)
+done < <(git diff --cached --name-only --no-renames --diff-filter=ACMRTD -z)
+
+if git diff --cached --name-only --no-renames --diff-filter=ACMT | grep -q .; then
+  HAS_STAGED_NON_DELETED=1
+fi
 
 STATUS=0
 
@@ -26,22 +34,47 @@ if [ -f "$REPO_ROOT/scripts/check-no-binaries.sh" ]; then
   fi
 fi
 
-if [ ${#STAGED_GO_ALL_FILES[@]} -eq 0 ] && [ ${#STAGED_FRONTEND_ALL_FILES[@]} -eq 0 ]; then
+# Enforce single npm frontend lockfile (matches .github/workflows/repo-hygiene.yml)
+if ! git ls-files --error-unmatch miaomiaowu/package-lock.json >/dev/null 2>&1; then
+  echo "❌ Required frontend lockfile miaomiaowu/package-lock.json is not tracked in git."
+  STATUS=1
+fi
+DISALLOWED_LOCKFILES="$(git ls-files | grep -E '(^|/)(pnpm-lock\.yaml|yarn\.lock|bun\.lock|bun\.lockb)$' || true)"
+if [ -n "$DISALLOWED_LOCKFILES" ]; then
+  echo "❌ Alternate package manager lockfile(s) must not be tracked (use npm with miaomiaowu/package-lock.json):"
+  echo "$DISALLOWED_LOCKFILES"
+  STATUS=1
+fi
+
+if [ ${#STAGED_GO_ALL_FILES[@]} -eq 0 ] && [ ${#STAGED_GO_MOD_FILES[@]} -eq 0 ] && [ ${#STAGED_FRONTEND_ALL_FILES[@]} -eq 0 ] && [ "$HAS_STAGED_NON_DELETED" -eq 0 ]; then
   exit "$STATUS"
 fi
 
 STAGE_DIR=""
-cleanup() {
-  if [ -n "$STAGE_DIR" ] && [ -d "$STAGE_DIR" ]; then
-    rm -rf "$STAGE_DIR"
-  fi
-}
-trap cleanup EXIT
+trap 'if [ -n "$STAGE_DIR" ] && [ -d "$STAGE_DIR" ]; then rm -rf "$STAGE_DIR"; fi' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
 STAGE_DIR="$(mktemp -d)"
 git checkout-index --all --prefix="$STAGE_DIR/"
+
+if [ "$HAS_STAGED_NON_DELETED" -eq 1 ] && [ -f "$REPO_ROOT/scripts/check-shell-scripts.sh" ]; then
+  if ! bash "$REPO_ROOT/scripts/check-shell-scripts.sh" --staged --stage-dir "$STAGE_DIR" --allow-missing-shellcheck; then
+    STATUS=1
+  fi
+fi
+
+if [ ${#STAGED_GO_MOD_FILES[@]} -gt 0 ]; then
+  if ! command -v go >/dev/null 2>&1; then
+    echo "❌ Go toolchain (go) is required to commit go.mod/go.sum."
+    exit 1
+  fi
+
+  if ! (cd "$STAGE_DIR" && go mod verify); then
+    echo "❌ go mod verify failed on staged go.mod/go.sum."
+    STATUS=1
+  fi
+fi
 
 STAGED_GO_FILES=()
 for f in "${STAGED_GO_ALL_FILES[@]}"; do
@@ -55,7 +88,7 @@ STAGED_ESLINT_FILES=()
 for rel_path in "${STAGED_FRONTEND_ALL_FILES[@]}"; do
   if [ -f "$STAGE_DIR/miaomiaowu/$rel_path" ]; then
     STAGED_FRONTEND_FILES+=("$rel_path")
-    if [[ "$rel_path" == *.ts || "$rel_path" == *.tsx ]]; then
+    if [[ "$rel_path" == *.ts || "$rel_path" == *.tsx || "$rel_path" == *.js ]]; then
       STAGED_ESLINT_FILES+=("$rel_path")
     fi
   fi
