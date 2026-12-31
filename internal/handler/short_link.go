@@ -177,35 +177,7 @@ func NewUserCustomShortCodeSelfHandler(repo *storage.TrafficRepository) http.Han
 				return
 			}
 
-			code := strings.TrimSpace(payload.CustomShortCode)
-			for _, c := range code {
-				if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') {
-					writeError(w, http.StatusBadRequest, errors.New("自定义连接只能包含字母和数字"))
-					return
-				}
-			}
-
-			if code != "" {
-				userCodes, err := repo.GetAllUserShortCodes(r.Context())
-				if err == nil {
-					if un, exists := userCodes[code]; exists && un != username {
-						writeError(w, http.StatusConflict, errors.New("该自定义连接已被其他用户使用"))
-						return
-					}
-				}
-			}
-
-			if err := repo.UpdateUserCustomShortCode(r.Context(), username, code); err != nil {
-				writeError(w, http.StatusConflict, errors.New(err.Error()))
-				return
-			}
-
-			if m := GetSilentModeManager(); m != nil {
-				m.InvalidateShortLinkCache()
-			}
-
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]string{"status": "updated"})
+			updateUserCustomShortCode(w, r, repo, username, payload.CustomShortCode, false)
 
 		default:
 			writeError(w, http.StatusMethodNotAllowed, errors.New("method not allowed"))
