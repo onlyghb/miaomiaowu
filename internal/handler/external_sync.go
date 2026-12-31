@@ -103,12 +103,14 @@ func applyNodeNameFilterToProxies(proxies []any, filterRegex *regexp.Regexp, fil
 
 	for _, proxy := range proxies {
 		if proxyMap, ok := proxy.(map[string]any); ok {
-			if proxyName, ok := proxyMap["name"].(string); ok {
-				if filterRegex.MatchString(proxyName) {
-					filteredCount++
-					logger.Info("[外部订阅同步] 过滤节点", "name", proxyName, "pattern", filterPattern)
-					continue
-				}
+			proxyName, _ := proxyMap["name"].(string)
+			if proxyName == "" {
+				proxyName, _ = proxyMap["tag"].(string)
+			}
+			if proxyName != "" && filterRegex.MatchString(proxyName) {
+				filteredCount++
+				logger.Info("[外部订阅同步] 过滤节点", "name", proxyName, "pattern", filterPattern)
+				continue
 			}
 		}
 		filteredProxies = append(filteredProxies, proxy)
@@ -401,7 +403,7 @@ func syncSingleExternalSubscriptionWithSelection(ctx context.Context, client *ht
 	// 使用订阅保存的 User-Agent，如果为空则使用默认值
 	userAgent := sub.UserAgent
 	if userAgent == "" {
-		userAgent = "clash-meta/2.4.0"
+		userAgent = defaultSingboxFetchUserAgent
 	}
 	req.Header.Set("User-Agent", userAgent)
 	logger.Info("[外部订阅同步] 使用 User-Agent", "user_agent", userAgent)
@@ -439,13 +441,23 @@ func syncSingleExternalSubscriptionWithSelection(ctx context.Context, client *ht
 
 	var proxies []any
 
-	// 首先尝试解析为 YAML (Clash 格式)
-	var yamlContent map[string]any
-	if err := yaml.Unmarshal(body, &yamlContent); err == nil {
-		// YAML 解析成功，提取 proxies
-		if p, ok := yamlContent["proxies"].([]any); ok && len(p) > 0 {
-			proxies = p
-			logger.Info("[外部订阅同步] 解析为 Clash YAML 格式", "name", sub.Name, "count", len(proxies))
+	// 首先尝试解析为 sing-box JSON 格式
+	if sbNodes, _, ok := singbox.ExtractNodesFromSingboxConfig(body); ok && len(sbNodes) > 0 {
+		for _, node := range sbNodes {
+			proxies = append(proxies, node)
+		}
+		logger.Info("[外部订阅同步] 解析为 sing-box JSON 格式", "name", sub.Name, "count", len(proxies))
+	}
+
+	// 如果不是 sing-box JSON，尝试解析为 YAML (Clash 格式)
+	if len(proxies) == 0 {
+		var yamlContent map[string]any
+		if err := yaml.Unmarshal(body, &yamlContent); err == nil {
+			// YAML 解析成功，提取 proxies
+			if p, ok := yamlContent["proxies"].([]any); ok && len(p) > 0 {
+				proxies = p
+				logger.Info("[外部订阅同步] 解析为 Clash YAML 格式", "name", sub.Name, "count", len(proxies))
+			}
 		}
 	}
 
