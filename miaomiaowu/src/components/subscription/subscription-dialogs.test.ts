@@ -3,6 +3,7 @@ import { resolveDialogCloseDecision } from '@/hooks/use-guarded-dialog-close'
 import {
   type SubscriptionFormValues,
   type SubscriptionImportValues,
+  classifySubscriptionDeliveryMode,
   isSubscriptionFormDirty,
   isSubscriptionFormSaveBlockedByLookupError,
   isSubscriptionImportDirty,
@@ -112,7 +113,9 @@ describe('subscription form dirty and lookup error guards', () => {
     selectedNodeIds: [2, 1],
     templateFilename: 'singbox.json',
     expireAtLocal: '2027-01-01T00:00',
+    trafficLimit: '500',
     customShortCode: 'vip01',
+    rawOutput: false,
   }
 
   it('treats identical values and differently ordered tag/node selections as clean', () => {
@@ -154,11 +157,53 @@ describe('subscription form dirty and lookup error guards', () => {
       isSubscriptionFormDirty({ ...baseForm, expireAtLocal: '' }, baseForm)
     ).toBe(true)
     expect(
+      isSubscriptionFormDirty({ ...baseForm, trafficLimit: '' }, baseForm)
+    ).toBe(true)
+    expect(
+      isSubscriptionFormDirty({ ...baseForm, trafficLimit: '1000' }, baseForm)
+    ).toBe(true)
+    expect(
+      isSubscriptionFormDirty({ ...baseForm, rawOutput: true }, baseForm)
+    ).toBe(true)
+    expect(
       isSubscriptionFormDirty(
         { ...baseForm, customShortCode: 'vip02' },
         baseForm
       )
     ).toBe(true)
+  })
+
+  it('classifies subscription delivery mode using runtime delivery precedence', () => {
+    // raw_output wins even if dynamic rules are present
+    expect(
+      classifySubscriptionDeliveryMode({
+        raw_output: true,
+        all_nodes: true,
+        template_filename: 'default.json',
+        selected_tags: ['HK'],
+      })
+    ).toBe('raw')
+    expect(classifySubscriptionDeliveryMode({ all_nodes: true })).toBe(
+      'dynamic'
+    )
+    expect(
+      classifySubscriptionDeliveryMode({ template_filename: 'tpl.JSON' })
+    ).toBe('dynamic')
+    expect(classifySubscriptionDeliveryMode({ selected_tags: ['HK'] })).toBe(
+      'dynamic'
+    )
+    expect(classifySubscriptionDeliveryMode({ selected_node_ids: [1] })).toBe(
+      'dynamic'
+    )
+    expect(
+      classifySubscriptionDeliveryMode({
+        raw_output: false,
+        all_nodes: false,
+        template_filename: '',
+        selected_tags: [],
+        selected_node_ids: [],
+      })
+    ).toBe('static')
   })
 
   it('blocks saving when current selection depends on a failed lookup', () => {

@@ -87,6 +87,8 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import type { SubscriptionConfigDialogTarget } from '@/components/subscription/subscription-config-dialog'
+import { classifySubscriptionDeliveryMode } from '@/components/subscription/subscription-dialog-guards'
 import {
   type SubscriptionStatusFilter,
   getNextRadioIndex,
@@ -156,10 +158,18 @@ type SubscribeFile = {
   file_short_code?: string
   custom_short_code?: string
   raw_output?: boolean
+  traffic_limit?: number | null
   expire_at?: string | null
   created_at: string
   updated_at: string
   latest_version?: number
+}
+
+function formatTrafficLimitGB(limit: number): string {
+  const formatted = Number.isInteger(limit)
+    ? String(limit)
+    : Number(limit.toFixed(2)).toString()
+  return `${formatted} GB`
 }
 
 // 「自动识别」的图标(lucide sparkles 轮廓),内联 data URI 以便和客户端图标一样用 <img>
@@ -337,7 +347,8 @@ function SubscriptionPage() {
   )
   const [deletingFile, setDeletingFile] = useState<SubscribeFile | null>(null)
   const [usersTarget, setUsersTarget] = useState<SubscribeFile | null>(null)
-  const [configTarget, setConfigTarget] = useState<SubscribeFile | null>(null)
+  const [configTarget, setConfigTarget] =
+    useState<SubscriptionConfigDialogTarget | null>(null)
   const [reorderDialogOpen, setReorderDialogOpen] = useState(false)
   const [importDialogState, setImportDialogState] = useState<{
     open: boolean
@@ -846,6 +857,13 @@ function SubscriptionPage() {
               const adminDetail = isAdmin
                 ? adminFilesById.get(file.id)
                 : undefined
+              const deliveryMode = classifySubscriptionDeliveryMode({
+                raw_output: adminDetail?.raw_output ?? file.raw_output,
+                all_nodes: adminDetail?.all_nodes,
+                template_filename: adminDetail?.template_filename,
+                selected_tags: adminDetail?.selected_tags,
+                selected_node_ids: adminDetail?.selected_node_ids,
+              })
               const scopeBadgeLabel = adminDetail
                 ? adminDetail.all_nodes
                   ? '全部节点'
@@ -943,10 +961,26 @@ function SubscriptionPage() {
                               编辑订阅
                             </DropdownMenuItem>
                             <DropdownMenuItem
-                              onClick={() => setConfigTarget(file)}
+                              onClick={() =>
+                                setConfigTarget({
+                                  id: file.id,
+                                  name: file.name,
+                                  filename: file.filename,
+                                  raw_output:
+                                    adminDetail?.raw_output ?? file.raw_output,
+                                  all_nodes: adminDetail?.all_nodes,
+                                  selected_tags: adminDetail?.selected_tags,
+                                  selected_node_ids:
+                                    adminDetail?.selected_node_ids,
+                                  template_filename:
+                                    adminDetail?.template_filename,
+                                })
+                              }
                             >
                               <FileCode2 className='mr-2 size-4' />
-                              查看/编辑配置
+                              {deliveryMode === 'dynamic'
+                                ? '查看实时配置'
+                                : '查看/编辑配置'}
                             </DropdownMenuItem>
                             <DropdownMenuItem
                               onClick={() => setUsersTarget(file)}
@@ -993,6 +1027,18 @@ function SubscriptionPage() {
                           className='text-muted-foreground'
                         >
                           永久有效
+                        </Badge>
+                      )}
+                      {file.traffic_limit != null && file.traffic_limit > 0 ? (
+                        <Badge variant='outline'>
+                          流量: {formatTrafficLimitGB(file.traffic_limit)}
+                        </Badge>
+                      ) : (
+                        <Badge
+                          variant='outline'
+                          className='text-muted-foreground'
+                        >
+                          不限流量
                         </Badge>
                       )}
                       {scopeBadgeLabel ? (
@@ -1478,6 +1524,18 @@ function SubscriptionPage() {
                   setConfigTarget(null)
                 }
               }}
+              onEditRules={
+                adminFilesById.has(configTarget.id)
+                  ? () => {
+                      const detail = adminFilesById.get(configTarget.id)
+                      setConfigTarget(null)
+                      if (detail) {
+                        setEditingFile(detail)
+                        setFormDialogOpen(true)
+                      }
+                    }
+                  : undefined
+              }
             />
           ) : null}
 

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"miaomiaowu/internal/auth"
 	"miaomiaowu/internal/logger"
 	"net/http"
@@ -26,6 +27,71 @@ import (
 
 type subscribeFilesHandler struct {
 	repo *storage.TrafficRepository
+}
+
+const (
+	subscribeDeliveryModeRaw     = "raw"
+	subscribeDeliveryModeDynamic = "dynamic"
+	subscribeDeliveryModeStatic  = "static"
+)
+
+func classifySubscribeDeliveryMode(file storage.SubscribeFile) string {
+	if file.RawOutput {
+		return subscribeDeliveryModeRaw
+	}
+	if file.AllNodes ||
+		isSingboxTemplateFile(file.TemplateFilename) ||
+		len(file.SelectedTags) > 0 ||
+		len(file.SelectedNodeIDs) > 0 {
+		return subscribeDeliveryModeDynamic
+	}
+	return subscribeDeliveryModeStatic
+}
+
+func sanitizeRawSubscribeFilename(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", errors.New("文件名不能为空")
+	}
+	if filepath.Base(name) != name || strings.Contains(name, "..") || strings.ContainsAny(name, `/\`) {
+		return "", errors.New("文件名不能包含路径或 ..")
+	}
+	for _, char := range name {
+		if char < 0x20 || char == 0x7f {
+			return "", errors.New("文件名包含控制字符")
+		}
+	}
+	return name, nil
+}
+
+func validateTrafficLimit(limit *float64) error {
+	if limit == nil {
+		return nil
+	}
+	if math.IsNaN(*limit) || math.IsInf(*limit, 0) || *limit <= 0 {
+		return errors.New("流量限制必须为大于 0 的有效数字")
+	}
+	return nil
+}
+
+type optionalTrafficLimit struct {
+	Set   bool
+	Value *float64
+}
+
+func (o *optionalTrafficLimit) UnmarshalJSON(data []byte) error {
+	o.Set = true
+	trimmed := bytes.TrimSpace(data)
+	if bytes.Equal(trimmed, []byte("null")) {
+		o.Value = nil
+		return nil
+	}
+	var v float64
+	if err := json.Unmarshal(trimmed, &v); err != nil {
+		return err
+	}
+	o.Value = &v
+	return nil
 }
 
 func sanitizeSubscribeFilename(name string) (string, error) {
@@ -251,6 +317,13 @@ func (h *subscribeFilesHandler) handleCreate(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	file.ExpireAt = expireAt
+	if req.TrafficLimit.Set {
+		if err := validateTrafficLimit(req.TrafficLimit.Value); err != nil {
+			writeBadRequest(w, err.Error())
+			return
+		}
+		file.TrafficLimit = req.TrafficLimit.Value
+	}
 
 	created, err := h.repo.CreateSubscribeFile(r.Context(), file)
 	if err != nil {
@@ -531,9 +604,12 @@ func (h *subscribeFilesHandler) handleUpload(w http.ResponseWriter, r *http.Requ
 			writeBadRequest(w, err.Error())
 			return
 		}
-	} else if filepath.Base(filename) != filename || strings.Contains(filename, "..") || strings.ContainsAny(filename, `/\`) {
-		writeBadRequest(w, "文件名不能包含路径或 ..")
-		return
+	} else {
+		filename, err = sanitizeRawSubscribeFilename(filename)
+		if err != nil {
+			writeBadRequest(w, err.Error())
+			return
+		}
 	}
 	if err := h.ensureFilenameAvailable(r.Context(), filename); err != nil {
 		writeError(w, http.StatusConflict, err)
@@ -610,8 +686,12 @@ func (h *subscribeFilesHandler) handleUpdate(w http.ResponseWriter, r *http.Requ
 	if req.RawOutput != nil {
 		existing.RawOutput = *req.RawOutput
 	}
-	if req.TrafficLimit != nil {
-		existing.TrafficLimit = req.TrafficLimit
+	if req.TrafficLimit.Set {
+		if err := validateTrafficLimit(req.TrafficLimit.Value); err != nil {
+			writeBadRequest(w, err.Error())
+			return
+		}
+		existing.TrafficLimit = req.TrafficLimit.Value
 	}
 	templateJustBound := false
 	tagsChanged := false
@@ -668,23 +748,37 @@ func (h *subscribeFilesHandler) handleUpdate(w http.ResponseWriter, r *http.Requ
 	oldFilename := existing.Filename
 	needRenameFile := false
 	if req.Filename != "" && req.Filename != existing.Filename {
-		// [安全] 必须走 sanitizeSubscribeFilename(和创建/上传一致):此前这里只校验扩展名,
-		// 漏了 ../、/ 校验,可把文件 os.Rename 到 subscribes/ 之外(路径穿越写)。
-		safeName, serr := sanitizeSubscribeFilename(req.Filename)
+		// [安全] 必须走安全校验(和创建/上传一致)，防止路径穿越与控制字符。
+		var (
+			safeName string
+			serr     error
+		)
+		if existing.RawOutput {
+			safeName, serr = sanitizeRawSubscribeFilename(req.Filename)
+		} else {
+			defaultExt := ".json"
+			oldExt := strings.ToLower(filepath.Ext(oldFilename))
+			if oldExt == ".yaml" || oldExt == ".yml" {
+				defaultExt = oldExt
+			}
+			safeName, serr = sanitizeSubscribeFilenameWithDefaultExt(req.Filename, defaultExt)
+		}
 		if serr != nil {
 			writeError(w, http.StatusBadRequest, serr)
 			return
 		}
 		req.Filename = safeName
 
-		// 检查新文件名是否已被其他订阅使用
-		if existingFile, err := h.repo.GetSubscribeFileByFilename(r.Context(), req.Filename); err == nil && existingFile.ID != id {
-			writeError(w, http.StatusConflict, errors.New("文件名已被其他订阅使用"))
-			return
-		}
+		if safeName != oldFilename {
+			// 检查新文件名是否已被其他订阅使用
+			if existingFile, err := h.repo.GetSubscribeFileByFilename(r.Context(), safeName); err == nil && existingFile.ID != id {
+				writeError(w, http.StatusConflict, errors.New("文件名已被其他订阅使用"))
+				return
+			}
 
-		existing.Filename = req.Filename
-		needRenameFile = true
+			existing.Filename = safeName
+			needRenameFile = true
+		}
 	}
 
 	updated, err := h.repo.UpdateSubscribeFile(r.Context(), existing)
@@ -720,8 +814,8 @@ func (h *subscribeFilesHandler) handleUpdate(w http.ResponseWriter, r *http.Requ
 		// 如果旧文件不存在，只更新数据库记录，不报错
 	}
 
-	// 如果绑定了 sing-box 模板或标签变化，从模板重新生成订阅文件
-	if (templateJustBound || tagsChanged) && isSingboxTemplateFile(updated.TemplateFilename) {
+	// 如果绑定了 sing-box 模板或标签变化，从模板重新生成订阅文件（原始输出模式不覆盖磁盘文件）
+	if !updated.RawOutput && (templateJustBound || tagsChanged) && isSingboxTemplateFile(updated.TemplateFilename) {
 		go func() {
 			ctx := context.Background()
 			username := auth.UsernameFromContext(r.Context())
@@ -808,19 +902,19 @@ func parseFilenameFromContentDisposition(header string) string {
 }
 
 type subscribeFileRequest struct {
-	Name             string   `json:"name"`
-	Description      *string  `json:"description,omitempty"`
-	URL              string   `json:"url"`
-	Type             string   `json:"type"`
-	Filename         string   `json:"filename"`
-	TemplateFilename *string  `json:"template_filename,omitempty"`
-	SelectedTags     []string `json:"selected_tags,omitempty"`
-	SelectedNodeIDs  []int64  `json:"selected_node_ids,omitempty"`
-	AllNodes         *bool    `json:"all_nodes,omitempty"`
-	CustomShortCode  *string  `json:"custom_short_code,omitempty"` // 自定义短链接码
-	ExpireAt         *string  `json:"expire_at,omitempty"`
-	RawOutput        *bool    `json:"raw_output,omitempty"` // 非Clash配置，直接输出原始内容
-	TrafficLimit     *float64 `json:"traffic_limit,omitempty"`
+	Name             string               `json:"name"`
+	Description      *string              `json:"description,omitempty"`
+	URL              string               `json:"url"`
+	Type             string               `json:"type"`
+	Filename         string               `json:"filename"`
+	TemplateFilename *string              `json:"template_filename,omitempty"`
+	SelectedTags     []string             `json:"selected_tags,omitempty"`
+	SelectedNodeIDs  []int64              `json:"selected_node_ids,omitempty"`
+	AllNodes         *bool                `json:"all_nodes,omitempty"`
+	CustomShortCode  *string              `json:"custom_short_code,omitempty"` // 自定义短链接码
+	ExpireAt         *string              `json:"expire_at,omitempty"`
+	RawOutput        *bool                `json:"raw_output,omitempty"` // 非Clash配置，直接输出原始内容
+	TrafficLimit     optionalTrafficLimit `json:"traffic_limit"`
 }
 
 type subscribeFileDTO struct {
@@ -922,6 +1016,10 @@ func (h *subscribeFilesHandler) handleCreateFromConfig(w http.ResponseWriter, r 
 	}
 	if req.Content == "" {
 		writeBadRequest(w, "配置内容不能为空")
+		return
+	}
+	if err := validateTrafficLimit(req.TrafficLimit); err != nil {
+		writeBadRequest(w, err.Error())
 		return
 	}
 
@@ -1031,13 +1129,37 @@ func (h *subscribeFilesHandler) handleGetContent(w http.ResponseWriter, r *http.
 	}
 
 	// 检查文件是否存在于数据库
-	_, err = h.repo.GetSubscribeFileByFilename(r.Context(), filename)
+	subscribeFile, err := h.repo.GetSubscribeFileByFilename(r.Context(), filename)
 	if err != nil {
 		if errors.Is(err, storage.ErrSubscribeFileNotFound) {
 			writeError(w, http.StatusNotFound, errors.New("订阅文件不存在"))
 			return
 		}
 		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+
+	mode := classifySubscribeDeliveryMode(subscribeFile)
+	if mode == subscribeDeliveryModeDynamic {
+		rawFormat := strings.TrimSpace(r.URL.Query().Get("format"))
+		if rawFormat == "" {
+			rawFormat = strings.TrimSpace(r.URL.Query().Get("t"))
+		}
+		username := auth.UsernameFromContext(r.Context())
+		subHandler := NewSubscriptionHandlerConcrete(h.repo, "subscribes")
+		liveContent, resolvedFormat, contentType, genErr := subHandler.generateDynamicPreview(r.Context(), username, subscribeFile, rawFormat)
+		if genErr != nil {
+			writeError(w, http.StatusInternalServerError, genErr)
+			return
+		}
+		respondJSON(w, http.StatusOK, map[string]any{
+			"content":      string(liveContent),
+			"mode":         mode,
+			"read_only":    true,
+			"format":       resolvedFormat,
+			"content_type": contentType,
+			"raw_output":   false,
+		})
 		return
 	}
 
@@ -1054,7 +1176,10 @@ func (h *subscribeFilesHandler) handleGetContent(w http.ResponseWriter, r *http.
 	}
 
 	respondJSON(w, http.StatusOK, map[string]any{
-		"content": string(content),
+		"content":    string(content),
+		"mode":       mode,
+		"read_only":  false,
+		"raw_output": subscribeFile.RawOutput,
 	})
 }
 
@@ -1083,6 +1208,11 @@ func (h *subscribeFilesHandler) handleUpdateContent(w http.ResponseWriter, r *ht
 		return
 	}
 
+	if classifySubscribeDeliveryMode(subscribeFile) == subscribeDeliveryModeDynamic {
+		writeError(w, http.StatusConflict, errors.New("动态订阅由数据库节点与模板实时生成，不支持直接编辑文件内容，请通过编辑订阅规则或模板进行修改"))
+		return
+	}
+
 	// 解析请求体
 	var req struct {
 		Content string `json:"content"`
@@ -1097,41 +1227,43 @@ func (h *subscribeFilesHandler) handleUpdateContent(w http.ResponseWriter, r *ht
 		return
 	}
 
-	trimmedUpdate := strings.TrimSpace(req.Content)
-	if strings.HasPrefix(trimmedUpdate, "{") {
-		validationResult := validator.ValidateSingboxConfig([]byte(req.Content))
-		if !validationResult.Valid {
-			logger.Info("[更新订阅文件] [配置校验] 校验失败", "filename", filename)
-			var errorMessages []string
-			for _, issue := range validationResult.Issues {
-				if issue.Level == validator.ErrorLevel {
-					errorMsg := issue.Message
-					if issue.Location != "" {
-						errorMsg = fmt.Sprintf("%s (位置: %s)", errorMsg, issue.Location)
+	contentToSave := req.Content
+	if !subscribeFile.RawOutput {
+		trimmedUpdate := strings.TrimSpace(req.Content)
+		if strings.HasPrefix(trimmedUpdate, "{") {
+			validationResult := validator.ValidateSingboxConfig([]byte(req.Content))
+			if !validationResult.Valid {
+				logger.Info("[更新订阅文件] [配置校验] 校验失败", "filename", filename)
+				var errorMessages []string
+				for _, issue := range validationResult.Issues {
+					if issue.Level == validator.ErrorLevel {
+						errorMsg := issue.Message
+						if issue.Location != "" {
+							errorMsg = fmt.Sprintf("%s (位置: %s)", errorMsg, issue.Location)
+						}
+						errorMessages = append(errorMessages, errorMsg)
+						logger.Info("[更新订阅文件] [配置校验] 错误", "message", errorMsg)
 					}
-					errorMessages = append(errorMessages, errorMsg)
-					logger.Info("[更新订阅文件] [配置校验] 错误", "message", errorMsg)
+				}
+				writeError(w, http.StatusBadRequest, errors.New("配置校验失败: "+strings.Join(errorMessages, "; ")))
+				return
+			}
+			for _, issue := range validationResult.Issues {
+				if issue.Level == validator.WarningLevel {
+					logger.Info("[更新订阅文件] [配置校验] 警告", "message", issue.Message, "location", issue.Location)
 				}
 			}
-			writeError(w, http.StatusBadRequest, errors.New("配置校验失败: "+strings.Join(errorMessages, "; ")))
-			return
-		}
-		for _, issue := range validationResult.Issues {
-			if issue.Level == validator.WarningLevel {
-				logger.Info("[更新订阅文件] [配置校验] 警告", "message", issue.Message, "location", issue.Location)
+		} else {
+			// 兼容旧 YAML 格式订阅文件
+			var rootNode yaml.Node
+			if err := yaml.Unmarshal([]byte(req.Content), &rootNode); err != nil {
+				writeError(w, http.StatusBadRequest, errors.New("内容不是有效的 JSON 或 YAML 格式: "+err.Error()))
+				return
 			}
 		}
-	} else {
-		// 兼容旧 YAML 格式订阅文件
-		var rootNode yaml.Node
-		if err := yaml.Unmarshal([]byte(req.Content), &rootNode); err != nil {
-			writeError(w, http.StatusBadRequest, errors.New("内容不是有效的 JSON 或 YAML 格式: "+err.Error()))
-			return
-		}
+		// 非原始输出模式清理 Unicode 转义引号
+		contentToSave = RemoveUnicodeEscapeQuotes(req.Content)
 	}
-
-	// 直接保存前端发送的内容
-	contentToSave := RemoveUnicodeEscapeQuotes(req.Content)
 
 	// 保存文件
 	filePath := filepath.Join("subscribes", filename)
@@ -1224,6 +1356,10 @@ func (h *subscribeFilesHandler) handleCreateAggregate(w http.ResponseWriter, r *
 		writeBadRequest(w, "过期时间格式不正确，需为 RFC3339")
 		return
 	}
+	if err := validateTrafficLimit(req.TrafficLimit); err != nil {
+		writeBadRequest(w, err.Error())
+		return
+	}
 
 	customShortCode := ""
 	if req.CustomShortCode != nil {
@@ -1244,7 +1380,7 @@ func (h *subscribeFilesHandler) handleCreateAggregate(w http.ResponseWriter, r *
 	if filename == "" {
 		filename = req.Name
 	}
-	filename, err = sanitizeSubscribeFilename(filename)
+	filename, err = sanitizeSubscribeFilenameWithDefaultExt(filename, ".json")
 	if err != nil {
 		writeBadRequest(w, err.Error())
 		return

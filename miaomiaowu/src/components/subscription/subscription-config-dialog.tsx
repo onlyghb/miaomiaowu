@@ -3,6 +3,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AlertCircle,
   AlertTriangle,
+  Check,
+  Copy,
+  Info,
   Loader2,
   RefreshCw,
   RotateCcw,
@@ -31,21 +34,57 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
 import {
   type ConfigEditorDraft,
+  type SubscriptionDeliveryMode,
+  classifySubscriptionDeliveryMode,
   resolveConfigEditorState,
 } from '@/components/subscription/subscription-dialog-guards'
 import { UnsavedChangesAlertDialog } from '@/components/subscription/unsaved-changes-alert-dialog'
 
+export type SubscriptionConfigDialogTarget = {
+  id: number
+  name: string
+  filename: string
+  raw_output?: boolean
+  all_nodes?: boolean
+  selected_tags?: string[]
+  selected_node_ids?: number[]
+  template_filename?: string
+}
+
+type PreviewFormat = 'sing-box' | 'clash' | 'surge'
+
+const PREVIEW_FORMATS: Array<{ value: PreviewFormat; label: string }> = [
+  { value: 'sing-box', label: 'sing-box JSON' },
+  { value: 'clash', label: 'Clash / Mihomo' },
+  { value: 'surge', label: 'Surge' },
+]
+
+type ConfigContentResponse = {
+  content: string
+  mode?: SubscriptionDeliveryMode
+  read_only?: boolean
+  format?: string
+  raw_output?: boolean
+}
+
 type SubscriptionConfigDialogProps = {
-  file: { id: number; name: string; filename: string } | null
+  file: SubscriptionConfigDialogTarget | null
   onOpenChange: (open: boolean) => void
+  onEditRules?: () => void
 }
 
 export function SubscriptionConfigDialog({
   file,
   onOpenChange,
+  onEditRules,
 }: SubscriptionConfigDialogProps) {
   const open = Boolean(file)
   const filename = file?.filename ?? ''
+  const initialMode: SubscriptionDeliveryMode = file
+    ? classifySubscriptionDeliveryMode(file)
+    : 'static'
+  const [previewFormat, setPreviewFormat] = useState<PreviewFormat>('sing-box')
+  const [copied, setCopied] = useState(false)
 
   const {
     confirmDiscardOpen,
@@ -60,18 +99,47 @@ export function SubscriptionConfigDialog({
     onOpenChange,
   })
 
+  const queryFormat = initialMode === 'dynamic' ? previewFormat : ''
   const { data, isPending, isError, isFetching, refetch } = useQuery({
-    queryKey: ['admin-subscribe-file-content', filename],
+    queryKey: ['admin-subscribe-file-content', filename, queryFormat],
     queryFn: async () => {
-      if (!filename) return { content: '' }
+      if (!filename) return { content: '' } as ConfigContentResponse
+      const params = queryFormat ? { format: queryFormat } : undefined
       const response = await api.get(
-        `/api/admin/subscribe-files/${encodeURIComponent(filename)}/content`
+        `/api/admin/subscribe-files/${encodeURIComponent(filename)}/content`,
+        { params }
       )
-      return response.data as { content: string }
+      return response.data as ConfigContentResponse
     },
     enabled: open && Boolean(filename),
     retry: false,
   })
+
+  const effectiveMode: SubscriptionDeliveryMode = data?.mode ?? initialMode
+  const isDynamic = effectiveMode === 'dynamic' || Boolean(data?.read_only)
+  const isRaw =
+    !isDynamic && (effectiveMode === 'raw' || Boolean(data?.raw_output))
+  const previewContent = data?.content ?? ''
+  const previewLineCount = previewContent
+    ? previewContent.split('\n').length
+    : 0
+
+  const handleCopyPreview = async () => {
+    if (!previewContent) return
+    try {
+      await navigator.clipboard.writeText(previewContent)
+      setCopied(true)
+      toast.success('已复制配置内容')
+      window.setTimeout(() => setCopied(false), 1500)
+    } catch {
+      toast.error('复制失败，请手动选择复制')
+    }
+  }
+
+  const handleEditRulesClick = () => {
+    forceClose()
+    onEditRules?.()
+  }
 
   return (
     <>
@@ -80,7 +148,8 @@ export function SubscriptionConfigDialog({
           <DialogHeader>
             <div className='flex min-w-0 flex-wrap items-center gap-2'>
               <DialogTitle className='max-w-full min-w-0 truncate'>
-                查看 / 编辑配置{file ? ` · ${file.name}` : ''}
+                {isDynamic ? '查看实时配置' : '查看 / 编辑配置'}
+                {file ? ` · ${file.name}` : ''}
               </DialogTitle>
               {file ? (
                 <Badge
@@ -90,14 +159,178 @@ export function SubscriptionConfigDialog({
                   <span className='truncate'>{file.filename}</span>
                 </Badge>
               ) : null}
+              {file && isDynamic ? (
+                <Badge variant='secondary' className='shrink-0 text-xs'>
+                  动态生成
+                </Badge>
+              ) : null}
+              {file && isRaw ? (
+                <Badge variant='outline' className='shrink-0 text-xs'>
+                  原始输出
+                </Badge>
+              ) : null}
             </div>
             <DialogDescription>
-              直接查看或修改订阅文件内容（支持 sing-box JSON 与 YAML
-              格式，保存时自动校验）。
+              {isDynamic
+                ? '该订阅由数据库节点与模板实时生成，客户端拉取时不会读取磁盘文件。'
+                : isRaw
+                  ? '当前为原始输出模式：直接编辑磁盘文件原始内容，保存时跳过 JSON/YAML 格式校验，客户端将原样接收。'
+                  : '直接查看或修改订阅文件内容（支持 sing-box JSON 与 YAML 格式，保存时自动校验）。'}
             </DialogDescription>
           </DialogHeader>
 
-          {isPending ? (
+          {isDynamic ? (
+            <div className='min-w-0 space-y-3'>
+              <div className='flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300/80 bg-amber-50/80 px-3.5 py-2.5 text-amber-950 dark:border-amber-500/40 dark:bg-amber-950/35 dark:text-amber-200'>
+                <div className='flex min-w-0 items-center gap-2 text-xs'>
+                  <Info className='size-4 shrink-0 text-amber-700 dark:text-amber-400' />
+                  <span>
+                    当前为动态订阅（实时只读预览）。如需调整节点或模板，请修改订阅规则。
+                  </span>
+                </div>
+                {onEditRules ? (
+                  <Button
+                    type='button'
+                    size='sm'
+                    variant='outline'
+                    className='h-7 shrink-0 border-amber-300/90 bg-white px-2.5 text-xs text-amber-950 hover:bg-amber-100/70 dark:border-amber-500/50 dark:bg-amber-950/60 dark:text-amber-100 dark:hover:bg-amber-900/60'
+                    onClick={handleEditRulesClick}
+                  >
+                    编辑订阅规则
+                  </Button>
+                ) : null}
+              </div>
+
+              <div className='flex flex-wrap items-center justify-between gap-2'>
+                <div
+                  role='tablist'
+                  aria-label='客户端预览格式'
+                  className='bg-muted/70 inline-flex items-center rounded-lg border p-0.5'
+                >
+                  {PREVIEW_FORMATS.map((item) => {
+                    const active = previewFormat === item.value
+                    return (
+                      <button
+                        key={item.value}
+                        type='button'
+                        role='tab'
+                        aria-selected={active}
+                        onClick={() => {
+                          setCopied(false)
+                          setPreviewFormat(item.value)
+                        }}
+                        className={cn(
+                          'cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+                          active
+                            ? 'bg-background text-foreground shadow-xs'
+                            : 'text-muted-foreground hover:text-foreground'
+                        )}
+                      >
+                        {item.label}
+                      </button>
+                    )
+                  })}
+                </div>
+
+                <div className='flex flex-wrap items-center gap-1.5 text-xs'>
+                  {!isPending && !isError ? (
+                    <span className='text-muted-foreground mr-1'>
+                      {previewLineCount} 行 ·{' '}
+                      {previewContent.length.toLocaleString()} 字符
+                    </span>
+                  ) : null}
+                  <Button
+                    type='button'
+                    variant='ghost'
+                    size='sm'
+                    className='h-7 px-2 text-xs'
+                    disabled={isFetching}
+                    onClick={() => void refetch()}
+                  >
+                    <RefreshCw
+                      className={cn(
+                        'mr-1.5 size-3.5',
+                        isFetching && 'animate-spin'
+                      )}
+                    />
+                    刷新预览
+                  </Button>
+                  <Button
+                    type='button'
+                    variant='ghost'
+                    size='sm'
+                    className='h-7 px-2 text-xs'
+                    disabled={isPending || isError || !previewContent}
+                    onClick={() => void handleCopyPreview()}
+                  >
+                    {copied ? (
+                      <>
+                        <Check className='mr-1.5 size-3.5' />
+                        已复制
+                      </>
+                    ) : (
+                      <>
+                        <Copy className='mr-1.5 size-3.5' />
+                        复制内容
+                      </>
+                    )}
+                  </Button>
+                </div>
+              </div>
+
+              {isPending ? (
+                <div className='space-y-3 py-1'>
+                  <Skeleton className='h-80 w-full rounded-lg' />
+                </div>
+              ) : isError ? (
+                <Alert variant='destructive'>
+                  <AlertCircle />
+                  <AlertTitle>无法生成实时预览</AlertTitle>
+                  <AlertDescription className='mt-2 flex flex-wrap items-center justify-between gap-2'>
+                    <span>
+                      生成该格式的动态订阅预览失败，请检查节点或模板配置后重试。
+                    </span>
+                    <Button
+                      type='button'
+                      size='sm'
+                      variant='outline'
+                      disabled={isFetching}
+                      onClick={() => void refetch()}
+                    >
+                      <RefreshCw
+                        className={cn(
+                          'mr-1.5 size-3.5',
+                          isFetching && 'animate-spin'
+                        )}
+                      />
+                      重试
+                    </Button>
+                  </AlertDescription>
+                </Alert>
+              ) : (
+                <div className='bg-muted/35 max-h-[52vh] min-h-[320px] overflow-auto rounded-lg border p-4 select-text'>
+                  <pre className='font-mono text-xs leading-relaxed whitespace-pre'>
+                    <code>{previewContent}</code>
+                  </pre>
+                </div>
+              )}
+
+              <DialogFooter>
+                <Button
+                  type='button'
+                  variant='outline'
+                  onClick={() => forceClose()}
+                >
+                  关闭
+                </Button>
+                {onEditRules ? (
+                  <Button type='button' onClick={handleEditRulesClick}>
+                    编辑订阅规则
+                  </Button>
+                ) : null}
+              </DialogFooter>
+            </div>
+          ) : isPending ? (
             <div className='space-y-3 py-2'>
               <Skeleton className='h-4 w-40' />
               <Skeleton className='h-80 w-full rounded-lg' />
@@ -142,6 +375,7 @@ export function SubscriptionConfigDialog({
             <SubscriptionConfigEditor
               key={file.filename}
               filename={file.filename}
+              isRaw={isRaw}
               serverContent={data?.content ?? ''}
               onGuardStateChange={setGuardState}
               onRequestClose={requestClose}
@@ -162,12 +396,14 @@ export function SubscriptionConfigDialog({
 
 function SubscriptionConfigEditor({
   filename,
+  isRaw,
   serverContent,
   onGuardStateChange,
   onRequestClose,
   onForceClose,
 }: {
   filename: string
+  isRaw: boolean
   serverContent: string
   onGuardStateChange: (state: DialogCloseGuardState) => void
   onRequestClose: () => void
@@ -225,6 +461,16 @@ function SubscriptionConfigEditor({
 
   return (
     <div className='min-w-0 space-y-3'>
+      {isRaw ? (
+        <div className='bg-muted/50 text-muted-foreground flex items-center gap-2 rounded-md border px-3 py-2 text-xs'>
+          <Info className='text-foreground size-4 shrink-0' />
+          <span>
+            原始输出模式已启用：保存时将跳过 sing-box JSON / YAML
+            格式校验，并按原始内容直接下发给客户端。
+          </span>
+        </div>
+      ) : null}
+
       <div className='flex flex-wrap items-center justify-between gap-2 text-xs'>
         <div className='text-muted-foreground flex items-center gap-2'>
           <span>{lineCount} 行</span>
@@ -312,7 +558,11 @@ function SubscriptionConfigEditor({
         disabled={saveMutation.isPending}
         spellCheck={false}
         className='field-sizing-fixed max-h-[55vh] min-h-[360px] w-full min-w-0 resize-y font-mono text-xs leading-relaxed'
-        placeholder='在此编辑 sing-box JSON 或 YAML 配置内容...'
+        placeholder={
+          isRaw
+            ? '在此编辑原始订阅内容（保存时跳过 JSON/YAML 格式校验）...'
+            : '在此编辑 sing-box JSON 或 YAML 配置内容...'
+        }
       />
 
       {errorMsg ? (
