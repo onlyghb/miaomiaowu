@@ -9,6 +9,7 @@ import (
 	"miaomiaowu/internal/logger"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -112,6 +113,8 @@ func applyNodeNameFilterToClashProxies(proxies []map[string]any, filterRegex *re
 	return filteredProxies, filteredCount
 }
 
+const defaultSingboxFetchUserAgent = "sing-box/1.14.0"
+
 func parseFetchedSubscriptionContent(body []byte) ([]map[string]any, string, error) {
 	proxies, kind, decoded, err := proxyparser.Preprocess(body)
 	if err != nil {
@@ -126,6 +129,13 @@ func parseFetchedSubscriptionContent(body []byte) ([]map[string]any, string, err
 			return nil, "", errors.New("订阅中没有找到代理节点")
 		}
 		return proxies, "URI 列表", nil
+	}
+
+	if sbNodes, _, ok := singbox.ExtractNodesFromSingboxConfig(decoded); ok {
+		if len(sbNodes) == 0 {
+			return nil, "", errors.New("订阅中没有找到代理节点")
+		}
+		return sbNodes, "sing-box JSON", nil
 	}
 
 	var clashConfig struct {
@@ -1240,7 +1250,7 @@ func (h *nodesHandler) handleFetchSubscription(w http.ResponseWriter, r *http.Re
 	// 如果没有提供 User-Agent，使用默认值
 	userAgent := req.UserAgent
 	if userAgent == "" {
-		userAgent = "clash-meta/2.4.0"
+		userAgent = defaultSingboxFetchUserAgent
 	}
 
 	nodeNameFilter := defaultNodeNameFilterPattern
@@ -1332,9 +1342,10 @@ func (h *nodesHandler) handleFetchSubscription(w http.ResponseWriter, r *http.Re
 		suggestedTag = parseFilenameFromContentDisposition(contentDisposition)
 		// 移除文件扩展名
 		if suggestedTag != "" {
-			suggestedTag = strings.TrimSuffix(suggestedTag, ".yaml")
-			suggestedTag = strings.TrimSuffix(suggestedTag, ".yml")
-			suggestedTag = strings.TrimSuffix(suggestedTag, ".txt")
+			ext := strings.ToLower(filepath.Ext(suggestedTag))
+			if ext == ".yaml" || ext == ".yml" || ext == ".json" || ext == ".txt" {
+				suggestedTag = suggestedTag[:len(suggestedTag)-len(ext)]
+			}
 		}
 	}
 
@@ -1387,8 +1398,11 @@ func (h *nodesHandler) handleFetchSubscription(w http.ResponseWriter, r *http.Re
 
 	logger.Info("[订阅获取] 成功解析订阅", "url", req.URL, "format", contentFormat, "node_count", len(proxies))
 
-	// Convert nil values to empty strings and decode URL-encoded fields in all proxies
+	// Convert nil values to empty strings and decode URL-encoded fields in legacy Clash proxies
 	for _, proxy := range proxies {
+		if singbox.LooksLikeSingboxConfig(proxy) {
+			continue
+		}
 		normalizeProxyFields(proxy)
 		decodeProxyURLFields(proxy)
 		if req.ForceNodeSkipCert {

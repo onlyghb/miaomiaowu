@@ -518,7 +518,7 @@ func waitForShutdown(srv *http.Server, cancels ...context.CancelFunc) {
 }
 
 // syncSubscribeFilesToDatabase scans the subscribes directory and ensures
-// every YAML file has a corresponding record in the subscribe_files table.
+// every JSON or YAML file has a corresponding record in the subscribe_files table.
 // This helps with backward compatibility when upgrading from older versions.
 func syncSubscribeFilesToDatabase(repo *storage.TrafficRepository, subscribeDir string) {
 	if repo == nil {
@@ -537,12 +537,13 @@ func syncSubscribeFilesToDatabase(repo *storage.TrafficRepository, subscribeDir 
 
 	synced := 0
 	for _, entry := range entries {
-		// Skip directories and non-YAML files
+		// Skip directories and non-subscription files
 		if entry.IsDir() {
 			continue
 		}
 		filename := entry.Name()
-		if filepath.Ext(filename) != ".yaml" && filepath.Ext(filename) != ".yml" {
+		ext := strings.ToLower(filepath.Ext(filename))
+		if ext != ".yaml" && ext != ".yml" && ext != ".json" {
 			continue
 		}
 

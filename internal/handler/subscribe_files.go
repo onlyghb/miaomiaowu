@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -28,6 +29,10 @@ type subscribeFilesHandler struct {
 }
 
 func sanitizeSubscribeFilename(name string) (string, error) {
+	return sanitizeSubscribeFilenameWithDefaultExt(name, ".yaml")
+}
+
+func sanitizeSubscribeFilenameWithDefaultExt(name, defaultExt string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return "", errors.New("文件名不能为空")
@@ -41,10 +46,40 @@ func sanitizeSubscribeFilename(name string) (string, error) {
 		}
 	}
 	ext := strings.ToLower(filepath.Ext(name))
-	if ext != ".yaml" && ext != ".yml" {
-		name += ".yaml"
+	if ext != ".yaml" && ext != ".yml" && ext != ".json" {
+		if defaultExt == "" {
+			defaultExt = ".yaml"
+		}
+		name += defaultExt
 	}
 	return name, nil
+}
+
+func isJSONSubscribeContent(content []byte) bool {
+	trimmed := bytes.TrimPrefix(content, []byte{0xEF, 0xBB, 0xBF})
+	trimmed = bytes.TrimSpace(trimmed)
+	return len(trimmed) > 0 && trimmed[0] == '{'
+}
+
+func validateSingboxSubscribeContent(content []byte) error {
+	validationResult := validator.ValidateSingboxConfig(content)
+	if validationResult.Valid {
+		return nil
+	}
+	var errorMessages []string
+	for _, issue := range validationResult.Issues {
+		if issue.Level == validator.ErrorLevel {
+			errorMsg := issue.Message
+			if issue.Location != "" {
+				errorMsg = fmt.Sprintf("%s (位置: %s)", errorMsg, issue.Location)
+			}
+			errorMessages = append(errorMessages, errorMsg)
+		}
+	}
+	if len(errorMessages) == 0 {
+		return errors.New("配置校验失败: 不是有效的 sing-box JSON 配置")
+	}
+	return errors.New("配置校验失败: " + strings.Join(errorMessages, "; "))
 }
 
 func (h *subscribeFilesHandler) ensureFilenameAvailable(ctx context.Context, filename string) error {
@@ -241,6 +276,7 @@ func (h *subscribeFilesHandler) handleImport(w http.ResponseWriter, r *http.Requ
 		Description string `json:"description"`
 		URL         string `json:"url"`
 		Filename    string `json:"filename"`
+		UserAgent   string `json:"user_agent"`
 	}
 
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -270,8 +306,12 @@ func (h *subscribeFilesHandler) handleImport(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	// 添加User-Agent头
-	httpReq.Header.Set("User-Agent", "clash-meta/2.4.0")
+	// 添加User-Agent头（优先使用自定义覆盖，否则使用默认 sing-box UA）
+	userAgent := strings.TrimSpace(req.UserAgent)
+	if userAgent == "" {
+		userAgent = defaultSingboxFetchUserAgent
+	}
+	httpReq.Header.Set("User-Agent", userAgent)
 
 	resp, err := client.Do(httpReq)
 	if err != nil {
@@ -296,11 +336,24 @@ func (h *subscribeFilesHandler) handleImport(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	// 验证YAML格式
-	var yamlCheck map[string]any
-	if err := yaml.Unmarshal(body, &yamlCheck); err != nil {
-		writeError(w, http.StatusBadRequest, errors.New("订阅内容不是有效的YAML格式"))
-		return
+	isJSON := isJSONSubscribeContent(body)
+	if isJSON {
+		if err := validateSingboxSubscribeContent(body); err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+	} else {
+		// 验证YAML格式
+		var yamlCheck map[string]any
+		if err := yaml.Unmarshal(body, &yamlCheck); err != nil {
+			writeError(w, http.StatusBadRequest, errors.New("订阅内容不是有效的JSON或YAML格式"))
+			return
+		}
+	}
+
+	defaultExt := ".yaml"
+	if isJSON {
+		defaultExt = ".json"
 	}
 
 	// 从content-disposition获取文件名
@@ -311,11 +364,11 @@ func (h *subscribeFilesHandler) handleImport(w http.ResponseWriter, r *http.Requ
 			filename = parseFilenameFromContentDisposition(contentDisposition)
 		}
 		if filename == "" {
-			filename = fmt.Sprintf("subscription_%d.yaml", time.Now().Unix())
+			filename = fmt.Sprintf("subscription_%d%s", time.Now().Unix(), defaultExt)
 		}
 	}
 
-	filename, err = sanitizeSubscribeFilename(filename)
+	filename, err = sanitizeSubscribeFilenameWithDefaultExt(filename, defaultExt)
 	if err != nil {
 		writeBadRequest(w, err.Error())
 		return
@@ -393,12 +446,20 @@ func (h *subscribeFilesHandler) handleUpload(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	// 非原始输出模式需要验证YAML格式
+	// 非原始输出模式需要验证 sing-box JSON 或传统 YAML 格式
+	isJSON := isJSONSubscribeContent(content)
 	if !rawOutput {
-		var yamlCheck map[string]any
-		if err := yaml.Unmarshal(content, &yamlCheck); err != nil {
-			writeError(w, http.StatusBadRequest, errors.New("文件不是有效的YAML格式"))
-			return
+		if isJSON {
+			if err := validateSingboxSubscribeContent(content); err != nil {
+				writeError(w, http.StatusBadRequest, err)
+				return
+			}
+		} else {
+			var yamlCheck map[string]any
+			if err := yaml.Unmarshal(content, &yamlCheck); err != nil {
+				writeError(w, http.StatusBadRequest, errors.New("文件不是有效的JSON或YAML格式"))
+				return
+			}
 		}
 	}
 
@@ -459,9 +520,13 @@ func (h *subscribeFilesHandler) handleUpload(w http.ResponseWriter, r *http.Requ
 		filename = header.Filename
 	}
 
-	// 非原始输出模式确保文件名有.yaml或.yml扩展名
+	// 非原始输出模式确保文件名有 .json / .yaml / .yml 扩展名
+	defaultExt := ".yaml"
+	if isJSON {
+		defaultExt = ".json"
+	}
 	if !rawOutput {
-		filename, err = sanitizeSubscribeFilename(filename)
+		filename, err = sanitizeSubscribeFilenameWithDefaultExt(filename, defaultExt)
 		if err != nil {
 			writeBadRequest(w, err.Error())
 			return
@@ -893,19 +958,10 @@ func (h *subscribeFilesHandler) handleCreateFromConfig(w http.ResponseWriter, r 
 		return
 	}
 
-	// 获取当前用户名和设置，判断是否需要校验
-	username := auth.UsernameFromContext(r.Context())
-	shouldValidate := true // 默认进行校验
-	if username != "" {
-		// 获取用户设置
-		settings, err := h.repo.GetUserSettings(r.Context(), username)
-		if err == nil {
-			// 只有在使用v2模板系统时才进行校验
-			shouldValidate = settings.TemplateVersion == "v2"
-			logger.Info("[创建订阅文件] 用户设置", "username", username, "template_version", settings.TemplateVersion, "should_validate", shouldValidate)
-		} else if !errors.Is(err, storage.ErrUserSettingsNotFound) {
-			logger.Info("[创建订阅文件] 获取用户设置失败，使用默认行为(进行校验)", "username", username, "error", err)
-		}
+	isJSON := isJSONSubscribeContent([]byte(req.Content))
+	defaultExt := ".yaml"
+	if isJSON {
+		defaultExt = ".json"
 	}
 
 	// 设置默认文件名
@@ -914,7 +970,7 @@ func (h *subscribeFilesHandler) handleCreateFromConfig(w http.ResponseWriter, r 
 		filename = req.Name
 	}
 
-	filename, err := sanitizeSubscribeFilename(filename)
+	filename, err := sanitizeSubscribeFilenameWithDefaultExt(filename, defaultExt)
 	if err != nil {
 		writeBadRequest(w, err.Error())
 		return
@@ -925,26 +981,11 @@ func (h *subscribeFilesHandler) handleCreateFromConfig(w http.ResponseWriter, r 
 	}
 
 	var reserializedContent []byte
-	trimmedContent := strings.TrimSpace(req.Content)
-	if strings.HasPrefix(trimmedContent, "{") {
-		if shouldValidate {
-			validationResult := validator.ValidateSingboxConfig([]byte(req.Content))
-			if !validationResult.Valid {
-				logger.Info("[创建订阅文件] [配置校验] 校验失败", "filename", filename)
-				var errorMessages []string
-				for _, issue := range validationResult.Issues {
-					if issue.Level == validator.ErrorLevel {
-						errorMsg := issue.Message
-						if issue.Location != "" {
-							errorMsg = fmt.Sprintf("%s (位置: %s)", errorMsg, issue.Location)
-						}
-						errorMessages = append(errorMessages, errorMsg)
-						logger.Info("[创建订阅文件] [配置校验] 错误", "message", errorMsg)
-					}
-				}
-				writeError(w, http.StatusBadRequest, errors.New("配置校验失败: "+strings.Join(errorMessages, "; ")))
-				return
-			}
+	if isJSON {
+		if err := validateSingboxSubscribeContent([]byte(req.Content)); err != nil {
+			logger.Info("[创建订阅文件] [配置校验] 校验失败", "filename", filename, "error", err)
+			writeError(w, http.StatusBadRequest, err)
+			return
 		}
 		reserializedContent = []byte(req.Content)
 	} else {

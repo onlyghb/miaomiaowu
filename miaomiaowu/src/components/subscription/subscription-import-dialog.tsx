@@ -369,7 +369,8 @@ function SubscriptionImportInner({
               disabled={isPending}
             />
             <p className='text-muted-foreground text-[11px]'>
-              服务端将拉取远程 YAML 订阅内容并保存到本地订阅目录。
+              服务端将拉取远程 sing-box JSON（兼容传统
+              YAML）订阅内容并保存到本地订阅目录。
             </p>
           </div>
 
@@ -427,7 +428,7 @@ function SubscriptionImportInner({
               ref={fileInputRef}
               id='upload-file-input'
               type='file'
-              accept={rawOutput ? undefined : '.yaml,.yml,.json,.txt'}
+              accept={rawOutput ? undefined : '.json,.yaml,.yml,.txt'}
               disabled={isPending}
               onChange={(e) => {
                 setFormError(null)
@@ -460,8 +461,8 @@ function SubscriptionImportInner({
                 原始输出模式 (raw_output)
               </span>
               <p className='text-muted-foreground text-[11px]'>
-                跳过 YAML
-                校验，允许任意扩展名，客户端拉取时直接原样输出文件内容。
+                跳过 sing-box JSON / 传统 YAML
+                格式校验，允许任意扩展名，客户端拉取时直接原样输出文件内容。
               </p>
             </div>
           </label>
@@ -533,7 +534,7 @@ function SubscriptionImportInner({
                 id='config-filename'
                 value={configFilename}
                 onChange={(e) => setConfigFilename(e.target.value)}
-                placeholder='留空按订阅名称自动生成 (.yaml)'
+                placeholder='留空按订阅名称自动生成 (.json，兼容 .yaml)'
                 disabled={isPending}
               />
             </div>
@@ -561,7 +562,7 @@ function SubscriptionImportInner({
                 setFormError(null)
                 setConfigContent(e.target.value)
               }}
-              placeholder='粘贴完整 sing-box JSON 或 YAML 配置内容...'
+              placeholder='粘贴完整 sing-box JSON（兼容传统 YAML）配置内容...'
               spellCheck={false}
               disabled={isPending}
               className='max-h-[40vh] min-h-[220px] resize-y font-mono text-xs leading-relaxed'
