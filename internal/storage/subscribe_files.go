@@ -304,7 +304,7 @@ func (r *TrafficRepository) ReorderSubscribeFiles(ctx context.Context, ids []int
 	if err != nil {
 		return fmt.Errorf("begin reorder tx: %w", err)
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 
 	stmt, err := tx.PrepareContext(ctx, `UPDATE subscribe_files SET sort_order = ? WHERE id = ?`)
 	if err != nil {
@@ -336,7 +336,7 @@ func (r *TrafficRepository) DeleteSubscribeFile(ctx context.Context, id int64) e
 	if err != nil {
 		return fmt.Errorf("begin transaction: %w", err)
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 
 	// First, delete related user_subscriptions records
 	_, err = tx.ExecContext(ctx, `DELETE FROM user_subscriptions WHERE subscription_id = ?`, id)

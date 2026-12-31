@@ -199,11 +199,13 @@ func (p *BruteForceProtector) RecordFailure(ip, path string) {
 		p.persistBan(ip, path, rec.count, rec.blockUntil, false, "")
 
 		if n := GetNotifier(); n != nil {
-			go n.Send(context.Background(), notify.Event{
-				Type:    notify.EventIPBan,
-				Title:   "IP 封禁",
-				Message: fmt.Sprintf("IP `%s` 已被封禁\n触发路径: `%s`\n失败次数: %d\n封禁至: %s", ip, path, rec.count, rec.blockUntil.Format("2006-01-02 15:04:05")),
-			})
+			go func() {
+				_ = n.Send(context.Background(), notify.Event{
+					Type:    notify.EventIPBan,
+					Title:   "IP 封禁",
+					Message: fmt.Sprintf("IP `%s` 已被封禁\n触发路径: `%s`\n失败次数: %d\n封禁至: %s", ip, path, rec.count, rec.blockUntil.Format("2006-01-02 15:04:05")),
+				})
+			}()
 		}
 	} else {
 		logger.Warn("⚠️ [BRUTE_FORCE] 订阅探测失败",

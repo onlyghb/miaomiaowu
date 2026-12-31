@@ -351,12 +351,8 @@ func (r *TrafficRepository) DeleteNode(ctx context.Context, id int64, username s
 
 		// 如果没有节点使用该订阅链接，删除外部订阅
 		if count == 0 {
-			// 删除外部订阅
-			_, err = r.db.ExecContext(ctx, `DELETE FROM external_subscriptions WHERE username = ? AND url = ?`, username, rawURL)
-			if err != nil {
-				// 记录错误但不影响删除节点的操作
-				// 可以在这里添加日志记录
-			}
+			// 删除外部订阅（忽略错误，不影响删除节点的操作）
+			_, _ = r.db.ExecContext(ctx, `DELETE FROM external_subscriptions WHERE username = ? AND url = ?`, username, rawURL)
 		}
 	}
 
@@ -459,7 +455,7 @@ func (r *TrafficRepository) BatchCreateNodes(ctx context.Context, nodes []Node) 
 	if err != nil {
 		return nil, fmt.Errorf("begin batch create nodes tx: %w", err)
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 
 	stmt, err := tx.PrepareContext(ctx, `INSERT INTO nodes (username, raw_url, node_name, protocol, parsed_config, singbox_config, resource_kind, enabled, tag, tags, original_server, chain_proxy_node_id, relay_group_name, relay_group_node_ids) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {

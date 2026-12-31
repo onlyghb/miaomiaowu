@@ -55,12 +55,16 @@ export const PROTOCOL_COLORS: Record<string, string> = {
   vless: 'bg-purple-500/10 text-purple-700 dark:text-purple-400',
   trojan: 'bg-red-500/10 text-red-700 dark:text-red-400',
   ss: 'bg-green-500/10 text-green-700 dark:text-green-400',
+  shadowsocks: 'bg-green-500/10 text-green-700 dark:text-green-400',
   socks5: 'bg-yellow-500/10 text-yellow-700 dark:text-yellow-400',
+  socks: 'bg-yellow-500/10 text-yellow-700 dark:text-yellow-400',
+  http: 'bg-amber-500/10 text-amber-700 dark:text-amber-400',
   hysteria: 'bg-pink-500/10 text-pink-700 dark:text-pink-400',
   hysteria2: 'bg-indigo-500/10 text-indigo-700 dark:text-indigo-400',
   tuic: 'bg-cyan-500/10 text-cyan-700 dark:text-cyan-400',
   anytls: 'bg-teal-500/10 text-teal-700 dark:text-teal-400',
   wireguard: 'bg-orange-500/10 text-orange-700 dark:text-orange-400',
+  tailscale: 'bg-sky-500/10 text-sky-700 dark:text-sky-400',
   snell: 'bg-lime-500/10 text-lime-700 dark:text-lime-400',
 }
 

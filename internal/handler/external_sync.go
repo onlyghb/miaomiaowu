@@ -103,12 +103,14 @@ func applyNodeNameFilterToProxies(proxies []any, filterRegex *regexp.Regexp, fil
 
 	for _, proxy := range proxies {
 		if proxyMap, ok := proxy.(map[string]any); ok {
-			if proxyName, ok := proxyMap["name"].(string); ok {
-				if filterRegex.MatchString(proxyName) {
-					filteredCount++
-					logger.Info("[外部订阅同步] 过滤节点", "name", proxyName, "pattern", filterPattern)
-					continue
-				}
+			proxyName, _ := proxyMap["name"].(string)
+			if proxyName == "" {
+				proxyName, _ = proxyMap["tag"].(string)
+			}
+			if proxyName != "" && filterRegex.MatchString(proxyName) {
+				filteredCount++
+				logger.Info("[外部订阅同步] 过滤节点", "name", proxyName, "pattern", filterPattern)
+				continue
 			}
 		}
 		filteredProxies = append(filteredProxies, proxy)
@@ -401,7 +403,7 @@ func syncSingleExternalSubscriptionWithSelection(ctx context.Context, client *ht
 	// 使用订阅保存的 User-Agent，如果为空则使用默认值
 	userAgent := sub.UserAgent
 	if userAgent == "" {
-		userAgent = "clash-meta/2.4.0"
+		userAgent = defaultSingboxFetchUserAgent
 	}
 	req.Header.Set("User-Agent", userAgent)
 	logger.Info("[外部订阅同步] 使用 User-Agent", "user_agent", userAgent)
@@ -439,13 +441,23 @@ func syncSingleExternalSubscriptionWithSelection(ctx context.Context, client *ht
 
 	var proxies []any
 
-	// 首先尝试解析为 YAML (Clash 格式)
-	var yamlContent map[string]any
-	if err := yaml.Unmarshal(body, &yamlContent); err == nil {
-		// YAML 解析成功，提取 proxies
-		if p, ok := yamlContent["proxies"].([]any); ok && len(p) > 0 {
-			proxies = p
-			logger.Info("[外部订阅同步] 解析为 Clash YAML 格式", "name", sub.Name, "count", len(proxies))
+	// 首先尝试解析为 sing-box JSON 格式
+	if sbNodes, _, ok := singbox.ExtractNodesFromSingboxConfig(body); ok && len(sbNodes) > 0 {
+		for _, node := range sbNodes {
+			proxies = append(proxies, node)
+		}
+		logger.Info("[外部订阅同步] 解析为 sing-box JSON 格式", "name", sub.Name, "count", len(proxies))
+	}
+
+	// 如果不是 sing-box JSON，尝试解析为 YAML (Clash 格式)
+	if len(proxies) == 0 {
+		var yamlContent map[string]any
+		if err := yaml.Unmarshal(body, &yamlContent); err == nil {
+			// YAML 解析成功，提取 proxies
+			if p, ok := yamlContent["proxies"].([]any); ok && len(p) > 0 {
+				proxies = p
+				logger.Info("[外部订阅同步] 解析为 Clash YAML 格式", "name", sub.Name, "count", len(proxies))
+			}
 		}
 	}
 
@@ -1048,7 +1060,7 @@ func (h *SyncSingleExternalSubscriptionHandler) ServeHTTP(w http.ResponseWriter,
 	if idStr == "" {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
-		json.NewEncoder(w).Encode(map[string]string{
+		_ = json.NewEncoder(w).Encode(map[string]string{
 			"error": "缺少订阅ID参数",
 		})
 		return
@@ -1058,7 +1070,7 @@ func (h *SyncSingleExternalSubscriptionHandler) ServeHTTP(w http.ResponseWriter,
 	if err != nil {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
-		json.NewEncoder(w).Encode(map[string]string{
+		_ = json.NewEncoder(w).Encode(map[string]string{
 			"error": "无效的订阅ID",
 		})
 		return
@@ -1082,7 +1094,7 @@ func (h *SyncSingleExternalSubscriptionHandler) ServeHTTP(w http.ResponseWriter,
 		logger.Info("[Sync API] Failed to list external subscriptions", "error", err)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusInternalServerError)
-		json.NewEncoder(w).Encode(map[string]string{
+		_ = json.NewEncoder(w).Encode(map[string]string{
 			"error": "获取订阅列表失败",
 		})
 		return
@@ -1100,7 +1112,7 @@ func (h *SyncSingleExternalSubscriptionHandler) ServeHTTP(w http.ResponseWriter,
 	if targetSub == nil {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusNotFound)
-		json.NewEncoder(w).Encode(map[string]string{
+		_ = json.NewEncoder(w).Encode(map[string]string{
 			"error": "未找到指定订阅",
 		})
 		return
@@ -1115,7 +1127,7 @@ func (h *SyncSingleExternalSubscriptionHandler) ServeHTTP(w http.ResponseWriter,
 		logger.Info("[Sync API] Failed to sync subscription", "name", targetSub.Name, "error", err)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusInternalServerError)
-		json.NewEncoder(w).Encode(map[string]string{
+		_ = json.NewEncoder(w).Encode(map[string]string{
 			"error": fmt.Sprintf("同步失败: %v", err),
 		})
 		return
@@ -1137,7 +1149,7 @@ func (h *SyncSingleExternalSubscriptionHandler) ServeHTTP(w http.ResponseWriter,
 	logger.Info("[Sync API] Successfully synced subscription , synced nodes", "name", targetSub.Name, "param", nodeCount)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(map[string]any{
+	_ = json.NewEncoder(w).Encode(map[string]any{
 		"message": fmt.Sprintf("订阅 %s 同步成功", targetSub.Name), "node_count": nodeCount,
 		"updated_count": nodeCount, "session_id": sessionID, "new_nodes": candidates,
 	})
@@ -1164,7 +1176,7 @@ func (h *SyncExternalSubscriptionsHandler) ServeHTTP(w http.ResponseWriter, r *h
 		logger.Info("[Sync API] Failed to sync external subscriptions for user", "user", username, "error", err)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusInternalServerError)
-		json.NewEncoder(w).Encode(map[string]string{
+		_ = json.NewEncoder(w).Encode(map[string]string{
 			"error": fmt.Sprintf("同步失败: %v", err),
 		})
 		return
@@ -1178,7 +1190,7 @@ func (h *SyncExternalSubscriptionsHandler) ServeHTTP(w http.ResponseWriter, r *h
 	logger.Info("[Sync API] Successfully synced external subscriptions for user", "user", username)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(map[string]any{
+	_ = json.NewEncoder(w).Encode(map[string]any{
 		"message": "外部订阅同步成功", "updated_count": result.UpdatedCount,
 		"session_id": sessionID, "new_nodes": result.Candidates,
 	})

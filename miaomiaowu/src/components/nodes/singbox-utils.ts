@@ -21,7 +21,22 @@ export interface SingboxNodeConfig {
     pre_shared_key?: string
     allowed_ips?: string[]
     reserved?: number[]
+    [key: string]: unknown
   }>
+  // Tailscale endpoint fields (sing-box 1.14)
+  auth_key?: string
+  hostname?: string
+  control_url?: string
+  state_directory?: string
+  exit_node?: string
+  ephemeral?: boolean
+  exit_node_allow_lan_access?: boolean
+  // Snell outbound fields (sing-box 1.14)
+  psk?: string
+  version?: number
+  obfs_mode?: string
+  obfs_host?: string
+  reuse?: boolean
   tls?: {
     enabled?: boolean
     server_name?: string
@@ -81,8 +96,9 @@ export function inferResourceKind(
   ) {
     return config.resource_kind
   }
-  const type = typeof config.type === 'string' ? config.type.toLowerCase() : ''
-  if (ENDPOINT_TYPES.has(type) && Array.isArray(config.peers)) {
+  const type =
+    typeof config.type === 'string' ? config.type.trim().toLowerCase() : ''
+  if (ENDPOINT_TYPES.has(type)) {
     return 'endpoint'
   }
   return 'outbound'

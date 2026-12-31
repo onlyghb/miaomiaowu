@@ -138,6 +138,17 @@ if [ ${#STAGED_GO_ALL_FILES[@]} -gt 0 ]; then
       echo "❌ go vet failed on staged Go packages: ${GO_PKGS[*]}"
       STATUS=1
     fi
+
+    if command -v golangci-lint >/dev/null 2>&1; then
+      if ! (cd "$STAGE_DIR" && golangci-lint run "${GO_PKGS[@]}"); then
+        echo "❌ golangci-lint failed on staged Go packages: ${GO_PKGS[*]}"
+        echo "   Inspect with: golangci-lint run ./..."
+        STATUS=1
+      fi
+    else
+      echo "⚠️  golangci-lint is not installed; skipping Go static analysis locally." >&2
+      echo "   Install v2.16.0 to match CI: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0" >&2
+    fi
   fi
 fi
 

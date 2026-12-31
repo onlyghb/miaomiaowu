@@ -3,14 +3,19 @@ import { PROTOCOL_COLORS, type TempNode } from './types'
 
 interface NodeProtocolBadgeProps {
   node: TempNode
+  protocolOverride?: string
 }
 
-export function NodeProtocolBadge({ node }: NodeProtocolBadgeProps) {
+export function NodeProtocolBadge({
+  node,
+  protocolOverride,
+}: NodeProtocolBadgeProps) {
   if (!node.parsed) {
     return <Badge variant='destructive'>解析失败</Badge>
   }
 
   const isChainProtocol = node.dbNode?.protocol?.includes('⇋')
+  const protocolType = (protocolOverride || node.parsed.type).toLowerCase()
 
   return (
     <Badge
@@ -18,12 +23,12 @@ export function NodeProtocolBadge({ node }: NodeProtocolBadgeProps) {
       className={
         isChainProtocol
           ? 'border-pink-200 bg-pink-500/10 text-pink-700 dark:border-pink-800 dark:text-pink-300'
-          : PROTOCOL_COLORS[node.parsed.type] || 'bg-gray-500/10'
+          : PROTOCOL_COLORS[protocolType] || 'bg-gray-500/10'
       }
     >
       {isChainProtocol && node.dbNode
         ? node.dbNode.protocol.toUpperCase()
-        : node.parsed.type.toUpperCase()}
+        : protocolType.toUpperCase()}
     </Badge>
   )
 }
