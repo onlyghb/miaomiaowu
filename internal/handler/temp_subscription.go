@@ -199,7 +199,7 @@ func (h *TempSubscriptionHandler) handleCreate(w http.ResponseWriter, r *http.Re
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(resp)
+	_ = json.NewEncoder(w).Encode(resp)
 }
 
 // TempSubscriptionAccessHandler handles access to temporary subscriptions
@@ -277,5 +277,5 @@ func (h *TempSubscriptionAccessHandler) ServeHTTP(w http.ResponseWriter, r *http
 
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
-	w.Write([]byte(result))
+	_, _ = w.Write([]byte(result))
 }

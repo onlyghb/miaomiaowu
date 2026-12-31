@@ -166,7 +166,7 @@ func NewUserCustomShortCodeSelfHandler(repo *storage.TrafficRepository) http.Han
 				effective = code
 			}
 			w.Header().Set("Content-Type", "application/json")
-			json.NewEncoder(w).Encode(map[string]string{"custom_short_code": code, "effective_short_code": effective})
+			_ = json.NewEncoder(w).Encode(map[string]string{"custom_short_code": code, "effective_short_code": effective})
 
 		case http.MethodPost:
 			var payload struct {
@@ -179,7 +179,7 @@ func NewUserCustomShortCodeSelfHandler(repo *storage.TrafficRepository) http.Han
 
 			code := strings.TrimSpace(payload.CustomShortCode)
 			for _, c := range code {
-				if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) {
+				if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') {
 					writeError(w, http.StatusBadRequest, errors.New("自定义连接只能包含字母和数字"))
 					return
 				}
@@ -205,7 +205,7 @@ func NewUserCustomShortCodeSelfHandler(repo *storage.TrafficRepository) http.Han
 			}
 
 			w.Header().Set("Content-Type", "application/json")
-			json.NewEncoder(w).Encode(map[string]string{"status": "updated"})
+			_ = json.NewEncoder(w).Encode(map[string]string{"status": "updated"})
 
 		default:
 			writeError(w, http.StatusMethodNotAllowed, errors.New("method not allowed"))

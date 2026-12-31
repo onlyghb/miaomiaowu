@@ -262,10 +262,11 @@ func TestSubscribeFileReadMethodsHydrationAndNotFound(t *testing.T) {
 			}
 			foundRich := false
 			for _, f := range files {
-				if f.ID == rich.ID {
+				switch f.ID {
+				case rich.ID:
 					foundRich = true
 					assertRichFields(t, f)
-				} else if f.ID == minimal.ID {
+				case minimal.ID:
 					assertMinimalFields(t, f)
 				}
 			}

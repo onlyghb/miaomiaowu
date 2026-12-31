@@ -1,0 +1,36 @@
+version: "2"
+
+run:
+  build-tags:
+    - with_gvisor
+    - with_quic
+    - with_wireguard
+    - with_utls
+    - with_tailscale
+
+linters:
+  default: none
+  enable:
+    - errcheck
+    - govet
+    - ineffassign
+    - staticcheck
+    - unused
+  settings:
+    staticcheck:
+      checks:
+        - all
+        # Default golangci-lint staticcheck exclusions for doc-comment/naming style rules.
+        - -ST1000
+        - -ST1003
+        - -ST1016
+        - -ST1020
+        - -ST1021
+        - -ST1022
+        # User-facing localized error messages intentionally begin with proper
+        # nouns (e.g. Bark, Server酱, Google) or reference literal "..".
+        - -ST1005
+  exclusions:
+    presets:
+      # Exclude standard Go cleanup/output calls (Close, os.Remove, fmt.Fprint*).
+      - std-error-handling

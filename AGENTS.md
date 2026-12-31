@@ -5,6 +5,7 @@ Local development, git hooks, and CI verification guide for `miaomiaowu`.
 ## Required Toolchain
 
 - **Go**: `1.26` (`go.mod` pins `go 1.26.0` / `toolchain go1.26.10`)
+- **golangci-lint**: `v2.16.0` (used by `.github/workflows/_verify.yml` and `.githooks/pre-commit`; install with `go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0`)
 - **Node.js**: `20` (with npm; `miaomiaowu/package-lock.json` is the sole supported frontend lockfile — do not commit `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, or `bun.lockb`)
 
 ## Git Hooks Setup
@@ -22,7 +23,7 @@ This sets `git config core.hooksPath .githooks` and ensures `.githooks/*` are ex
   - Enforces the single npm frontend lockfile rule (`miaomiaowu/package-lock.json` must be tracked; `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, and `bun.lockb` are rejected) before any early exit.
   - Runs `scripts/check-shell-scripts.sh --staged --stage-dir "$STAGE_DIR" --allow-missing-shellcheck` on staged non-deleted shell scripts (running `sh -n` or `bash -n` strictly, and `shellcheck` strictly when installed locally).
   - Runs `go mod verify` inside the staged snapshot whenever `go.mod` or `go.sum` is staged.
-  - Runs `gofmt -l` on staged non-deleted `.go` files and `go vet` on affected existing Go packages inside the staged snapshot (creating a temporary `internal/web/dist/.pre-commit-placeholder` inside the snapshot directory without touching the working tree so `//go:embed dist/*` in `internal/web/handler.go` succeeds).
+  - Runs `gofmt -l` on staged non-deleted `.go` files and `go vet` plus `golangci-lint run` (when `golangci-lint` is installed; otherwise prints install instructions) on affected existing Go packages inside the staged snapshot (creating a temporary `internal/web/dist/.pre-commit-placeholder` inside the snapshot directory without touching the working tree so `//go:embed dist/*` in `internal/web/handler.go` succeeds).
   - Reuses `miaomiaowu/node_modules` via symlink inside the staged snapshot and runs `npx eslint --no-warn-ignored --max-warnings=0` on staged non-deleted `.ts`/`.tsx`/`.js` files, `npx prettier --check --ignore-unknown` on staged non-deleted files inside `miaomiaowu/`, TypeScript project checks (`npx tsc --noEmit -p tsconfig.app.json` and `npx tsc --noEmit -p tsconfig.node.json`), and `npx knip` whenever frontend files are staged (including staged deletions).
 - `.githooks/post-commit`: Does **not** trigger releases automatically; prints a reminder to run `bash scripts/release.sh` manually if a commit message contains `[release]`.
 
@@ -42,11 +43,13 @@ npm ci
 npm run lint
 npm run format:check
 npm run knip
+npm test
 npm run build
 ```
 
 - `npm run lint` runs `eslint . --max-warnings=0` and fails on any ESLint error or warning.
 - Auto-format frontend files with `npm run format`.
+- `npm test` runs `vitest run` for the frontend unit tests.
 - `npm run build` runs TypeScript compilation (`tsc -b`), bundles the Vite app into `../internal/web/dist`, and injects site config.
 - To verify repository hygiene, single-lockfile compliance, and shell script syntax/ShellCheck locally (matching `.github/workflows/repo-hygiene.yml`), run from the repository root:
 
@@ -66,6 +69,10 @@ go mod verify
 
 # Check Go formatting (must return empty output; auto-format with `gofmt -w .`)
 gofmt -l .
+
+# Run golangci-lint static analysis (uses .golangci.yml with all five sing-box build tags)
+# Install pinned version if missing: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
+golangci-lint run ./...
 
 # Run static analysis, tests, and build (with required sing-box 1.14 build tags)
 go vet -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_tailscale" ./...
