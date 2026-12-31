@@ -6,6 +6,7 @@ import { api } from '@/lib/api'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { QueryCardState } from '@/components/query-card-state'
 
 type LogFile = {
   name: string
@@ -79,9 +80,11 @@ export function LogFilesPanel() {
       <div className='flex flex-wrap items-center gap-2 border-b px-3 py-2'>
         <HardDrive className='text-muted-foreground h-4 w-4' />
         <span className='text-sm font-medium'>日志文件</span>
-        <span className='text-muted-foreground text-xs'>
-          共 {files.length} 个 · {formatBytes(data?.total_size ?? 0)}
-        </span>
+        {data !== undefined && (
+          <span className='text-muted-foreground text-xs'>
+            共 {files.length} 个 · {formatBytes(data.total_size ?? 0)}
+          </span>
+        )}
         {data?.dir && (
           <span className='text-muted-foreground hidden text-xs sm:inline'>
             · {data.dir}
@@ -102,52 +105,64 @@ export function LogFilesPanel() {
             variant='destructive'
             size='sm'
             onClick={() => setConfirm({ all: true })}
-            disabled={files.length === 0 || purgeMutation.isPending}
+            disabled={
+              data === undefined ||
+              files.length === 0 ||
+              purgeMutation.isPending
+            }
           >
             清空全部
           </Button>
         </div>
       </div>
 
-      {filesQuery.isLoading ? (
-        <div className='text-muted-foreground p-3 text-sm'>加载中…</div>
-      ) : files.length === 0 ? (
-        <div className='text-muted-foreground p-3 text-sm'>暂无日志文件</div>
-      ) : (
-        <ul className='divide-y'>
-          {files.map((f) => (
-            <li
-              key={f.name}
-              className='flex flex-wrap items-center gap-2 px-3 py-2 text-sm'
-            >
-              <span className='truncate font-mono text-xs'>{f.name}</span>
-              {f.active && (
-                <Badge variant='secondary' className='text-[10px]'>
-                  写入中
-                </Badge>
-              )}
-              <span className='text-muted-foreground text-xs'>
-                {formatBytes(f.size)}
-              </span>
-              <span className='text-muted-foreground hidden text-xs sm:inline'>
-                {f.modified}
-              </span>
-              <Button
-                variant='ghost'
-                size='sm'
-                className='text-muted-foreground hover:text-destructive ml-auto'
-                onClick={() => setConfirm({ name: f.name })}
-                disabled={purgeMutation.isPending}
-                title={
-                  f.active ? '清空该文件内容(文件本身会保留)' : '删除该文件'
-                }
+      <QueryCardState
+        isLoading={filesQuery.isLoading}
+        isError={filesQuery.isError}
+        isFetching={filesQuery.isFetching}
+        hasData={filesQuery.data !== undefined}
+        errorTitle='加载日志文件失败'
+        onRetry={() => void filesQuery.refetch()}
+        className='m-3'
+      >
+        {files.length === 0 ? (
+          <div className='text-muted-foreground p-3 text-sm'>暂无日志文件</div>
+        ) : (
+          <ul className='divide-y'>
+            {files.map((f) => (
+              <li
+                key={f.name}
+                className='flex flex-wrap items-center gap-2 px-3 py-2 text-sm'
               >
-                <Trash2 className='h-4 w-4' />
-              </Button>
-            </li>
-          ))}
-        </ul>
-      )}
+                <span className='truncate font-mono text-xs'>{f.name}</span>
+                {f.active && (
+                  <Badge variant='secondary' className='text-[10px]'>
+                    写入中
+                  </Badge>
+                )}
+                <span className='text-muted-foreground text-xs'>
+                  {formatBytes(f.size)}
+                </span>
+                <span className='text-muted-foreground hidden text-xs sm:inline'>
+                  {f.modified}
+                </span>
+                <Button
+                  variant='ghost'
+                  size='sm'
+                  className='text-muted-foreground hover:text-destructive ml-auto'
+                  onClick={() => setConfirm({ name: f.name })}
+                  disabled={purgeMutation.isPending}
+                  title={
+                    f.active ? '清空该文件内容(文件本身会保留)' : '删除该文件'
+                  }
+                >
+                  <Trash2 className='h-4 w-4' />
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </QueryCardState>
 
       <ConfirmDialog
         open={!!confirm}

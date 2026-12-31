@@ -1,3 +1,4 @@
+import { useId, useState } from 'react'
 import { cn } from '@/lib/utils'
 import {
   AlertDialog,
@@ -9,6 +10,8 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 
 type ConfirmDialogProps = {
   open: boolean
@@ -23,10 +26,15 @@ type ConfirmDialogProps = {
   isLoading?: boolean
   className?: string
   children?: React.ReactNode
+  confirmKeyword?: string
+  confirmKeywordLabel?: React.ReactNode
+  confirmKeywordPlaceholder?: string
 }
 
 export function ConfirmDialog(props: ConfirmDialogProps) {
   const {
+    open,
+    onOpenChange,
     title,
     desc,
     children,
@@ -37,10 +45,34 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
     isLoading,
     disabled = false,
     handleConfirm,
-    ...actions
+    confirmKeyword,
+    confirmKeywordLabel,
+    confirmKeywordPlaceholder,
   } = props
+
+  const keywordInputId = useId()
+  const [keywordInput, setKeywordInput] = useState('')
+  const [prevOpen, setPrevOpen] = useState(open)
+
+  if (open !== prevOpen) {
+    setPrevOpen(open)
+    if (!open) {
+      setKeywordInput('')
+    }
+  }
+
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (!nextOpen) {
+      setKeywordInput('')
+    }
+    onOpenChange(nextOpen)
+  }
+
+  const keywordMatched =
+    !confirmKeyword || keywordInput.trim() === confirmKeyword
+
   return (
-    <AlertDialog {...actions}>
+    <AlertDialog open={open} onOpenChange={handleOpenChange}>
       <AlertDialogContent className={cn(className && className)}>
         <AlertDialogHeader className='text-start'>
           <AlertDialogTitle>{title}</AlertDialogTitle>
@@ -49,6 +81,21 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
           </AlertDialogDescription>
         </AlertDialogHeader>
         {children}
+        {confirmKeyword ? (
+          <div className='space-y-2'>
+            <Label htmlFor={keywordInputId}>
+              {confirmKeywordLabel ?? `请输入 ${confirmKeyword} 以确认操作`}
+            </Label>
+            <Input
+              id={keywordInputId}
+              value={keywordInput}
+              onChange={(e) => setKeywordInput(e.target.value)}
+              placeholder={confirmKeywordPlaceholder ?? confirmKeyword}
+              autoComplete='off'
+              disabled={isLoading}
+            />
+          </div>
+        ) : null}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={isLoading}>
             {cancelBtnText ?? 'Cancel'}
@@ -56,7 +103,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
           <Button
             variant={destructive ? 'destructive' : 'default'}
             onClick={handleConfirm}
-            disabled={disabled || isLoading}
+            disabled={disabled || isLoading || !keywordMatched}
           >
             {confirmText ?? 'Continue'}
           </Button>
