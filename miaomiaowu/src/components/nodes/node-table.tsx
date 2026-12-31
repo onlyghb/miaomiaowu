@@ -943,8 +943,8 @@ export function NodeTable({
                       <NodeConfigActions
                         node={node}
                         variant='mobile'
-                        openClashDialogOnEdit={false}
-                        onEditClashConfig={() => onInspectNode(node)}
+                        openSingboxDialogOnEdit={false}
+                        onEditSingboxConfig={() => onInspectNode(node)}
                         onCopyUri={onCopyUri}
                         onShowQrCode={onShowQrCode}
                         onOpenTempSub={onOpenTempSub}

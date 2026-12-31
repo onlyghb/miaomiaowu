@@ -3,7 +3,7 @@ import { Download, FileJson2, Link as LinkIcon, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { getApiErrorMessage } from '@/lib/handle-server-error'
-import { type ClashProxy, type ProxyNode } from '@/lib/proxy-types'
+import { type ProxyNode, type SingboxProxy } from '@/lib/proxy-types'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -107,16 +107,16 @@ export function SingboxImportDialog({
             server: item.server,
             port: item.port,
           }
-          const clashLike = {
-            ...(item.config as Record<string, unknown>),
+          const singboxConfig: SingboxProxy = {
+            ...item.config,
             resource_kind: item.resourceKind,
-          } as unknown as ClashProxy
+          }
           return {
             id: makeTempId(),
             rawUrl: '',
             name: item.name,
             parsed: proxyNode,
-            clash: clashLike,
+            singbox: singboxConfig,
             enabled: true,
             tag: finalTag,
           }
@@ -179,7 +179,7 @@ export function SingboxImportDialog({
           rawUrl: '',
           name,
           parsed: proxyNode,
-          clash: ordered as unknown as ClashProxy,
+          singbox: ordered,
           enabled: true,
           tag: finalTag,
         }

@@ -33,7 +33,7 @@ func (h *SpeedTestHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.handleRun(w, r)
 	case r.URL.Path == "/api/admin/speedtest/results" && r.Method == http.MethodGet:
 		h.handleResults(w, r)
-	case (r.URL.Path == "/api/admin/speedtest/core-status" || r.URL.Path == "/api/admin/speedtest/mihomo-status") && r.Method == http.MethodGet:
+	case r.URL.Path == "/api/admin/speedtest/core-status" && r.Method == http.MethodGet:
 		ready, info := speedtest.CoreStatus()
 		respondJSON(w, http.StatusOK, map[string]any{"success": true, "ready": ready, "path": info, "core": "sing-box"})
 	case r.URL.Path == "/api/admin/speedtest/testers" && r.Method == http.MethodGet:

@@ -171,73 +171,58 @@ type Node struct {
 
 // SubscribeFile represents a subscription file configuration.
 type SubscribeFile struct {
-	ID                        int64
-	Name                      string
-	Description               string
-	URL                       string
-	Type                      string
-	Filename                  string
-	FileShortCode             string     // 3-character code for file identification in composite short links
-	CustomShortCode           string     // User-defined short code (replaces FileShortCode when set)
-	AutoSyncCustomRules       bool       // Whether to automatically sync custom rules to this file
-	SelectedCustomRuleIDs     []int64    // 选中的自定义规则 ID，为空且开启覆写时表示应用全部已启用规则
-	SelectedOverrideScriptIDs []int64    // 选中的覆写脚本 ID，为空且开启覆写时表示应用全部已启用脚本
-	TemplateFilename          string     // 绑定的 V3 模板文件名，为空表示未绑定模板
-	SelectedTags              []string   // 选中的节点标签，为空表示使用所有节点(legacy,与 SelectedNodeIDs 二选一)
-	SelectedNodeIDs           []int64    // 选中的节点 ID,非空时优先于 SelectedTags 过滤
-	AllNodes                  bool       // 永久订阅：每次获取时动态包含全部已启用节点
-	RawOutput                 bool       // 非Clash配置，直接输出原始内容
-	SortOrder                 int        // 排序权重，值越小越靠前
-	TrafficLimit              *float64   // 手动设置的总流量上限(GB)，nil表示跟随探针
-	StatsServerIDs            string     // 统计服务器的探针服务器ID列表(逗号分隔)
-	ExpireAt                  *time.Time // Optional expiration timestamp
-	CreatedAt                 time.Time
-	UpdatedAt                 time.Time
+	ID               int64
+	Name             string
+	Description      string
+	URL              string
+	Type             string
+	Filename         string
+	FileShortCode    string     // 3-character code for file identification in composite short links
+	CustomShortCode  string     // User-defined short code (replaces FileShortCode when set)
+	TemplateFilename string     // 绑定的 V3 模板文件名，为空表示未绑定模板
+	SelectedTags     []string   // 选中的节点标签，为空表示使用所有节点(legacy,与 SelectedNodeIDs 二选一)
+	SelectedNodeIDs  []int64    // 选中的节点 ID,非空时优先于 SelectedTags 过滤
+	AllNodes         bool       // 永久订阅：每次获取时动态包含全部已启用节点
+	RawOutput        bool       // 非Clash配置，直接输出原始内容
+	SortOrder        int        // 排序权重，值越小越靠前
+	TrafficLimit     *float64   // 手动设置的总流量上限(GB)
+	ExpireAt         *time.Time // Optional expiration timestamp
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
 }
 
 // UserSettings represents user-specific configuration.
 type UserSettings struct {
-	Username                     string
-	ForceSyncExternal            bool
-	MatchRule                    string     // "node_name", "server_port", "type_server_port", or "type_server_port_cred"
-	SyncScope                    string     // "saved_only" or "all"
-	KeepNodeName                 bool       // Keep current node name when syncing
-	CacheExpireMinutes           int        // Cache expiration time in minutes
-	CustomRulesEnabled           bool       // Enable custom rules feature
-	TemplateVersion              string     // Template version: "v1" (file-based), "v2" (database/ACL), "v3" (mihomo-style)
-	EnableProxyProvider          bool       // Enable proxy provider feature
-	NodeOrder                    []int64    // Node display order (array of node IDs)
-	NodeNameFilter               string     // Regex pattern to filter out nodes by name during sync
-	AppendSubInfo                bool       // Append remaining traffic and days to node names during sync
-	DefaultTemplateFilename      string     // Personal Clash template
-	DefaultSurgeTemplateFilename string     // Personal Surge template
-	DefaultLoonTemplateFilename  string     // Personal Loon template
-	DebugEnabled                 bool       // Enable debug logging to file
-	DebugLogPath                 string     // Path to current debug log file
-	DebugStartedAt               *time.Time // When debug logging was started
-	CreatedAt                    time.Time
-	UpdatedAt                    time.Time
+	Username           string
+	ForceSyncExternal  bool
+	MatchRule          string     // "node_name", "server_port", "type_server_port", or "type_server_port_cred"
+	SyncScope          string     // "saved_only" or "all"
+	KeepNodeName       bool       // Keep current node name when syncing
+	CacheExpireMinutes int        // Cache expiration time in minutes
+	NodeOrder          []int64    // Node display order (array of node IDs)
+	NodeNameFilter     string     // Regex pattern to filter out nodes by name during sync
+	AppendSubInfo      bool       // Append remaining traffic and days to node names during sync
+	DebugEnabled       bool       // Enable debug logging to file
+	DebugLogPath       string     // Path to current debug log file
+	DebugStartedAt     *time.Time // When debug logging was started
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
 
-	// DefaultQXTemplateFilename / DefaultSingboxTemplateFilename 与上面的 Surge / Loon 同义,
-	// 分别给 Quantumult X(.qx)与 sing-box(.json)。sing-box 留空 = 订阅不套模板,只下发节点(原行为)。
-	DefaultQXTemplateFilename      string
+	// DefaultSingboxTemplateFilename 给 sing-box(.json) 模板使用。留空 = 订阅不套模板,只下发节点(原行为)。
 	DefaultSingboxTemplateFilename string
 }
 
 // SystemConfig represents global system configuration shared across all users.
 type SystemConfig struct {
-	ProxyGroupsSourceURL     string // Remote URL for proxy groups configuration
-	ClientCompatibilityMode  bool   // Auto-filter incompatible nodes for clients
-	SilentMode               bool   // Silent mode: return 404 for all requests except subscription
-	SilentModeTimeout        int    // Minutes to allow access after subscription fetch (default 15)
-	EnableSubInfoNodes       bool   // Enable subscription info nodes (expire time and remaining traffic)
-	SubInfoV2RayOnly         bool   // 仅在 v2ray/base64 输出里注入信息节点(转换前塞进 clash proxies);开启后 clash 客户端不再注入
-	SubInfoExpirePrefix      string // Prefix for expire time node, default "📅过期时间"
-	SubInfoTrafficPrefix     string // Prefix for remaining traffic node, default "⌛剩余流量"
-	EnableShortLink          bool   // 启用短链接（全局设置）
-	EnableSubTrafficHeader   bool   // 启用订阅响应头流量信息
-	EnableOverrideScripts    bool   // 启用覆写脚本功能
-	SubscriptionOutputFormat string // 订阅输出格式: "yaml" (default) or "json"
+	ClientCompatibilityMode bool   // Auto-filter incompatible nodes for clients
+	SilentMode              bool   // Silent mode: return 404 for all requests except subscription
+	SilentModeTimeout       int    // Minutes to allow access after subscription fetch (default 15)
+	EnableSubInfoNodes      bool   // Enable subscription info nodes (expire time and remaining traffic)
+	SubInfoV2RayOnly        bool   // 仅在 v2ray/base64 输出里注入信息节点(转换前塞进 clash proxies);开启后 clash 客户端不再注入
+	SubInfoExpirePrefix     string // Prefix for expire time node, default "📅过期时间"
+	SubInfoTrafficPrefix    string // Prefix for remaining traffic node, default "⌛剩余流量"
+	EnableShortLink         bool   // 启用短链接（全局设置）
+	EnableSubTrafficHeader  bool   // 启用订阅响应头流量信息
 	// Telegram notification settings
 	NotifyEnabled        bool
 	TelegramBotToken     string
@@ -769,30 +754,8 @@ CREATE INDEX IF NOT EXISTS idx_external_subscriptions_url ON external_subscripti
 		}
 	}
 
-	// Add custom_rules_enabled to user_settings table
-	if err := r.ensureTableColumn("user_settings", "custom_rules_enabled", "INTEGER NOT NULL DEFAULT 0"); err != nil {
-		return err
-	}
-
 	// Add enable_short_link to user_settings table
 	if err := r.ensureTableColumn("user_settings", "enable_short_link", "INTEGER NOT NULL DEFAULT 0"); err != nil {
-		return err
-	}
-
-	// Add template_version to user_settings table (default "v2")
-	// This replaces the old use_new_template_system boolean field
-	if err := r.ensureTableColumn("user_settings", "template_version", "TEXT NOT NULL DEFAULT 'v2'"); err != nil {
-		return err
-	}
-
-	// Migrate old use_new_template_system to template_version
-	// If use_new_template_system column exists, migrate its values
-	if err := r.migrateTemplateVersionFromBool(); err != nil {
-		return err
-	}
-
-	// Add enable_proxy_provider to user_settings table
-	if err := r.ensureTableColumn("user_settings", "enable_proxy_provider", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
 
@@ -819,18 +782,6 @@ CREATE INDEX IF NOT EXISTS idx_external_subscriptions_url ON external_subscripti
 
 	// Add append_sub_info to user_settings table (append traffic/days to node names)
 	if err := r.ensureTableColumn("user_settings", "append_sub_info", "INTEGER NOT NULL DEFAULT 0"); err != nil {
-		return err
-	}
-	if err := r.ensureTableColumn("user_settings", "default_template_filename", "TEXT NOT NULL DEFAULT ''"); err != nil {
-		return err
-	}
-	if err := r.ensureTableColumn("user_settings", "default_surge_template_filename", "TEXT NOT NULL DEFAULT ''"); err != nil {
-		return err
-	}
-	if err := r.ensureTableColumn("user_settings", "default_loon_template_filename", "TEXT NOT NULL DEFAULT ''"); err != nil {
-		return err
-	}
-	if err := r.ensureTableColumn("user_settings", "default_qx_template_filename", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
 	if err := r.ensureTableColumn("user_settings", "default_singbox_template_filename", "TEXT NOT NULL DEFAULT ''"); err != nil {
@@ -875,16 +826,10 @@ CREATE INDEX IF NOT EXISTS idx_external_subscriptions_url ON external_subscripti
 		return err
 	}
 
-	// Add stats_server_ids column to subscribe_files table
-	if err := r.ensureTableColumn("subscribe_files", "stats_server_ids", "TEXT NOT NULL DEFAULT ''"); err != nil {
-		return err
-	}
-
 	// Create system_config table for global settings
 	const systemConfigSchema = `
 CREATE TABLE IF NOT EXISTS system_config (
     id INTEGER PRIMARY KEY CHECK (id = 1),
-    proxy_groups_source_url TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -895,8 +840,8 @@ CREATE TABLE IF NOT EXISTS system_config (
 
 	// Ensure system_config has exactly one row (singleton pattern)
 	const ensureSystemConfigRow = `
-INSERT INTO system_config (id, proxy_groups_source_url)
-SELECT 1, ''
+INSERT INTO system_config (id)
+SELECT 1
 WHERE NOT EXISTS (SELECT 1 FROM system_config WHERE id = 1);
 `
 	if _, err := r.db.Exec(ensureSystemConfigRow); err != nil {
@@ -936,9 +881,6 @@ WHERE NOT EXISTS (SELECT 1 FROM system_config WHERE id = 1);
 	if err := r.ensureTableColumn("system_config", "sub_info_traffic_prefix", "TEXT NOT NULL DEFAULT '⌛剩余流量'"); err != nil {
 		return err
 	}
-	if err := r.ensureTableColumn("system_config", "enable_override_scripts", "INTEGER NOT NULL DEFAULT 0"); err != nil {
-		return err
-	}
 
 	// Add enable_short_link column to system_config table (default enabled)
 	if err := r.ensureTableColumn("system_config", "enable_short_link", "INTEGER NOT NULL DEFAULT 1"); err != nil {
@@ -947,11 +889,6 @@ WHERE NOT EXISTS (SELECT 1 FROM system_config WHERE id = 1);
 
 	// Add enable_sub_traffic_header column to system_config table (default enabled)
 	if err := r.ensureTableColumn("system_config", "enable_sub_traffic_header", "INTEGER NOT NULL DEFAULT 1"); err != nil {
-		return err
-	}
-
-	// Add subscription_output_format column to system_config table (default "yaml")
-	if err := r.ensureTableColumn("system_config", "subscription_output_format", "TEXT NOT NULL DEFAULT 'yaml'"); err != nil {
 		return err
 	}
 
@@ -1016,11 +953,6 @@ WHERE NOT EXISTS (SELECT 1 FROM system_config WHERE id = 1);
 		}
 	}
 
-	// Add auto_sync_custom_rules column to subscribe_files table
-	if err := r.ensureTableColumn("subscribe_files", "auto_sync_custom_rules", "INTEGER NOT NULL DEFAULT 0"); err != nil {
-		return err
-	}
-
 	// 添加 template_filename 字段，用于绑定 V3 模板
 	if err := r.ensureTableColumn("subscribe_files", "template_filename", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
@@ -1035,13 +967,6 @@ WHERE NOT EXISTS (SELECT 1 FROM system_config WHERE id = 1);
 		return err
 	}
 	if err := r.ensureTableColumn("subscribe_files", "all_nodes", "INTEGER NOT NULL DEFAULT 0"); err != nil {
-		return err
-	}
-
-	if err := r.ensureTableColumn("subscribe_files", "selected_custom_rule_ids", "TEXT NOT NULL DEFAULT '[]'"); err != nil {
-		return err
-	}
-	if err := r.ensureTableColumn("subscribe_files", "selected_override_script_ids", "TEXT NOT NULL DEFAULT '[]'"); err != nil {
 		return err
 	}
 
@@ -1376,6 +1301,7 @@ func (r *TrafficRepository) dropServerProbeSchema() error {
 		{"nodes", "probe_server"},
 		{"user_settings", "sync_traffic"},
 		{"user_settings", "enable_probe_binding"},
+		{"subscribe_files", "stats_server_ids"},
 	} {
 		if err := r.dropTableColumnIfExists(col.table, col.column); err != nil {
 			return err
@@ -1386,7 +1312,7 @@ func (r *TrafficRepository) dropServerProbeSchema() error {
 }
 
 // dropLegacyClashSchema idempotently removes the 9 legacy Clash-specific SQLite tables
-// while preserving users, nodes, subscribe_files, probe, logs, backup, and user_settings tables.
+// and dead legacy columns while preserving users, nodes, subscribe_files, probe, logs, backup, and user_settings data.
 func (r *TrafficRepository) dropLegacyClashSchema() error {
 	for _, stmt := range []string{
 		`DROP TABLE IF EXISTS custom_rule_applications`,
@@ -1401,6 +1327,29 @@ func (r *TrafficRepository) dropLegacyClashSchema() error {
 	} {
 		if _, err := r.db.Exec(stmt); err != nil {
 			return fmt.Errorf("drop legacy clash table (%s): %w", stmt, err)
+		}
+	}
+
+	for _, col := range []struct {
+		table  string
+		column string
+	}{
+		{"subscribe_files", "auto_sync_custom_rules"},
+		{"subscribe_files", "selected_custom_rule_ids"},
+		{"subscribe_files", "selected_override_script_ids"},
+		{"user_settings", "custom_rules_enabled"},
+		{"user_settings", "template_version"},
+		{"user_settings", "enable_proxy_provider"},
+		{"user_settings", "default_template_filename"},
+		{"user_settings", "default_surge_template_filename"},
+		{"user_settings", "default_loon_template_filename"},
+		{"user_settings", "default_qx_template_filename"},
+		{"system_config", "proxy_groups_source_url"},
+		{"system_config", "enable_override_scripts"},
+		{"system_config", "subscription_output_format"},
+	} {
+		if err := r.dropTableColumnIfExists(col.table, col.column); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -1465,26 +1414,6 @@ func (r *TrafficRepository) ensureTableColumn(table, name, definition string) er
 	alter := fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", table, name, definition)
 	if _, err := r.db.Exec(alter); err != nil {
 		return fmt.Errorf("add column %s: %w", name, err)
-	}
-
-	return nil
-}
-
-// migrateTemplateVersionFromBool migrates the old use_new_template_system boolean column
-// to the new template_version string column.
-func (r *TrafficRepository) migrateTemplateVersionFromBool() error {
-	// Check if old column exists
-	var count int
-	err := r.db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('user_settings') WHERE name = 'use_new_template_system'`).Scan(&count)
-	if err != nil || count == 0 {
-		// Old column doesn't exist, nothing to migrate
-		return nil
-	}
-
-	// Migrate values: use_new_template_system=1 -> "v2", use_new_template_system=0 -> "v1"
-	_, err = r.db.Exec(`UPDATE user_settings SET template_version = CASE WHEN use_new_template_system = 1 THEN 'v2' ELSE 'v1' END WHERE template_version = 'v2'`)
-	if err != nil {
-		return fmt.Errorf("migrate template_version values: %w", err)
 	}
 
 	return nil
@@ -2707,7 +2636,7 @@ func (r *TrafficRepository) GetUserSubscriptions(ctx context.Context, username s
 	}
 
 	const stmt = `
-		SELECT s.id, s.name, COALESCE(s.description, ''), COALESCE(s.url, ''), s.type, s.filename, COALESCE(s.file_short_code, ''), COALESCE(s.custom_short_code, ''), COALESCE(s.auto_sync_custom_rules, 0), COALESCE(s.template_filename, ''), COALESCE(s.sort_order, 0), s.expire_at, s.created_at, s.updated_at
+		SELECT s.id, s.name, COALESCE(s.description, ''), COALESCE(s.url, ''), s.type, s.filename, COALESCE(s.file_short_code, ''), COALESCE(s.custom_short_code, ''), COALESCE(s.template_filename, ''), COALESCE(s.sort_order, 0), s.expire_at, s.created_at, s.updated_at
 		FROM subscribe_files s
 		INNER JOIN user_subscriptions us ON s.id = us.subscription_id
 		WHERE us.username = ?
@@ -2722,12 +2651,10 @@ func (r *TrafficRepository) GetUserSubscriptions(ctx context.Context, username s
 	var subscriptions []SubscribeFile
 	for rows.Next() {
 		var sub SubscribeFile
-		var autoSync int
 		var expireAt sql.NullTime
-		if err := rows.Scan(&sub.ID, &sub.Name, &sub.Description, &sub.URL, &sub.Type, &sub.Filename, &sub.FileShortCode, &sub.CustomShortCode, &autoSync, &sub.TemplateFilename, &sub.SortOrder, &expireAt, &sub.CreatedAt, &sub.UpdatedAt); err != nil {
+		if err := rows.Scan(&sub.ID, &sub.Name, &sub.Description, &sub.URL, &sub.Type, &sub.Filename, &sub.FileShortCode, &sub.CustomShortCode, &sub.TemplateFilename, &sub.SortOrder, &expireAt, &sub.CreatedAt, &sub.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("scan subscription: %w", err)
 		}
-		sub.AutoSyncCustomRules = autoSync != 0
 		if expireAt.Valid {
 			sub.ExpireAt = &expireAt.Time
 		}
@@ -2753,11 +2680,11 @@ func (r *TrafficRepository) GetUserSettings(ctx context.Context, username string
 		return settings, errors.New("username is required")
 	}
 
-	const stmt = `SELECT username, force_sync_external, COALESCE(match_rule, 'node_name'), COALESCE(sync_scope, 'saved_only'), COALESCE(keep_node_name, 1), COALESCE(cache_expire_minutes, 0), COALESCE(custom_rules_enabled, 0), COALESCE(template_version, 'v2'), COALESCE(enable_proxy_provider, 0), COALESCE(node_order, '[]'), COALESCE(node_name_filter, '剩余|流量|到期|订阅|时间|重置'), COALESCE(append_sub_info, 0), COALESCE(default_template_filename, ''), COALESCE(default_surge_template_filename, ''), COALESCE(default_loon_template_filename, ''), COALESCE(default_qx_template_filename, ''), COALESCE(default_singbox_template_filename, ''), COALESCE(debug_enabled, 0), COALESCE(debug_log_path, ''), debug_started_at, created_at, updated_at FROM user_settings WHERE username = ? LIMIT 1`
-	var forceSyncInt, keepNodeNameInt, customRulesEnabledInt, enableProxyProviderInt, appendSubInfoInt, debugEnabledInt int
+	const stmt = `SELECT username, force_sync_external, COALESCE(match_rule, 'node_name'), COALESCE(sync_scope, 'saved_only'), COALESCE(keep_node_name, 1), COALESCE(cache_expire_minutes, 0), COALESCE(node_order, '[]'), COALESCE(node_name_filter, '剩余|流量|到期|订阅|时间|重置'), COALESCE(append_sub_info, 0), COALESCE(default_singbox_template_filename, ''), COALESCE(debug_enabled, 0), COALESCE(debug_log_path, ''), debug_started_at, created_at, updated_at FROM user_settings WHERE username = ? LIMIT 1`
+	var forceSyncInt, keepNodeNameInt, appendSubInfoInt, debugEnabledInt int
 	var nodeOrderJSON string
 	var debugStartedAt sql.NullTime
-	err := r.db.QueryRowContext(ctx, stmt, username).Scan(&settings.Username, &forceSyncInt, &settings.MatchRule, &settings.SyncScope, &keepNodeNameInt, &settings.CacheExpireMinutes, &customRulesEnabledInt, &settings.TemplateVersion, &enableProxyProviderInt, &nodeOrderJSON, &settings.NodeNameFilter, &appendSubInfoInt, &settings.DefaultTemplateFilename, &settings.DefaultSurgeTemplateFilename, &settings.DefaultLoonTemplateFilename, &settings.DefaultQXTemplateFilename, &settings.DefaultSingboxTemplateFilename, &debugEnabledInt, &settings.DebugLogPath, &debugStartedAt, &settings.CreatedAt, &settings.UpdatedAt)
+	err := r.db.QueryRowContext(ctx, stmt, username).Scan(&settings.Username, &forceSyncInt, &settings.MatchRule, &settings.SyncScope, &keepNodeNameInt, &settings.CacheExpireMinutes, &nodeOrderJSON, &settings.NodeNameFilter, &appendSubInfoInt, &settings.DefaultSingboxTemplateFilename, &debugEnabledInt, &settings.DebugLogPath, &debugStartedAt, &settings.CreatedAt, &settings.UpdatedAt)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return settings, ErrUserSettingsNotFound
@@ -2767,8 +2694,6 @@ func (r *TrafficRepository) GetUserSettings(ctx context.Context, username string
 
 	settings.ForceSyncExternal = forceSyncInt == 1
 	settings.KeepNodeName = keepNodeNameInt == 1
-	settings.CustomRulesEnabled = customRulesEnabledInt == 1
-	settings.EnableProxyProvider = enableProxyProviderInt == 1
 	settings.AppendSubInfo = appendSubInfoInt == 1
 	settings.DebugEnabled = debugEnabledInt == 1
 
@@ -2811,22 +2736,6 @@ func (r *TrafficRepository) UpsertUserSettings(ctx context.Context, settings Use
 		keepNodeNameInt = 0
 	}
 
-	customRulesEnabledInt := 0
-	if settings.CustomRulesEnabled {
-		customRulesEnabledInt = 1
-	}
-
-	// Handle template version, default to "v2" for backward compatibility
-	templateVersion := strings.TrimSpace(settings.TemplateVersion)
-	if templateVersion == "" {
-		templateVersion = "v2"
-	}
-
-	enableProxyProviderInt := 0
-	if settings.EnableProxyProvider {
-		enableProxyProviderInt = 1
-	}
-
 	debugEnabledInt := 0
 	if settings.DebugEnabled {
 		debugEnabledInt = 1
@@ -2865,24 +2774,17 @@ func (r *TrafficRepository) UpsertUserSettings(ctx context.Context, settings Use
 	}
 
 	const stmt = `
-		INSERT INTO user_settings (username, force_sync_external, match_rule, sync_scope, keep_node_name, cache_expire_minutes, custom_rules_enabled, template_version, enable_proxy_provider, node_order, node_name_filter, append_sub_info, default_template_filename, default_surge_template_filename, default_loon_template_filename, default_qx_template_filename, default_singbox_template_filename, debug_enabled, debug_log_path, debug_started_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+		INSERT INTO user_settings (username, force_sync_external, match_rule, sync_scope, keep_node_name, cache_expire_minutes, node_order, node_name_filter, append_sub_info, default_singbox_template_filename, debug_enabled, debug_log_path, debug_started_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
 		ON CONFLICT(username) DO UPDATE SET
 			force_sync_external = excluded.force_sync_external,
 			match_rule = excluded.match_rule,
 			sync_scope = excluded.sync_scope,
 			keep_node_name = excluded.keep_node_name,
 			cache_expire_minutes = excluded.cache_expire_minutes,
-			custom_rules_enabled = excluded.custom_rules_enabled,
-			template_version = excluded.template_version,
-			enable_proxy_provider = excluded.enable_proxy_provider,
 			node_order = excluded.node_order,
 			node_name_filter = excluded.node_name_filter,
 			append_sub_info = excluded.append_sub_info,
-			default_template_filename = excluded.default_template_filename,
-			default_surge_template_filename = excluded.default_surge_template_filename,
-			default_loon_template_filename = excluded.default_loon_template_filename,
-			default_qx_template_filename = excluded.default_qx_template_filename,
 			default_singbox_template_filename = excluded.default_singbox_template_filename,
 			debug_enabled = excluded.debug_enabled,
 			debug_log_path = excluded.debug_log_path,
@@ -2890,7 +2792,7 @@ func (r *TrafficRepository) UpsertUserSettings(ctx context.Context, settings Use
 			updated_at = CURRENT_TIMESTAMP
 	`
 
-	if _, err := r.db.ExecContext(ctx, stmt, username, forceSyncInt, matchRule, syncScope, keepNodeNameInt, cacheExpireMinutes, customRulesEnabledInt, templateVersion, enableProxyProviderInt, nodeOrderJSON, nodeNameFilter, appendSubInfoInt, settings.DefaultTemplateFilename, settings.DefaultSurgeTemplateFilename, settings.DefaultLoonTemplateFilename, settings.DefaultQXTemplateFilename, settings.DefaultSingboxTemplateFilename, debugEnabledInt, settings.DebugLogPath, settings.DebugStartedAt); err != nil {
+	if _, err := r.db.ExecContext(ctx, stmt, username, forceSyncInt, matchRule, syncScope, keepNodeNameInt, cacheExpireMinutes, nodeOrderJSON, nodeNameFilter, appendSubInfoInt, settings.DefaultSingboxTemplateFilename, debugEnabledInt, settings.DebugLogPath, settings.DebugStartedAt); err != nil {
 		return fmt.Errorf("upsert user settings: %w", err)
 	}
 
@@ -3165,10 +3067,9 @@ func (r *TrafficRepository) ListAllExternalSubscriptions(ctx context.Context) ([
 // Returns an empty SystemConfig if the row doesn't exist (should not happen after migration).
 func (r *TrafficRepository) GetSystemConfig(ctx context.Context) (SystemConfig, error) {
 	const query = `
-SELECT proxy_groups_source_url, client_compatibility_mode, silent_mode, silent_mode_timeout,
+SELECT client_compatibility_mode, silent_mode, silent_mode_timeout,
        enable_sub_info_nodes, sub_info_expire_prefix, sub_info_traffic_prefix,
-       COALESCE(enable_short_link, 1), COALESCE(enable_sub_traffic_header, 1), COALESCE(enable_override_scripts, 0),
-       COALESCE(subscription_output_format, 'yaml'),
+       COALESCE(enable_short_link, 1), COALESCE(enable_sub_traffic_header, 1),
        COALESCE(notify_enabled, 0), COALESCE(telegram_bot_token, ''), COALESCE(telegram_chat_id, ''),
        COALESCE(notify_subscribe_fetch, 1), COALESCE(notify_login, 1), COALESCE(notify_ip_ban, 1),
        COALESCE(notify_silent_mode, 1), COALESCE(notify_daily_traffic, 0), COALESCE(notify_expiry, 1),
@@ -3176,26 +3077,25 @@ SELECT proxy_groups_source_url, client_compatibility_mode, silent_mode, silent_m
        COALESCE(login_rate_max_attempts, 5), COALESCE(login_rate_window, 60), COALESCE(login_rate_lock_duration, 60),
        COALESCE(brute_force_enabled, 1), COALESCE(brute_force_max_failures, 5), COALESCE(brute_force_window, 1440), COALESCE(brute_force_block_duration, 1440),
        COALESCE(sub_rate_limit_enabled, 1), COALESCE(sub_rate_limit_max, 30), COALESCE(sub_rate_limit_window, 120),
-	       COALESCE(skip_local_ip, 1), COALESCE(block_unknown_subscription_ua, 0),
-	       COALESCE(notify_node_probe_offline, 0), COALESCE(notify_node_probe_online, 0),
-	       COALESCE(sub_info_v2ray_only, 0)
+       COALESCE(skip_local_ip, 1), COALESCE(block_unknown_subscription_ua, 0),
+       COALESCE(notify_node_probe_offline, 0), COALESCE(notify_node_probe_online, 0),
+       COALESCE(sub_info_v2ray_only, 0)
 FROM system_config
 WHERE id = 1
 `
 
 	var cfg SystemConfig
 	var compatibilityMode, silentMode, silentModeTimeout, enableSubInfoNodes int
-	var enableShortLinkInt, enableSubTrafficHeaderInt, enableOverrideScriptsInt int
+	var enableShortLinkInt, enableSubTrafficHeaderInt int
 	var notifyEnabledInt, notifySubFetchInt, notifyLoginInt, notifyIPBanInt int
 	var notifySilentModeInt, notifyDailyTrafficInt, notifyExpiryInt int
 	var notifyNodeProbeOfflineInt, notifyNodeProbeOnlineInt int
 	var bruteForceEnabledInt, subRateLimitEnabledInt, skipLocalIPInt, blockUnknownSubUAInt int
 	var subInfoV2RayOnlyInt int
 	err := r.db.QueryRowContext(ctx, query).Scan(
-		&cfg.ProxyGroupsSourceURL, &compatibilityMode, &silentMode, &silentModeTimeout,
+		&compatibilityMode, &silentMode, &silentModeTimeout,
 		&enableSubInfoNodes, &cfg.SubInfoExpirePrefix, &cfg.SubInfoTrafficPrefix,
-		&enableShortLinkInt, &enableSubTrafficHeaderInt, &enableOverrideScriptsInt,
-		&cfg.SubscriptionOutputFormat,
+		&enableShortLinkInt, &enableSubTrafficHeaderInt,
 		&notifyEnabledInt, &cfg.TelegramBotToken, &cfg.TelegramChatID,
 		&notifySubFetchInt, &notifyLoginInt, &notifyIPBanInt,
 		&notifySilentModeInt, &notifyDailyTrafficInt, &notifyExpiryInt,
@@ -3210,24 +3110,23 @@ WHERE id = 1
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return SystemConfig{
-				SilentModeTimeout:        15,
-				SubInfoExpirePrefix:      "📅过期时间",
-				SubInfoTrafficPrefix:     "⌛剩余流量",
-				EnableShortLink:          true,
-				EnableSubTrafficHeader:   true,
-				SubscriptionOutputFormat: "yaml",
-				NotifyDailyTrafficTime:   "08:00",
-				LoginRateMaxAttempts:     5,
-				LoginRateWindow:          60,
-				LoginRateLockDuration:    60,
-				BruteForceEnabled:        true,
-				BruteForceMaxFailures:    5,
-				BruteForceWindow:         1440,
-				BruteForceBlockDuration:  1440,
-				SubRateLimitEnabled:      true,
-				SubRateLimitMax:          30,
-				SubRateLimitWindow:       120,
-				SkipLocalIP:              true,
+				SilentModeTimeout:       15,
+				SubInfoExpirePrefix:     "📅过期时间",
+				SubInfoTrafficPrefix:    "⌛剩余流量",
+				EnableShortLink:         true,
+				EnableSubTrafficHeader:  true,
+				NotifyDailyTrafficTime:  "08:00",
+				LoginRateMaxAttempts:    5,
+				LoginRateWindow:         60,
+				LoginRateLockDuration:   60,
+				BruteForceEnabled:       true,
+				BruteForceMaxFailures:   5,
+				BruteForceWindow:        1440,
+				BruteForceBlockDuration: 1440,
+				SubRateLimitEnabled:     true,
+				SubRateLimitMax:         30,
+				SubRateLimitWindow:      120,
+				SkipLocalIP:             true,
 			}, nil
 		}
 		return SystemConfig{}, fmt.Errorf("query system config: %w", err)
@@ -3243,7 +3142,6 @@ WHERE id = 1
 	cfg.SubInfoV2RayOnly = subInfoV2RayOnlyInt != 0
 	cfg.EnableShortLink = enableShortLinkInt != 0
 	cfg.EnableSubTrafficHeader = enableSubTrafficHeaderInt != 0
-	cfg.EnableOverrideScripts = enableOverrideScriptsInt != 0
 	cfg.NotifyEnabled = notifyEnabledInt != 0
 	cfg.NotifySubscribeFetch = notifySubFetchInt != 0
 	cfg.NotifyLogin = notifyLoginInt != 0
@@ -3261,9 +3159,6 @@ WHERE id = 1
 	}
 	if cfg.NotifyDailyTrafficTime == "" {
 		cfg.NotifyDailyTrafficTime = "08:00"
-	}
-	if cfg.SubscriptionOutputFormat == "" {
-		cfg.SubscriptionOutputFormat = "yaml"
 	}
 	cfg.BruteForceEnabled = bruteForceEnabledInt != 0
 	cfg.SubRateLimitEnabled = subRateLimitEnabledInt != 0
@@ -3301,8 +3196,7 @@ WHERE id = 1
 func (r *TrafficRepository) UpdateSystemConfig(ctx context.Context, cfg SystemConfig) error {
 	const updateStmt = `
 UPDATE system_config
-SET proxy_groups_source_url = ?,
-    client_compatibility_mode = ?,
+SET client_compatibility_mode = ?,
     silent_mode = ?,
     silent_mode_timeout = ?,
     enable_sub_info_nodes = ?,
@@ -3310,8 +3204,6 @@ SET proxy_groups_source_url = ?,
     sub_info_traffic_prefix = ?,
     enable_short_link = ?,
     enable_sub_traffic_header = ?,
-    enable_override_scripts = ?,
-    subscription_output_format = ?,
     notify_enabled = ?,
     telegram_bot_token = ?,
     telegram_chat_id = ?,
@@ -3332,8 +3224,8 @@ SET proxy_groups_source_url = ?,
     sub_rate_limit_enabled = ?,
     sub_rate_limit_max = ?,
     sub_rate_limit_window = ?,
-	    skip_local_ip = ?,
-	    block_unknown_subscription_ua = ?,
+    skip_local_ip = ?,
+    block_unknown_subscription_ua = ?,
     notify_node_probe_offline = ?,
     notify_node_probe_online = ?,
     sub_info_v2ray_only = ?,
@@ -3365,16 +3257,10 @@ WHERE id = 1
 		dailyTrafficTime = "08:00"
 	}
 
-	subscriptionOutputFormat := cfg.SubscriptionOutputFormat
-	if subscriptionOutputFormat == "" {
-		subscriptionOutputFormat = "yaml"
-	}
-
 	result, err := r.db.ExecContext(ctx, updateStmt,
-		cfg.ProxyGroupsSourceURL, boolToInt(cfg.ClientCompatibilityMode), boolToInt(cfg.SilentMode), silentModeTimeout,
+		boolToInt(cfg.ClientCompatibilityMode), boolToInt(cfg.SilentMode), silentModeTimeout,
 		boolToInt(cfg.EnableSubInfoNodes), subInfoExpirePrefix, subInfoTrafficPrefix,
-		boolToInt(cfg.EnableShortLink), boolToInt(cfg.EnableSubTrafficHeader), boolToInt(cfg.EnableOverrideScripts),
-		subscriptionOutputFormat,
+		boolToInt(cfg.EnableShortLink), boolToInt(cfg.EnableSubTrafficHeader),
 		boolToInt(cfg.NotifyEnabled), cfg.TelegramBotToken, cfg.TelegramChatID,
 		boolToInt(cfg.NotifySubscribeFetch), boolToInt(cfg.NotifyLogin), boolToInt(cfg.NotifyIPBan),
 		boolToInt(cfg.NotifySilentMode), boolToInt(cfg.NotifyDailyTraffic), boolToInt(cfg.NotifyExpiry),
@@ -3398,15 +3284,15 @@ WHERE id = 1
 	// If no rows were updated, insert the singleton row (defensive fallback)
 	if rowsAffected == 0 {
 		const insertStmt = `
-INSERT INTO system_config (id, proxy_groups_source_url, client_compatibility_mode, silent_mode, silent_mode_timeout,
+INSERT INTO system_config (id, client_compatibility_mode, silent_mode, silent_mode_timeout,
                            enable_sub_info_nodes, sub_info_expire_prefix, sub_info_traffic_prefix, enable_short_link,
-                           enable_sub_traffic_header, enable_override_scripts)
-VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                           enable_sub_traffic_header)
+VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 		if _, err := r.db.ExecContext(ctx, insertStmt,
-			cfg.ProxyGroupsSourceURL, boolToInt(cfg.ClientCompatibilityMode), boolToInt(cfg.SilentMode), silentModeTimeout,
+			boolToInt(cfg.ClientCompatibilityMode), boolToInt(cfg.SilentMode), silentModeTimeout,
 			boolToInt(cfg.EnableSubInfoNodes), subInfoExpirePrefix, subInfoTrafficPrefix,
-			boolToInt(cfg.EnableShortLink), boolToInt(cfg.EnableSubTrafficHeader), boolToInt(cfg.EnableOverrideScripts),
+			boolToInt(cfg.EnableShortLink), boolToInt(cfg.EnableSubTrafficHeader),
 		); err != nil {
 			return fmt.Errorf("insert system config: %w", err)
 		}

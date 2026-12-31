@@ -1,4 +1,4 @@
-import { type ClashProxy, type ProxyNode } from '@/lib/proxy-types'
+import { type ProxyNode, type SingboxProxy } from '@/lib/proxy-types'
 
 export type ParsedNode = {
   id: number
@@ -24,7 +24,7 @@ export type TempNode = {
   rawUrl: string
   name: string
   parsed: ProxyNode | null
-  clash: ClashProxy | null
+  singbox: SingboxProxy | null
   enabled: boolean
   originalServer?: string
   tag?: string

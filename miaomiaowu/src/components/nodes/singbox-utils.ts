@@ -122,8 +122,8 @@ export function parseNodeSingboxConfig(
     if (node.dbNode?.singbox_config) {
       return JSON.parse(node.dbNode.singbox_config) as SingboxNodeConfig
     }
-    if (node.clash) {
-      return node.clash as unknown as SingboxNodeConfig
+    if (node.singbox) {
+      return node.singbox as SingboxNodeConfig
     }
     if (node.parsed) {
       return node.parsed as unknown as SingboxNodeConfig
