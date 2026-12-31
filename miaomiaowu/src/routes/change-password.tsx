@@ -1,13 +1,11 @@
 import { useEffect } from 'react'
-import { createFileRoute, redirect, useNavigate } from '@tanstack/react-router'
+import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useAuthStore } from '@/stores/auth-store'
+import { requireAuth } from '@/lib/route-guards'
 
 export const Route = createFileRoute('/change-password')({
   beforeLoad: () => {
-    const token = useAuthStore.getState().auth.accessToken
-    if (!token) {
-      throw redirect({ to: '/' })
-    }
+    requireAuth()
   },
   component: ChangePasswordRedirect,
 })

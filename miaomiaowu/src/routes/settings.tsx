@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { createFileRoute, redirect, useNavigate } from '@tanstack/react-router'
+import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { BRAND_SLUG } from '@/config/brand'
 import { Download, KeyRound } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
@@ -15,7 +15,8 @@ import {
   passkeySupported,
   registerPasskey,
 } from '@/lib/passkey'
-import { profileQueryFn } from '@/lib/profile'
+import { PROFILE_QUERY_KEY, useProfileQuery } from '@/lib/profile'
+import { requireAuth } from '@/lib/route-guards'
 import { THEME_STYLE_OPTIONS, useThemeStyleStore } from '@/lib/theme-style'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
@@ -57,10 +58,7 @@ type PasswordFormValues = {
 
 export const Route = createFileRoute('/settings')({
   beforeLoad: () => {
-    const token = useAuthStore.getState().auth.accessToken
-    if (!token) {
-      throw redirect({ to: '/' })
-    }
+    requireAuth()
   },
   component: SettingsPage,
 })
@@ -77,12 +75,7 @@ function SettingsPage() {
     isError: isProfileError,
     isFetching: isProfileFetching,
     refetch: refetchProfile,
-  } = useQuery({
-    queryKey: ['profile'],
-    queryFn: profileQueryFn,
-    enabled: Boolean(auth.accessToken),
-    staleTime: 5 * 60 * 1000,
-  })
+  } = useProfileQuery()
 
   const {
     data: tokenData,
@@ -133,7 +126,7 @@ function SettingsPage() {
     },
     onSuccess: () => {
       toast.success('个人信息已更新')
-      queryClient.invalidateQueries({ queryKey: ['profile'] })
+      queryClient.invalidateQueries({ queryKey: PROFILE_QUERY_KEY })
     },
     onError: (error) => {
       handleServerError(error)
@@ -566,11 +559,7 @@ function SettingsPage() {
 
 function TwoFactorCard() {
   const queryClient = useQueryClient()
-  const { data: profile } = useQuery({
-    queryKey: ['profile'],
-    queryFn: profileQueryFn,
-    staleTime: 5 * 60 * 1000,
-  })
+  const { data: profile } = useProfileQuery()
   const [setupOpen, setSetupOpen] = useState(false)
   const [disableOpen, setDisableOpen] = useState(false)
   const [setupStep, setSetupStep] = useState<

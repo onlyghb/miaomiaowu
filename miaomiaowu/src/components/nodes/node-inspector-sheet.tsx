@@ -11,6 +11,7 @@ import {
   Wand2,
   Zap,
 } from 'lucide-react'
+import { tokenizeJson, type JsonTokenType } from '@/lib/json-highlight'
 import { cn } from '@/lib/utils'
 import { useGuardedDialogClose } from '@/hooks/use-guarded-dialog-close'
 import { Badge } from '@/components/ui/badge'
@@ -51,7 +52,6 @@ import {
   inferResourceKind,
   parseNodeSingboxConfig,
   reorderSingboxConfig,
-  tokenizeJson,
   validateSingboxJson,
   type SingboxNodeConfig,
 } from './singbox-utils'
@@ -116,7 +116,7 @@ interface NodeInspectorSheetProps {
   onOpenTempSub: (dbId: number) => void
 }
 
-function getTokenColorClass(type: string): string {
+function getTokenColorClass(type: JsonTokenType): string {
   switch (type) {
     case 'key':
       return 'text-sky-600 dark:text-sky-400'

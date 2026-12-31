@@ -8,6 +8,7 @@ import {
   RefreshCw,
 } from 'lucide-react'
 import { api } from '@/lib/api'
+import { tokenizeJson, type JsonTokenType } from '@/lib/json-highlight'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import type {
@@ -49,51 +50,7 @@ function isStudioSection(section: string): section is StudioSection {
   )
 }
 
-interface HighlightToken {
-  type: 'key' | 'string' | 'number' | 'boolean' | 'punctuation' | 'plain'
-  text: string
-}
-
-const JSON_TOKEN_RE =
-  /("(?:\\u[a-fA-F0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(?:true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+-]?\d+)?)/g
-
-function tokenizeJsonLine(line: string): HighlightToken[] {
-  const tokens: HighlightToken[] = []
-  let lastIndex = 0
-  let match: RegExpExecArray | null
-  JSON_TOKEN_RE.lastIndex = 0
-
-  while ((match = JSON_TOKEN_RE.exec(line)) !== null) {
-    if (match.index > lastIndex) {
-      tokens.push({
-        type: 'plain',
-        text: line.slice(lastIndex, match.index),
-      })
-    }
-    const raw = match[0]
-    if (raw.startsWith('"')) {
-      if (match[2]) {
-        const colonIdx = raw.lastIndexOf(':')
-        tokens.push({ type: 'key', text: raw.slice(0, colonIdx) })
-        tokens.push({ type: 'punctuation', text: raw.slice(colonIdx) })
-      } else {
-        tokens.push({ type: 'string', text: raw })
-      }
-    } else if (raw === 'true' || raw === 'false' || raw === 'null') {
-      tokens.push({ type: 'boolean', text: raw })
-    } else {
-      tokens.push({ type: 'number', text: raw })
-    }
-    lastIndex = match.index + raw.length
-  }
-
-  if (lastIndex < line.length) {
-    tokens.push({ type: 'plain', text: line.slice(lastIndex) })
-  }
-  return tokens
-}
-
-function tokenClassName(type: HighlightToken['type']): string {
+function tokenClassName(type: JsonTokenType): string {
   switch (type) {
     case 'key':
       return 'text-primary font-medium'
@@ -102,6 +59,7 @@ function tokenClassName(type: HighlightToken['type']): string {
     case 'number':
       return 'text-amber-700 dark:text-amber-400'
     case 'boolean':
+    case 'null':
       return 'text-violet-700 dark:text-violet-400'
     default:
       return 'text-foreground/80'
@@ -410,11 +368,13 @@ export function SingboxJsonPreview({
             <code>
               {lines.map((line, lineIdx) => (
                 <div key={lineIdx} className='whitespace-pre'>
-                  {tokenizeJsonLine(line).map((tok, tokIdx) => (
-                    <span key={tokIdx} className={tokenClassName(tok.type)}>
-                      {tok.text}
-                    </span>
-                  ))}
+                  {tokenizeJson(line, { splitKeyColon: true }).map(
+                    (tok, tokIdx) => (
+                      <span key={tokIdx} className={tokenClassName(tok.type)}>
+                        {tok.value}
+                      </span>
+                    )
+                  )}
                 </div>
               ))}
             </code>

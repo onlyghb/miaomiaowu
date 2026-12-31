@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { createFileRoute, redirect } from '@tanstack/react-router'
+import { createFileRoute } from '@tanstack/react-router'
 import { RefreshCw, ShieldBan, ShieldCheck } from 'lucide-react'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { handleServerError } from '@/lib/handle-server-error'
-import { profileQueryFn } from '@/lib/profile'
+import { requireAdmin } from '@/lib/route-guards'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -25,16 +25,12 @@ import { QueryErrorAlert } from '@/components/query-error-alert'
 
 export const Route = createFileRoute('/logs')({
   beforeLoad: async ({ context }) => {
-    let profile
-    try {
-      profile = await context.queryClient.fetchQuery({
-        queryKey: ['profile'],
-        queryFn: profileQueryFn,
-      })
-    } catch {
-      throw redirect({ to: '/login' })
-    }
-    if (!profile?.is_admin) throw redirect({ to: '/' })
+    await requireAdmin(context.queryClient, {
+      checkToken: false,
+      errorRedirect: '/login',
+      nonAdminRedirect: '/',
+      fetchMode: 'fetch',
+    })
   },
   component: LogsPage,
 })

@@ -1,13 +1,14 @@
 import { useRef, useState } from 'react'
 import { AxiosError } from 'axios'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { createFileRoute, redirect } from '@tanstack/react-router'
+import { createFileRoute } from '@tanstack/react-router'
 import { Pencil, Plus, Star, Trash2, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuthStore } from '@/stores/auth-store'
 import { api } from '@/lib/api'
 import { handleServerError } from '@/lib/handle-server-error'
-import { profileQueryFn } from '@/lib/profile'
+import { useProfileQuery } from '@/lib/profile'
+import { requireAuth } from '@/lib/route-guards'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -46,10 +47,7 @@ import {
 
 export const Route = createFileRoute('/templates/')({
   beforeLoad: () => {
-    const token = useAuthStore.getState().auth.accessToken
-    if (!token) {
-      throw redirect({ to: '/' })
-    }
+    requireAuth()
   },
   component: SingboxTemplatesPage,
 })
@@ -70,12 +68,7 @@ function SingboxTemplatesPage() {
   const [renameValue, setRenameValue] = useState('')
   const [deletingTarget, setDeletingTarget] = useState<string | null>(null)
 
-  const { data: profile } = useQuery({
-    queryKey: ['profile'],
-    queryFn: profileQueryFn,
-    enabled: Boolean(auth.accessToken),
-    staleTime: 5 * 60 * 1000,
-  })
+  const { data: profile } = useProfileQuery()
   const isAdmin = Boolean(profile?.is_admin)
 
   const {

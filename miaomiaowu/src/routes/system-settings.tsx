@@ -1,6 +1,6 @@
 import { type ReactNode, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { createFileRoute, redirect } from '@tanstack/react-router'
+import { createFileRoute } from '@tanstack/react-router'
 import { CircleHelp, Settings } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuthStore } from '@/stores/auth-store'
@@ -9,7 +9,8 @@ import {
   getApiErrorMessage,
   handleServerError,
 } from '@/lib/handle-server-error'
-import { profileQueryFn } from '@/lib/profile'
+import { useProfileQuery } from '@/lib/profile'
+import { requireAdmin } from '@/lib/route-guards'
 import { Button } from '@/components/ui/button'
 import {
   Card,
@@ -218,22 +219,12 @@ interface UserConfig {
 
 export const Route = createFileRoute('/system-settings')({
   beforeLoad: async ({ context }) => {
-    const token = useAuthStore.getState().auth.accessToken
-    if (!token) {
-      throw redirect({ to: '/login' })
-    }
-    let profile
-    try {
-      profile = await context.queryClient.fetchQuery({
-        queryKey: ['profile'],
-        queryFn: profileQueryFn,
-      })
-    } catch {
-      throw redirect({ to: '/login' })
-    }
-    if (!profile?.is_admin) {
-      throw redirect({ to: '/subscription' })
-    }
+    await requireAdmin(context.queryClient, {
+      missingTokenRedirect: '/login',
+      errorRedirect: '/login',
+      nonAdminRedirect: '/subscription',
+      fetchMode: 'fetch',
+    })
   },
   component: SystemSettingsPage,
 })
@@ -356,12 +347,7 @@ function SystemSettingsPage() {
   const [configDraft, setConfigDraft] = useState<Partial<UserConfig>>({})
   const [notifyDraft, setNotifyDraft] = useState<Partial<NotifyConfig>>({})
 
-  const { data: profile } = useQuery({
-    queryKey: ['profile'],
-    queryFn: profileQueryFn,
-    enabled: Boolean(auth.accessToken),
-    staleTime: 5 * 60 * 1000,
-  })
+  const { data: profile } = useProfileQuery()
 
   const isAdmin = Boolean(profile?.is_admin)
   const canAccessAdmin = Boolean(isAdmin && auth.accessToken)
