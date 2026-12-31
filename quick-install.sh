@@ -1,5 +1,5 @@
 #!/bin/bash
-# 妙妙屋 - 一键安装命令（简化版）
+# Panda's House - 一键安装命令（简化版）
 
 set -e
 
@@ -108,7 +108,7 @@ download_and_verify_binary() {
 
 # 安装函数
 install() {
-    echo "正在下载并安装妙妙屋 $VERSION ($ARCH)..."
+    echo "正在下载并安装 Panda's House $VERSION ($ARCH)..."
 
     # 下载并校验 SHA-256 后再替换和赋予执行权限
     download_and_verify_binary
@@ -158,7 +158,7 @@ install() {
 
 # 更新函数
 update() {
-    echo "正在更新妙妙屋 ($ARCH)..."
+    echo "正在更新 Panda's House ($ARCH)..."
     echo ""
 
     # 检查是否已安装
@@ -252,7 +252,7 @@ update() {
 
 # 卸载函数
 uninstall() {
-    echo "正在卸载妙妙屋..."
+    echo "正在卸载 Panda's House..."
     echo ""
 
     # 检查是否已安装

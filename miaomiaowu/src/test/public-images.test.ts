@@ -1,3 +1,4 @@
+import { BRAND_LOGO_SRC } from '@/config/brand'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -5,7 +6,8 @@ import { describe, expect, it } from 'vitest'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
-const PUBLIC_IMAGES_DIR = path.resolve(__dirname, '../../public/images')
+const PUBLIC_DIR = path.resolve(__dirname, '../../public')
+const PUBLIC_IMAGES_DIR = path.resolve(PUBLIC_DIR, 'images')
 
 const REMOVED_LEGACY_FILES = [
   'shadcn-admin.png',
@@ -62,4 +64,15 @@ describe('public/images branding assets', () => {
       expect(fs.existsSync(path.join(PUBLIC_IMAGES_DIR, entry))).toBe(true)
     }
   )
+
+  it('uses a root-relative BRAND_LOGO_SRC that resolves to an existing public image', () => {
+    expect(BRAND_LOGO_SRC).toBe('/images/logo-transparent-1024x1024.png')
+    expect(BRAND_LOGO_SRC.startsWith('/')).toBe(true)
+    expect(BRAND_LOGO_SRC.startsWith('./')).toBe(false)
+
+    const target = path.join(PUBLIC_DIR, BRAND_LOGO_SRC.slice(1))
+    expect(fs.existsSync(target)).toBe(true)
+    expect(fs.statSync(target).isFile()).toBe(true)
+    expect(fs.statSync(target).size).toBeGreaterThan(0)
+  })
 })

@@ -42,6 +42,13 @@ var (
 // 别的一律清空 —— 留一个能带引号的值进去就是脚本注入。
 var validGlassTones = map[string]bool{"sea": true, "amber": true, "ice": true, "graphite": true, "custom": true}
 
+// rootIconAliases maps standard browser/iOS root icon paths to embedded assets under images/.
+var rootIconAliases = map[string]string{
+	"/favicon.ico":                      "images/favicon.ico",
+	"/apple-touch-icon.png":             "images/apple-touch-icon.png",
+	"/apple-touch-icon-precomposed.png": "images/apple-touch-icon.png",
+}
+
 func safeGlassTone(t string) string {
 	if validGlassTones[t] {
 		return t
@@ -125,6 +132,11 @@ func Handler() http.Handler {
 			return
 		}
 
+		if target, ok := rootIconAliases[cleaned]; ok {
+			serveStaticAlias(w, r, target)
+			return
+		}
+
 		resource := strings.TrimPrefix(cleaned, "/")
 		if resource == "" {
 			serveIndex(w, r)
@@ -155,6 +167,28 @@ func serveIndex(w http.ResponseWriter, r *http.Request) {
 	apprMu.RUnlock()
 
 	http.ServeContent(w, r, "index.html", mod, bytes.NewReader(body))
+}
+
+func serveStaticAlias(w http.ResponseWriter, r *http.Request, target string) {
+	initOnce.Do(initialize)
+
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	data, err := fs.ReadFile(staticFS, target)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+
+	var modTime time.Time
+	if info, err := fs.Stat(staticFS, target); err == nil {
+		modTime = info.ModTime()
+	}
+
+	http.ServeContent(w, r, path.Base(target), modTime, bytes.NewReader(data))
 }
 
 func fileExists(name string) bool {

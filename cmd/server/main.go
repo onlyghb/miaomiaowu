@@ -15,6 +15,7 @@ import (
 
 	"miaomiaowu/internal/auth"
 	"miaomiaowu/internal/backupstore"
+	"miaomiaowu/internal/brand"
 	"miaomiaowu/internal/captcha"
 	"miaomiaowu/internal/handler"
 	"miaomiaowu/internal/logger"
@@ -29,7 +30,7 @@ import (
 func main() {
 	// 初始化logger
 	logger.Init()
-	logger.Info("妙妙屋服务器启动中", "version", version.Version)
+	logger.Info(brand.Name+" 服务器启动中", "version", version.Version)
 
 	// 启动日志清理任务（每天凌晨3点清理7天前的日志）
 	go startLogCleanup()
