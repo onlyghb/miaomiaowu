@@ -25,6 +25,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
+import { QueryCardState } from '@/components/query-card-state'
 
 // 与后端 safeGlassTone / glass-theme.css 的四个预设 + custom 对应。
 const GLASS_TONES = ['sea', 'amber', 'ice', 'graphite', 'custom'] as const
@@ -71,7 +72,7 @@ export function PanelWallpaperCard() {
   const queryClient = useQueryClient()
   const [draft, setDraft] = useState<PanelWallpaperConfig | null>(null)
 
-  const { data } = useQuery({
+  const query = useQuery({
     queryKey: ['panel-wallpaper'],
     queryFn: async () =>
       (await api.get('/api/admin/system-settings/panel-wallpaper')).data as {
@@ -79,6 +80,7 @@ export function PanelWallpaperCard() {
       },
     staleTime: 5 * 60 * 1000,
   })
+  const data = query.data
 
   const serverCfg: PanelWallpaperConfig = data?.config
     ? { ...EMPTY, ...data.config }
@@ -136,158 +138,167 @@ export function PanelWallpaperCard() {
           仅对液态玻璃主题生效；留空时使用内置极光背景。
         </CardDescription>
       </CardHeader>
-      <CardContent>
-        <div className='space-y-4'>
-          <div className='space-y-1.5'>
-            <Label>背景图片</Label>
-            <div className='flex gap-2'>
-              <Input
-                value={cfg.panel_wallpaper}
-                onChange={(e) => set({ panel_wallpaper: e.target.value })}
-                placeholder='留空 = 内置极光,或填 https://…'
-              />
-              <input
-                ref={fileRef}
-                type='file'
-                accept='image/jpeg,image/png,image/webp,image/gif'
-                className='hidden'
-                onChange={(e) => {
-                  const f = e.target.files?.[0]
-                  // 清空 value,否则同一个文件选第二次不触发 change
-                  e.target.value = ''
-                  if (f) uploadMutation.mutate(f)
-                }}
-              />
-              <Button
-                type='button'
-                variant='outline'
-                className='shrink-0'
-                disabled={uploadMutation.isPending}
-                onClick={() => fileRef.current?.click()}
-              >
-                {uploadMutation.isPending ? (
-                  <Loader2 className='mr-2 size-4 animate-spin' />
-                ) : (
-                  <Upload className='mr-2 size-4' />
-                )}
-                上传
-              </Button>
-            </div>
-            <p className='text-muted-foreground text-xs'>
-              上传后立即生效；支持 JPG / PNG / WebP /
-              GIF（≤8MB），也可填写外链。
-            </p>
-          </div>
-
-          <div className='space-y-1.5'>
-            <Label htmlFor='pw-dim'>
-              遮罩强度
-              <span className='text-muted-foreground ml-1 text-xs font-normal'>
-                · 提升文字可读性
-              </span>
-            </Label>
-            <div className='flex items-center gap-3'>
-              <input
-                id='pw-dim'
-                type='range'
-                min={0}
-                max={60}
-                value={cfg.panel_wallpaper_dim}
-                onChange={(e) =>
-                  set({ panel_wallpaper_dim: Number(e.target.value) })
-                }
-                className='accent-primary w-full'
-              />
-              <span className='w-10 text-right text-sm tabular-nums'>
-                {cfg.panel_wallpaper_dim}%
-              </span>
-            </div>
-          </div>
-
-          <div className='space-y-1.5'>
-            <Label>内置极光色调</Label>
-            <div className='flex flex-wrap gap-2'>
-              {GLASS_TONES.map((tone) => (
-                <button
-                  key={tone}
-                  type='button'
-                  aria-pressed={cfg.panel_wallpaper_tone === tone}
-                  onClick={() => set({ panel_wallpaper_tone: tone })}
-                  title={TONE_LABELS[tone]}
-                  className={`h-9 w-16 rounded-md border-2 transition-colors ${
-                    cfg.panel_wallpaper_tone === tone
-                      ? 'border-primary'
-                      : 'border-transparent'
-                  }`}
-                  style={{
-                    background:
-                      tone === 'custom'
-                        ? customPreview(
-                            cfg.panel_wallpaper_tone_a,
-                            cfg.panel_wallpaper_tone_b
-                          )
-                        : TONE_PREVIEW[tone],
+      <CardContent className='space-y-4'>
+        <QueryCardState
+          isLoading={query.isLoading}
+          isError={query.isError}
+          isFetching={query.isFetching}
+          hasData={query.data !== undefined}
+          errorTitle='加载面板壁纸设置失败'
+          onRetry={() => void query.refetch()}
+        >
+          <div className='space-y-4'>
+            <div className='space-y-1.5'>
+              <Label>背景图片</Label>
+              <div className='flex gap-2'>
+                <Input
+                  value={cfg.panel_wallpaper}
+                  onChange={(e) => set({ panel_wallpaper: e.target.value })}
+                  placeholder='留空 = 内置极光,或填 https://…'
+                />
+                <input
+                  ref={fileRef}
+                  type='file'
+                  accept='image/jpeg,image/png,image/webp,image/gif'
+                  className='hidden'
+                  onChange={(e) => {
+                    const f = e.target.files?.[0]
+                    // 清空 value,否则同一个文件选第二次不触发 change
+                    e.target.value = ''
+                    if (f) uploadMutation.mutate(f)
                   }}
+                />
+                <Button
+                  type='button'
+                  variant='outline'
+                  className='shrink-0'
+                  disabled={uploadMutation.isPending}
+                  onClick={() => fileRef.current?.click()}
                 >
-                  <span className='sr-only'>{TONE_LABELS[tone]}</span>
-                </button>
-              ))}
-            </div>
-            {cfg.panel_wallpaper_tone === 'custom' && (
-              <div className='flex flex-wrap items-center gap-4 pt-1'>
-                {(
-                  [
-                    ['panel_wallpaper_tone_a', '主光斑'],
-                    ['panel_wallpaper_tone_b', '副光斑'],
-                  ] as const
-                ).map(([key, label]) => (
-                  <div key={key} className='flex items-center gap-2'>
-                    <Label htmlFor={key} className='text-xs font-normal'>
-                      {label}
-                    </Label>
-                    <input
-                      id={key}
-                      type='color'
-                      value={cfg[key]}
-                      onChange={(e) => set({ [key]: e.target.value })}
-                      className='h-8 w-12 cursor-pointer rounded border bg-transparent p-0.5'
-                    />
-                    <code className='text-muted-foreground font-mono text-xs'>
-                      {cfg[key]}
-                    </code>
-                  </div>
-                ))}
+                  {uploadMutation.isPending ? (
+                    <Loader2 className='mr-2 size-4 animate-spin' />
+                  ) : (
+                    <Upload className='mr-2 size-4' />
+                  )}
+                  上传
+                </Button>
               </div>
-            )}
-            <p className='text-muted-foreground text-xs'>
-              只在没设背景图片时生效。
-            </p>
-          </div>
-
-          <div className='flex items-center justify-between border-t pt-4'>
-            <div className='space-y-0.5'>
-              <Label htmlFor='pw-reduce'>降低透明度</Label>
-              <p className='text-muted-foreground max-w-prose text-xs'>
-                将玻璃效果转为实色面板，可减少眩光并提升低配设备流畅度。
+              <p className='text-muted-foreground text-xs'>
+                上传后立即生效；支持 JPG / PNG / WebP /
+                GIF（≤8MB），也可填写外链。
               </p>
             </div>
-            <Switch
-              id='pw-reduce'
-              checked={cfg.reduce_transparency}
-              onCheckedChange={(v) => set({ reduce_transparency: v })}
-            />
-          </div>
 
-          <Button
-            onClick={() => saveMutation.mutate()}
-            disabled={saveMutation.isPending}
-          >
-            {saveMutation.isPending && (
-              <Loader2 className='mr-2 size-4 animate-spin' />
-            )}
-            保存
-          </Button>
-        </div>
+            <div className='space-y-1.5'>
+              <Label htmlFor='pw-dim'>
+                遮罩强度
+                <span className='text-muted-foreground ml-1 text-xs font-normal'>
+                  · 提升文字可读性
+                </span>
+              </Label>
+              <div className='flex items-center gap-3'>
+                <input
+                  id='pw-dim'
+                  type='range'
+                  min={0}
+                  max={60}
+                  value={cfg.panel_wallpaper_dim}
+                  onChange={(e) =>
+                    set({ panel_wallpaper_dim: Number(e.target.value) })
+                  }
+                  className='accent-primary w-full'
+                />
+                <span className='w-10 text-right text-sm tabular-nums'>
+                  {cfg.panel_wallpaper_dim}%
+                </span>
+              </div>
+            </div>
+
+            <div className='space-y-1.5'>
+              <Label>内置极光色调</Label>
+              <div className='flex flex-wrap gap-2'>
+                {GLASS_TONES.map((tone) => (
+                  <button
+                    key={tone}
+                    type='button'
+                    aria-pressed={cfg.panel_wallpaper_tone === tone}
+                    onClick={() => set({ panel_wallpaper_tone: tone })}
+                    title={TONE_LABELS[tone]}
+                    className={`h-9 w-16 rounded-md border-2 transition-colors ${
+                      cfg.panel_wallpaper_tone === tone
+                        ? 'border-primary'
+                        : 'border-transparent'
+                    }`}
+                    style={{
+                      background:
+                        tone === 'custom'
+                          ? customPreview(
+                              cfg.panel_wallpaper_tone_a,
+                              cfg.panel_wallpaper_tone_b
+                            )
+                          : TONE_PREVIEW[tone],
+                    }}
+                  >
+                    <span className='sr-only'>{TONE_LABELS[tone]}</span>
+                  </button>
+                ))}
+              </div>
+              {cfg.panel_wallpaper_tone === 'custom' && (
+                <div className='flex flex-wrap items-center gap-4 pt-1'>
+                  {(
+                    [
+                      ['panel_wallpaper_tone_a', '主光斑'],
+                      ['panel_wallpaper_tone_b', '副光斑'],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <div key={key} className='flex items-center gap-2'>
+                      <Label htmlFor={key} className='text-xs font-normal'>
+                        {label}
+                      </Label>
+                      <input
+                        id={key}
+                        type='color'
+                        value={cfg[key]}
+                        onChange={(e) => set({ [key]: e.target.value })}
+                        className='h-8 w-12 cursor-pointer rounded border bg-transparent p-0.5'
+                      />
+                      <code className='text-muted-foreground font-mono text-xs'>
+                        {cfg[key]}
+                      </code>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <p className='text-muted-foreground text-xs'>
+                只在没设背景图片时生效。
+              </p>
+            </div>
+
+            <div className='flex items-center justify-between border-t pt-4'>
+              <div className='space-y-0.5'>
+                <Label htmlFor='pw-reduce'>降低透明度</Label>
+                <p className='text-muted-foreground max-w-prose text-xs'>
+                  将玻璃效果转为实色面板，可减少眩光并提升低配设备流畅度。
+                </p>
+              </div>
+              <Switch
+                id='pw-reduce'
+                checked={cfg.reduce_transparency}
+                onCheckedChange={(v) => set({ reduce_transparency: v })}
+              />
+            </div>
+
+            <Button
+              onClick={() => saveMutation.mutate()}
+              disabled={saveMutation.isPending}
+            >
+              {saveMutation.isPending && (
+                <Loader2 className='mr-2 size-4 animate-spin' />
+              )}
+              保存
+            </Button>
+          </div>
+        </QueryCardState>
       </CardContent>
     </Card>
   )

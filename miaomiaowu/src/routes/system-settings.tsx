@@ -44,6 +44,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { NodeProbePanel } from '@/components/node-probe-dialog'
+import { QueryCardState } from '@/components/query-card-state'
 import { QueryErrorAlert } from '@/components/query-error-alert'
 import { AutoBackupCard } from '@/components/system-settings/auto-backup-card'
 import { CACertNoPinCard } from '@/components/system-settings/ca-cert-no-pin-card'
@@ -1264,7 +1265,7 @@ function SystemSettingsPage() {
 // 访问控制:仅本机访问开关(issue #106)。自成一体,不进大配置对象。
 function AccessControlCard({ isAdmin }: { isAdmin: boolean }) {
   const queryClient = useQueryClient()
-  const { data } = useQuery({
+  const query = useQuery({
     queryKey: ['access-control'],
     queryFn: async () =>
       (await api.get('/api/admin/access-control')).data as {
@@ -1273,6 +1274,7 @@ function AccessControlCard({ isAdmin }: { isAdmin: boolean }) {
       },
     enabled: isAdmin,
   })
+  const data = query.data
   const localOnly = data?.local_only ?? false
   const isDocker = data?.is_docker ?? false
 
@@ -1292,23 +1294,32 @@ function AccessControlCard({ isAdmin }: { isAdmin: boolean }) {
         <CardTitle>访问控制</CardTitle>
         <CardDescription>限制服务的监听范围</CardDescription>
       </CardHeader>
-      <CardContent>
-        <div className='flex items-start justify-between gap-4'>
-          <div className='flex-1 space-y-1'>
-            <Label htmlFor='ac-local-only'>仅本机访问</Label>
-            <p className='text-muted-foreground text-xs'>
-              仅监听 127.0.0.1，需通过本机或反代/隧道访问。
-              <span className='text-foreground'> 保存后需重启服务生效。</span>
-              {isDocker && ' 当前为 Docker 环境，此开关会被忽略。'}
-            </p>
+      <CardContent className='space-y-4'>
+        <QueryCardState
+          isLoading={query.isLoading}
+          isError={query.isError}
+          isFetching={query.isFetching}
+          hasData={query.data !== undefined}
+          errorTitle='加载访问控制设置失败'
+          onRetry={() => void query.refetch()}
+        >
+          <div className='flex items-start justify-between gap-4'>
+            <div className='flex-1 space-y-1'>
+              <Label htmlFor='ac-local-only'>仅本机访问</Label>
+              <p className='text-muted-foreground text-xs'>
+                仅监听 127.0.0.1，需通过本机或反代/隧道访问。
+                <span className='text-foreground'> 保存后需重启服务生效。</span>
+                {isDocker && ' 当前为 Docker 环境，此开关会被忽略。'}
+              </p>
+            </div>
+            <Switch
+              id='ac-local-only'
+              checked={localOnly}
+              disabled={isDocker || mutation.isPending}
+              onCheckedChange={(v) => mutation.mutate(v)}
+            />
           </div>
-          <Switch
-            id='ac-local-only'
-            checked={localOnly}
-            disabled={isDocker || mutation.isPending}
-            onCheckedChange={(v) => mutation.mutate(v)}
-          />
-        </div>
+        </QueryCardState>
       </CardContent>
     </Card>
   )
@@ -1353,45 +1364,56 @@ function TurnstileSettings({ isAdmin }: { isAdmin: boolean }) {
             都填写后，登录页自动启用人机验证；两项留空即关闭。
           </p>
         </div>
-        <span
-          className={`text-xs ${settings.data?.enabled ? 'text-green-600' : 'text-muted-foreground'}`}
-        >
-          {settings.data?.enabled ? '已启用' : '未启用'}
-        </span>
+        {settings.data !== undefined && (
+          <span
+            className={`text-xs ${settings.data.enabled ? 'text-green-600' : 'text-muted-foreground'}`}
+          >
+            {settings.data.enabled ? '已启用' : '未启用'}
+          </span>
+        )}
       </div>
-      <div className='grid grid-cols-1 gap-3 sm:grid-cols-2'>
-        <div className='space-y-1'>
-          <Label htmlFor='turnstile-site-key' className='text-xs'>
-            Site Key
-          </Label>
-          <Input
-            id='turnstile-site-key'
-            value={siteKey}
-            onChange={(event) => setSiteKeyDraft(event.target.value)}
-            placeholder='0x4AAAA...'
-          />
-        </div>
-        <div className='space-y-1'>
-          <Label htmlFor='turnstile-secret-key' className='text-xs'>
-            Secret Key
-          </Label>
-          <Input
-            id='turnstile-secret-key'
-            type='password'
-            value={secretKey}
-            onChange={(event) => setSecretKeyDraft(event.target.value)}
-            placeholder='0x4AAAA...'
-          />
-        </div>
-      </div>
-      <Button
-        type='button'
-        variant='outline'
-        onClick={() => save.mutate()}
-        disabled={settings.isLoading || save.isPending}
+      <QueryCardState
+        isLoading={settings.isLoading}
+        isError={settings.isError}
+        isFetching={settings.isFetching}
+        hasData={settings.data !== undefined}
+        errorTitle='加载 Turnstile 设置失败'
+        onRetry={() => void settings.refetch()}
       >
-        {save.isPending ? '保存中...' : '保存 Turnstile 设置'}
-      </Button>
+        <div className='grid grid-cols-1 gap-3 sm:grid-cols-2'>
+          <div className='space-y-1'>
+            <Label htmlFor='turnstile-site-key' className='text-xs'>
+              Site Key
+            </Label>
+            <Input
+              id='turnstile-site-key'
+              value={siteKey}
+              onChange={(event) => setSiteKeyDraft(event.target.value)}
+              placeholder='0x4AAAA...'
+            />
+          </div>
+          <div className='space-y-1'>
+            <Label htmlFor='turnstile-secret-key' className='text-xs'>
+              Secret Key
+            </Label>
+            <Input
+              id='turnstile-secret-key'
+              type='password'
+              value={secretKey}
+              onChange={(event) => setSecretKeyDraft(event.target.value)}
+              placeholder='0x4AAAA...'
+            />
+          </div>
+        </div>
+        <Button
+          type='button'
+          variant='outline'
+          onClick={() => save.mutate()}
+          disabled={settings.isLoading || save.isPending}
+        >
+          {save.isPending ? '保存中...' : '保存 Turnstile 设置'}
+        </Button>
+      </QueryCardState>
     </div>
   )
 }
@@ -1429,21 +1451,30 @@ function FetchAllowListSettings({ isAdmin }: { isAdmin: boolean }) {
           默认禁止拉取内网地址；每行填一项可放行的域名（含子域名）、IP 或 CIDR。
         </p>
       </div>
-      <Textarea
-        value={allowedHosts}
-        onChange={(event) => setAllowedHostsDraft(event.target.value)}
-        placeholder={'sub.example.com\n192.168.1.10\n10.0.0.0/8'}
-        rows={4}
-        className='font-mono text-xs'
-      />
-      <Button
-        type='button'
-        variant='outline'
-        onClick={() => save.mutate()}
-        disabled={settings.isLoading || save.isPending}
+      <QueryCardState
+        isLoading={settings.isLoading}
+        isError={settings.isError}
+        isFetching={settings.isFetching}
+        hasData={settings.data !== undefined}
+        errorTitle='加载内网拉取白名单失败'
+        onRetry={() => void settings.refetch()}
       >
-        {save.isPending ? '保存中...' : '保存白名单'}
-      </Button>
+        <Textarea
+          value={allowedHosts}
+          onChange={(event) => setAllowedHostsDraft(event.target.value)}
+          placeholder={'sub.example.com\n192.168.1.10\n10.0.0.0/8'}
+          rows={4}
+          className='font-mono text-xs'
+        />
+        <Button
+          type='button'
+          variant='outline'
+          onClick={() => save.mutate()}
+          disabled={settings.isLoading || save.isPending}
+        >
+          {save.isPending ? '保存中...' : '保存白名单'}
+        </Button>
+      </QueryCardState>
     </div>
   )
 }

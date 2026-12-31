@@ -41,6 +41,8 @@ import {
   InputOTPSlot,
 } from '@/components/ui/input-otp'
 import { Label } from '@/components/ui/label'
+import { ConfirmDialog } from '@/components/confirm-dialog'
+import { QueryCardState } from '@/components/query-card-state'
 import { QueryErrorAlert } from '@/components/query-error-alert'
 
 type ProfileFormValues = {
@@ -134,6 +136,10 @@ function SettingsPage() {
     },
   })
 
+  const [confirmResetTokenOpen, setConfirmResetTokenOpen] = useState(false)
+  const [confirmResetShortLinkOpen, setConfirmResetShortLinkOpen] =
+    useState(false)
+
   const resetTokenMutation = useMutation({
     mutationFn: async () => {
       const response = await api.post('/api/user/token')
@@ -141,6 +147,7 @@ function SettingsPage() {
     },
     onSuccess: (payload) => {
       queryClient.setQueryData(['user-token'], payload)
+      setConfirmResetTokenOpen(false)
       toast.success('Token 已重置')
     },
     onError: (error) => {
@@ -157,6 +164,7 @@ function SettingsPage() {
     onSuccess: () => {
       // Invalidate subscriptions to refresh short URLs
       queryClient.invalidateQueries({ queryKey: ['user-subscriptions'] })
+      setConfirmResetShortLinkOpen(false)
       toast.success('所有订阅的短链接已重置')
     },
     onError: (error) => {
@@ -525,7 +533,7 @@ function SettingsPage() {
                     size='sm'
                     variant='outline'
                     disabled={resetTokenMutation.isPending}
-                    onClick={() => resetTokenMutation.mutate()}
+                    onClick={() => setConfirmResetTokenOpen(true)}
                   >
                     {resetTokenMutation.isPending ? '重置中…' : '重置 Token'}
                   </Button>
@@ -537,7 +545,7 @@ function SettingsPage() {
                     size='sm'
                     variant='outline'
                     disabled={resetShortLinkMutation.isPending}
-                    onClick={() => resetShortLinkMutation.mutate()}
+                    onClick={() => setConfirmResetShortLinkOpen(true)}
                     className='w-full'
                   >
                     {resetShortLinkMutation.isPending
@@ -547,6 +555,42 @@ function SettingsPage() {
                 </div>
               </CardContent>
             </Card>
+
+            <ConfirmDialog
+              open={confirmResetTokenOpen}
+              onOpenChange={(open) => {
+                if (!open && !resetTokenMutation.isPending) {
+                  setConfirmResetTokenOpen(false)
+                }
+              }}
+              title='确认重置订阅 Token？'
+              desc='重置后原订阅 Token 将立即失效，所有活跃客户端都需要更新为新的订阅链接。此操作不可撤销。'
+              cancelBtnText='取消'
+              confirmText={
+                resetTokenMutation.isPending ? '重置中…' : '确认重置'
+              }
+              destructive
+              isLoading={resetTokenMutation.isPending}
+              handleConfirm={() => resetTokenMutation.mutate()}
+            />
+
+            <ConfirmDialog
+              open={confirmResetShortLinkOpen}
+              onOpenChange={(open) => {
+                if (!open && !resetShortLinkMutation.isPending) {
+                  setConfirmResetShortLinkOpen(false)
+                }
+              }}
+              title='确认重置所有订阅短链接？'
+              desc='重置后所有现有订阅短链接将立即失效，所有活跃客户端都需要更新为新的订阅链接。此操作不可撤销。'
+              cancelBtnText='取消'
+              confirmText={
+                resetShortLinkMutation.isPending ? '重置中…' : '确认重置'
+              }
+              destructive
+              isLoading={resetShortLinkMutation.isPending}
+              handleConfirm={() => resetShortLinkMutation.mutate()}
+            />
 
             <TwoFactorCard />
             <PasskeyCard />
@@ -572,7 +616,7 @@ function TwoFactorCard() {
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([])
   const [disableCode, setDisableCode] = useState('')
 
-  const { data: tfStatus } = useQuery({
+  const tfStatusQuery = useQuery({
     queryKey: ['2fa-status'],
     queryFn: async () => {
       const res = await api.get('/api/user/2fa/status')
@@ -580,6 +624,7 @@ function TwoFactorCard() {
     },
     staleTime: 30_000,
   })
+  const tfStatus = tfStatusQuery.data
 
   const setupMutation = useMutation({
     mutationFn: async (password: string) => {
@@ -651,26 +696,35 @@ function TwoFactorCard() {
               : '启用后每次登录需要输入验证器应用中的验证码。'}
           </CardDescription>
         </CardHeader>
-        <CardContent>
-          {tfStatus?.enabled ? (
-            <Button
-              variant='destructive'
-              className='w-full'
-              onClick={() => setDisableOpen(true)}
-            >
-              禁用两步验证
-            </Button>
-          ) : (
-            <Button
-              className='w-full'
-              onClick={() => {
-                resetSetup()
-                setSetupOpen(true)
-              }}
-            >
-              启用两步验证
-            </Button>
-          )}
+        <CardContent className='space-y-4'>
+          <QueryCardState
+            isLoading={tfStatusQuery.isLoading}
+            isError={tfStatusQuery.isError}
+            isFetching={tfStatusQuery.isFetching}
+            hasData={tfStatusQuery.data !== undefined}
+            errorTitle='加载两步验证状态失败'
+            onRetry={() => void tfStatusQuery.refetch()}
+          >
+            {tfStatus?.enabled ? (
+              <Button
+                variant='destructive'
+                className='w-full'
+                onClick={() => setDisableOpen(true)}
+              >
+                禁用两步验证
+              </Button>
+            ) : (
+              <Button
+                className='w-full'
+                onClick={() => {
+                  resetSetup()
+                  setSetupOpen(true)
+                }}
+              >
+                启用两步验证
+              </Button>
+            )}
+          </QueryCardState>
         </CardContent>
       </Card>
 
@@ -894,6 +948,10 @@ function TwoFactorCard() {
 function PasskeyCard() {
   const queryClient = useQueryClient()
   const [newName, setNewName] = useState('')
+  const [removingPasskey, setRemovingPasskey] = useState<{
+    id: number
+    name: string
+  } | null>(null)
 
   const passkeysQuery = useQuery({
     queryKey: ['passkeys'],
@@ -919,6 +977,7 @@ function PasskeyCard() {
   const remove = useMutation({
     mutationFn: async (id: number) => deletePasskey(id),
     onSuccess: () => {
+      setRemovingPasskey(null)
       queryClient.invalidateQueries({ queryKey: ['passkeys'] })
       toast.success('passkey 已删除')
     },
@@ -950,54 +1009,91 @@ function PasskeyCard() {
         <CardDescription>使用指纹、面容或设备 PIN 无密码登录。</CardDescription>
       </CardHeader>
       <CardContent className='space-y-4'>
-        {passkeys.length === 0 ? (
-          <p className='text-muted-foreground text-sm'>还没有添加 passkey。</p>
-        ) : (
-          <div className='space-y-2'>
-            {passkeys.map((item) => (
-              <div
-                key={item.id}
-                className='flex items-center justify-between border p-3'
-              >
-                <div className='min-w-0'>
-                  <div className='truncate text-sm font-medium'>
-                    {item.name}
-                  </div>
-                  <div className='text-muted-foreground text-xs'>
-                    添加于 {new Date(item.created_at).toLocaleDateString()}
-                    {item.last_used_at
-                      ? ` · 最近使用 ${new Date(item.last_used_at).toLocaleDateString()}`
-                      : ''}
-                  </div>
-                </div>
-                <Button
-                  variant='ghost'
-                  size='sm'
-                  disabled={remove.isPending}
-                  onClick={() => remove.mutate(item.id)}
+        <QueryCardState
+          isLoading={passkeysQuery.isLoading}
+          isError={passkeysQuery.isError}
+          isFetching={passkeysQuery.isFetching}
+          hasData={passkeysQuery.data !== undefined}
+          errorTitle='加载 Passkey 列表失败'
+          onRetry={() => void passkeysQuery.refetch()}
+        >
+          {passkeys.length === 0 ? (
+            <p className='text-muted-foreground text-sm'>
+              还没有添加 passkey。
+            </p>
+          ) : (
+            <div className='space-y-2'>
+              {passkeys.map((item) => (
+                <div
+                  key={item.id}
+                  className='flex items-center justify-between border p-3'
                 >
-                  删除
-                </Button>
-              </div>
-            ))}
-          </div>
-        )}
+                  <div className='min-w-0'>
+                    <div className='truncate text-sm font-medium'>
+                      {item.name}
+                    </div>
+                    <div className='text-muted-foreground text-xs'>
+                      添加于 {new Date(item.created_at).toLocaleDateString()}
+                      {item.last_used_at
+                        ? ` · 最近使用 ${new Date(item.last_used_at).toLocaleDateString()}`
+                        : ''}
+                    </div>
+                  </div>
+                  <Button
+                    variant='ghost'
+                    size='sm'
+                    disabled={remove.isPending}
+                    onClick={() =>
+                      setRemovingPasskey({ id: item.id, name: item.name })
+                    }
+                  >
+                    删除
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
 
-        <div className='flex gap-2'>
-          <Input
-            value={newName}
-            onChange={(e) => setNewName(e.target.value)}
-            placeholder='给这把 passkey 起个名(如:我的 iPhone)'
-          />
-          <Button
-            disabled={register.isPending}
-            onClick={() => register.mutate()}
-          >
-            <KeyRound className='mr-2 h-4 w-4' />
-            {register.isPending ? '添加中...' : '添加 passkey'}
-          </Button>
-        </div>
+          <div className='flex gap-2'>
+            <Input
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              placeholder='给这把 passkey 起个名(如:我的 iPhone)'
+            />
+            <Button
+              disabled={register.isPending}
+              onClick={() => register.mutate()}
+            >
+              <KeyRound className='mr-2 h-4 w-4' />
+              {register.isPending ? '添加中...' : '添加 passkey'}
+            </Button>
+          </div>
+        </QueryCardState>
       </CardContent>
+
+      <ConfirmDialog
+        open={Boolean(removingPasskey)}
+        onOpenChange={(open) => {
+          if (!open && !remove.isPending) {
+            setRemovingPasskey(null)
+          }
+        }}
+        title='确认删除 Passkey？'
+        desc={
+          removingPasskey
+            ? `确定要删除 Passkey「${removingPasskey.name}」吗？删除后将无法再使用此 Passkey 登录。此操作不可撤销。`
+            : ''
+        }
+        cancelBtnText='取消'
+        confirmText={remove.isPending ? '删除中…' : '确认删除'}
+        destructive
+        isLoading={remove.isPending}
+        handleConfirm={() => {
+          if (removingPasskey) {
+            remove.mutate(removingPasskey.id)
+          }
+        }}
+      />
     </Card>
   )
 }

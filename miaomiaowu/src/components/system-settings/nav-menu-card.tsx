@@ -54,6 +54,7 @@ import {
   CardTitle,
 } from '@/components/ui/card'
 import { Switch } from '@/components/ui/switch'
+import { QueryCardState } from '@/components/query-card-state'
 
 const navGroupPlacementLabels: Record<NavGroup, string> = {
   subscription: '顶栏主入口',
@@ -167,11 +168,12 @@ export function NavMenuCard() {
   )
   const [draft, setDraft] = useState<NavMenuDraft | null>(null)
 
-  const { data } = useQuery({
+  const query = useQuery({
     queryKey: ['nav-menu'],
     queryFn: navMenuQueryFn,
     staleTime: 5 * 60 * 1000,
   })
+  const data = query.data
 
   const serverGroupedOrder = useMemo(
     () => buildGroupedNavOrder(allLinks, data),
@@ -239,106 +241,117 @@ export function NavMenuCard() {
         </CardDescription>
       </CardHeader>
       <CardContent className='space-y-4'>
-        {navGroupOrder.map((group, groupIndex) => {
-          const groupOrder = groupedOrder[group] ?? []
-          const rows = groupOrder
-            .map((to) => byTo.get(to))
-            .filter(Boolean) as NavLink[]
-          return (
-            <div
-              key={group}
-              className={
-                groupIndex > 0
-                  ? 'border-border/70 space-y-2 border-t pt-4'
-                  : 'space-y-2'
+        <QueryCardState
+          isLoading={query.isLoading}
+          isError={query.isError}
+          isFetching={query.isFetching}
+          hasData={query.data !== undefined}
+          errorTitle='加载菜单排序设置失败'
+          onRetry={() => void query.refetch()}
+        >
+          {navGroupOrder.map((group, groupIndex) => {
+            const groupOrder = groupedOrder[group] ?? []
+            const rows = groupOrder
+              .map((to) => byTo.get(to))
+              .filter(Boolean) as NavLink[]
+            return (
+              <div
+                key={group}
+                className={
+                  groupIndex > 0
+                    ? 'border-border/70 space-y-2 border-t pt-4'
+                    : 'space-y-2'
+                }
+              >
+                <div className='flex items-center justify-between gap-2'>
+                  <h3 className='text-sm font-medium'>
+                    {navGroupLabels[group]}
+                  </h3>
+                  <Badge
+                    variant='secondary'
+                    className='text-muted-foreground font-normal'
+                  >
+                    {navGroupPlacementLabels[group]}
+                  </Badge>
+                </div>
+                <DndContext
+                  sensors={sensors}
+                  collisionDetection={closestCenter}
+                  onDragEnd={(e) => onGroupDragEnd(group, e)}
+                >
+                  <SortableContext
+                    items={groupOrder}
+                    strategy={verticalListSortingStrategy}
+                  >
+                    <div className='space-y-2'>
+                      {rows.map((link, i) => (
+                        <SortableRow
+                          key={link.to}
+                          link={link}
+                          hidden={hidden.includes(link.to)}
+                          isFirst={i === 0}
+                          isLast={i === rows.length - 1}
+                          onMove={(dir) => {
+                            const idx = groupOrder.indexOf(link.to)
+                            const next = moveItem(groupOrder, idx, dir)
+                            if (next !== groupOrder) {
+                              updateGroupOrder(group, next)
+                            }
+                          }}
+                          onToggle={(to, visible) => {
+                            setDraft((prev) => {
+                              const baseGroupedOrder =
+                                prev?.groupedOrder ?? serverGroupedOrder
+                              const baseHidden = prev?.hidden ?? serverHidden
+                              const nextHidden = visible
+                                ? baseHidden.filter((x) => x !== to)
+                                : baseHidden.includes(to)
+                                  ? baseHidden
+                                  : [...baseHidden, to]
+                              return {
+                                groupedOrder: baseGroupedOrder,
+                                hidden: nextHidden,
+                              }
+                            })
+                          }}
+                        />
+                      ))}
+                    </div>
+                  </SortableContext>
+                </DndContext>
+              </div>
+            )
+          })}
+
+          <div className='flex gap-2 pt-1'>
+            <Button
+              disabled={!dirty || saveMutation.isPending}
+              onClick={() =>
+                saveMutation.mutate({
+                  order: flattenGroupedNavOrder(groupedOrder),
+                  hidden,
+                })
               }
             >
-              <div className='flex items-center justify-between gap-2'>
-                <h3 className='text-sm font-medium'>{navGroupLabels[group]}</h3>
-                <Badge
-                  variant='secondary'
-                  className='text-muted-foreground font-normal'
-                >
-                  {navGroupPlacementLabels[group]}
-                </Badge>
-              </div>
-              <DndContext
-                sensors={sensors}
-                collisionDetection={closestCenter}
-                onDragEnd={(e) => onGroupDragEnd(group, e)}
-              >
-                <SortableContext
-                  items={groupOrder}
-                  strategy={verticalListSortingStrategy}
-                >
-                  <div className='space-y-2'>
-                    {rows.map((link, i) => (
-                      <SortableRow
-                        key={link.to}
-                        link={link}
-                        hidden={hidden.includes(link.to)}
-                        isFirst={i === 0}
-                        isLast={i === rows.length - 1}
-                        onMove={(dir) => {
-                          const idx = groupOrder.indexOf(link.to)
-                          const next = moveItem(groupOrder, idx, dir)
-                          if (next !== groupOrder) {
-                            updateGroupOrder(group, next)
-                          }
-                        }}
-                        onToggle={(to, visible) => {
-                          setDraft((prev) => {
-                            const baseGroupedOrder =
-                              prev?.groupedOrder ?? serverGroupedOrder
-                            const baseHidden = prev?.hidden ?? serverHidden
-                            const nextHidden = visible
-                              ? baseHidden.filter((x) => x !== to)
-                              : baseHidden.includes(to)
-                                ? baseHidden
-                                : [...baseHidden, to]
-                            return {
-                              groupedOrder: baseGroupedOrder,
-                              hidden: nextHidden,
-                            }
-                          })
-                        }}
-                      />
-                    ))}
-                  </div>
-                </SortableContext>
-              </DndContext>
-            </div>
-          )
-        })}
-
-        <div className='flex gap-2 pt-1'>
-          <Button
-            disabled={!dirty || saveMutation.isPending}
-            onClick={() =>
-              saveMutation.mutate({
-                order: flattenGroupedNavOrder(groupedOrder),
-                hidden,
-              })
-            }
-          >
-            {saveMutation.isPending && (
-              <Loader2 className='mr-2 size-4 animate-spin' />
-            )}
-            保存
-          </Button>
-          <Button
-            variant='outline'
-            disabled={saveMutation.isPending}
-            onClick={() => {
-              setDraft({
-                groupedOrder: buildGroupedNavOrder(allLinks, null),
-                hidden: [],
-              })
-            }}
-          >
-            <RotateCcw className='mr-2 size-4' /> 恢复默认
-          </Button>
-        </div>
+              {saveMutation.isPending && (
+                <Loader2 className='mr-2 size-4 animate-spin' />
+              )}
+              保存
+            </Button>
+            <Button
+              variant='outline'
+              disabled={saveMutation.isPending}
+              onClick={() => {
+                setDraft({
+                  groupedOrder: buildGroupedNavOrder(allLinks, null),
+                  hidden: [],
+                })
+              }}
+            >
+              <RotateCcw className='mr-2 size-4' /> 恢复默认
+            </Button>
+          </div>
+        </QueryCardState>
       </CardContent>
     </Card>
   )
