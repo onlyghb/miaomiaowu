@@ -395,7 +395,7 @@ func downloadSingle(ctx context.Context, transport *http.Transport, dlURL string
 	if err != nil {
 		return 0, 0, err
 	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 mmw-speedtest/1.0")
+	req.Header.Set("User-Agent", "Mozilla/5.0 pandas-house-speedtest/1.0")
 	req.Header.Set("Accept-Encoding", "identity")
 	start := time.Now()
 	resp, err := client.Do(req)

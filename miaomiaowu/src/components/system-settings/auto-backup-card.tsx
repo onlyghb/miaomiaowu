@@ -3,9 +3,10 @@
 // 凭据在后端用密钥种子派生的 key 加密入库,读接口一律返回占位符 ********;
 // 保存时把占位符原样回传 = 不修改该项。所以这里**不要**把占位符当成真值去做校验。
 //
-// 从妙妙屋X 迁移而来,去掉了「包含数据库」(那是 PostgreSQL 部署用的,妙妙屋只有 SQLite,库本来就在 data/ 里)。
+// 本系统使用 SQLite,数据库文件位于 data/ 目录中,随完整备份一起打包。
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { BRAND_SLUG } from '@/config/brand'
 import { CloudUpload, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
@@ -256,7 +257,7 @@ export function AutoBackupCard() {
                 <Input
                   value={cfg.webdav.URL}
                   onChange={(e) => setSub('webdav', { URL: e.target.value })}
-                  placeholder='https://dav.example.com/remote.php/dav/files/me/miaomiaowu'
+                  placeholder={`https://dav.example.com/remote.php/dav/files/me/${BRAND_SLUG}`}
                 />
               </div>
               <div className='space-y-1.5'>

@@ -208,7 +208,7 @@ describe('WireGuard and sing-box 1.14 field helpers', () => {
         tag: 'ts-node',
         type: 'tailscale',
         auth_key: 'tskey-auth-123',
-        hostname: 'mmw-node',
+        hostname: 'pandas-house-node',
         ephemeral: true,
         exit_node_allow_lan_access: true,
         advertise_tags: ['tag:exit'],

@@ -1,7 +1,7 @@
 import { toast } from 'sonner'
 import { useAuthStore } from '@/stores/auth-store'
 
-// PWA(从妙妙屋X 移植):注册 / 注销 service worker,新版本接管时提示刷新。
+// PWA:注册 / 注销 service worker,新版本接管时提示刷新。
 //
 // SW 本体是手写的 public/sw.js(缓存策略与放行规则都在那里),这里只管生命周期。
 // 开关是系统设置里的 pwa_enabled,随首屏 HTML 的 <meta name="mmw-pwa"> 下发

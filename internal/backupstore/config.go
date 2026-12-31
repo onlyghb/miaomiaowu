@@ -161,6 +161,7 @@ func deriveSecretKey(masterSeed []byte) ([]byte, error) {
 	if len(masterSeed) == 0 {
 		return nil, errors.New("备份凭据密钥不可用,无法加解密备份凭据")
 	}
+	// WARNING: Do not rename this HKDF info string; changing it breaks decryption of stored backup credentials.
 	return hkdf.Key(sha256.New, masterSeed, nil, "miaomiaowu-backup-destination-secret-v1", 32)
 }
 

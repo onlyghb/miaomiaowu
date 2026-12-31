@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { BRAND_SLUG } from '@/config/brand'
 import {
   Gauge,
   Loader2,
@@ -29,6 +30,8 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { ConfirmDialog } from '@/components/confirm-dialog'
+
+const DEFAULT_SPEEDTESTER_NAME = `${BRAND_SLUG}-speedtester`
 
 const PROTOCOL_COLORS: Record<string, string> = {
   vmess: 'bg-blue-500/10 text-blue-700 dark:text-blue-400',
@@ -835,7 +838,7 @@ function TestersView({
   })
   const createMut = useMutation({
     mutationFn: async () => {
-      const finalName = name.trim() || 'mmwx-speedtester'
+      const finalName = name.trim() || DEFAULT_SPEEDTESTER_NAME
       const d = (
         await api.post<TesterTokenResponse>(
           '/api/admin/speedtest/testers/create',
@@ -951,7 +954,7 @@ function TestersView({
                 <Input
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder='mmwx-speedtester'
+                  placeholder={DEFAULT_SPEEDTESTER_NAME}
                   className='text-xs'
                 />
               </div>

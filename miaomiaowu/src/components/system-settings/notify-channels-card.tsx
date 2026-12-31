@@ -37,7 +37,7 @@ import { Switch } from '@/components/ui/switch'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { QueryCardState } from '@/components/query-card-state'
 
-// 推送渠道(从妙妙屋X 移植)。「哪些事件要发」仍由「通知推送」里的事件开关决定(全局);
+// 推送渠道。「哪些事件要发」仍由「通知推送」里的事件开关决定(全局);
 // 这里决定「发到哪」:每个渠道可只订阅部分事件,不选 = 全部已开启的事件。
 
 type Channel = {

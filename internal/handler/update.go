@@ -389,7 +389,7 @@ func checkLatestVersion() (*UpdateInfo, error) {
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/vnd.github.v3+json")
-	req.Header.Set("User-Agent", "miaomiaowu-updater")
+	req.Header.Set("User-Agent", "pandas-house-updater")
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -573,7 +573,7 @@ func downloadChecksumAndVerify(checksumURL, filePath, assetName string) error {
 	if err != nil {
 		return fmt.Errorf("创建校验文件请求失败: %w", err)
 	}
-	req.Header.Set("User-Agent", "miaomiaowu-updater")
+	req.Header.Set("User-Agent", "pandas-house-updater")
 
 	resp, err := client.Do(req)
 	if err != nil {

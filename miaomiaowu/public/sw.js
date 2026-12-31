@@ -1,5 +1,5 @@
 /*
- * 妙妙屋 service worker(从妙妙屋X 移植)。手写、原样拷进 dist,不经 Vite 处理。
+ * 应用 service worker。手写、原样拷进 dist,不经 Vite 处理。
  *
  * 只做两件事:
  *   1. 带哈希的静态资源(/assets/ 以及 /fonts/ /images/)缓存优先 —— 二次打开秒开;

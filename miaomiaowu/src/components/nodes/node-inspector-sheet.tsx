@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useState } from 'react'
+import { BRAND_SLUG } from '@/config/brand'
 import {
   AlertCircle,
   CheckCircle2,
@@ -756,7 +757,7 @@ export function NodeInspectorSheet({
                       <Input
                         id='ts-hostname'
                         className='font-mono text-xs'
-                        placeholder='mmw-node'
+                        placeholder={`${BRAND_SLUG}-node`}
                         value={config.hostname ?? ''}
                         onChange={(e) =>
                           updateConfig((draft) => {

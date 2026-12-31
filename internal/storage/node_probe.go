@@ -29,12 +29,10 @@ type ProbeTargetNode struct {
 
 // ListProbeEnabledNodes 取所有勾选了探测的节点。
 //
-// 不按 original_server 过滤 —— 妙妙屋X 那边用 original_server=” 筛「外部节点」,
-// 因为它那里该列存的是自建服务器名。**本项目里 original_server 语义完全不同**:
-// 它是「手动改节点服务器地址时备份的旧地址」(见 handler/nodes.go handleUpdateServer),
-// 照抄过来会把所有手动改过地址的节点莫名排除掉。
+// 不按 original_server 过滤:本项目里 original_server 存的是「手动改节点服务器地址时备份的旧地址」
+// (见 handler/nodes.go handleUpdateServer),按它过滤会把所有手动改过地址的节点莫名排除掉。
 //
-// 而且本项目没有「自建服务器」这个概念,节点全都是导入来的,本来就都该可探测。
+// 本项目没有「自建服务器」这个概念,节点全都是导入来的,本来就都该可探测。
 // 真正的开关是用户逐个勾选的 probe_enabled。
 func (r *TrafficRepository) ListProbeEnabledNodes(ctx context.Context) ([]ProbeTargetNode, error) {
 	if r == nil || r.db == nil {

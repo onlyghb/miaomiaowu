@@ -204,7 +204,7 @@ func main() {
 	// 仅本机访问开关(issue #106)。改后重启生效(监听地址启动时定死,见 getAddr)。
 	mux.Handle("/api/admin/access-control", auth.RequireAdmin(tokenStore, userRepo, handler.NewAccessControlHandler(repo)))
 
-	// 正规 CA 证书节点不固定证书指纹(从妙妙屋X 移植):订阅里 CA 签发证书的节点不钉证书、不跳过校验
+	// 正规 CA 证书节点不固定证书指纹:订阅里 CA 签发证书的节点不钉证书、不跳过校验
 	handler.LoadCACertNoPin(context.Background(), repo)
 	mux.Handle("/api/admin/system-settings/ca-cert-no-pin", auth.RequireAdmin(tokenStore, userRepo, handler.NewCACertNoPinHandler(repo)))
 

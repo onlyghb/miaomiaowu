@@ -3,7 +3,7 @@
 // 隐藏只影响导航,路由本身还在 —— 知道地址的人照样进得去,所以它是整理界面用的,
 // 不是权限手段。卡片文案里说明了。
 //
-// 从妙妙屋X 迁移而来,菜单清单换成妙妙屋自己的(见 lib/nav-links.ts)。
+// 菜单清单见 lib/nav-links.ts。
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {

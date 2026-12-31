@@ -1,6 +1,5 @@
 // 节点管理「隐藏节点」:勾选 = 隐藏。可按分组(主标签)或按服务器整组勾选。
 // 隐藏只影响节点管理列表的显示,订阅与下发都不受影响。
-// 从妙妙屋X 移植,去掉了 i18n(妙妙屋前端只有中文)。
 import { useMemo, useState } from 'react'
 import { ChevronDown, ChevronRight, Loader2, Search } from 'lucide-react'
 import { cn } from '@/lib/utils'

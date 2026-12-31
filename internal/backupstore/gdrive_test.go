@@ -14,14 +14,17 @@ import (
 // 判不出 .zip 后缀 → 所有 Drive 备份都被当成"别人的文件" → 保留策略静默失效,
 // 云盘会一直涨到配额满。这条用例就是钉死这件事。
 func TestGDriveListReturnsCleanNameAndID(t *testing.T) {
+	var gotQuery string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.Path, "token") {
 			_, _ = w.Write([]byte(`{"access_token":"tok","expires_in":3600}`))
 			return
 		}
+		gotQuery = r.URL.Query().Get("q")
 		_, _ = w.Write([]byte(`{"files":[
-			{"id":"ID-1","name":"miaomiaowu-backup-20260101-000000.zip","modifiedTime":"2026-01-01T00:00:00Z"},
-			{"id":"ID-2","name":"别人的文件.zip","modifiedTime":"2026-01-02T00:00:00Z"}]}`))
+			{"id":"ID-1","name":"pandas-house-backup-20260102-000000.zip","modifiedTime":"2026-01-02T00:00:00Z"},
+			{"id":"ID-2","name":"miaomiaowu-backup-20260101-000000.zip","modifiedTime":"2026-01-01T00:00:00Z"},
+			{"id":"ID-3","name":"别人的文件.zip","modifiedTime":"2026-01-03T00:00:00Z"}]}`))
 	}))
 	defer srv.Close()
 	withGoogleEndpoints(t, srv.URL)
@@ -34,18 +37,24 @@ func TestGDriveListReturnsCleanNameAndID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(objs) != 1 {
-		t.Fatalf("应只认出 1 份本系统备份,实际 %d: %+v", len(objs), objs)
+	wantQuery := "trashed=false and (name contains 'pandas-house-backup-' or name contains 'miaomiaowu-backup-')"
+	if gotQuery != wantQuery {
+		t.Errorf("Drive query = %q, want %q", gotQuery, wantQuery)
 	}
-	if objs[0].Name != "miaomiaowu-backup-20260101-000000.zip" {
-		t.Errorf("Name 应是纯文件名,实际 %q", objs[0].Name)
+	if len(objs) != 2 {
+		t.Fatalf("应认出 2 份本系统备份(含历史前缀),实际 %d: %+v", len(objs), objs)
 	}
-	if objs[0].ID != "ID-1" {
-		t.Errorf("ID 应为 ID-1,实际 %q", objs[0].ID)
+	if objs[0].Name != "pandas-house-backup-20260102-000000.zip" || objs[0].ID != "ID-1" {
+		t.Errorf("objs[0] = %+v, want pandas-house-backup-20260102-000000.zip / ID-1", objs[0])
+	}
+	if objs[1].Name != "miaomiaowu-backup-20260101-000000.zip" || objs[1].ID != "ID-2" {
+		t.Errorf("objs[1] = %+v, want miaomiaowu-backup-20260101-000000.zip / ID-2", objs[1])
 	}
 	// 关键:Name 必须还能被 IsManagedBackup 认出来,否则保留策略不会动它。
-	if !IsManagedBackup(objs[0].Name) {
-		t.Error("List 产出的 Name 过不了 IsManagedBackup —— 保留策略会静默失效")
+	for _, o := range objs {
+		if !IsManagedBackup(o.Name) {
+			t.Errorf("List 产出的 Name %q 过不了 IsManagedBackup —— 保留策略会静默失效", o.Name)
+		}
 	}
 }
 

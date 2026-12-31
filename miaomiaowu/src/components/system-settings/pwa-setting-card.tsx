@@ -11,7 +11,7 @@ import {
 import { Switch } from '@/components/ui/switch'
 
 /**
- * PWA 开关(全站生效,默认开,从妙妙屋X 移植)。
+ * PWA 开关(全站生效,默认开)。
  * 值随首屏 HTML 的 <meta name="mmw-pwa"> 下发,改了之后各页面下次打开时生效 ——
  * 关掉时浏览器里已注册的 SW 会自己注销并清缓存(lib/pwa.ts + 服务端 /sw.js 两边兜)。
  */
