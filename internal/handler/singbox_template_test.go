@@ -2,7 +2,9 @@ package handler
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,6 +12,9 @@ import (
 	"strings"
 	"testing"
 
+	"miaomiaowu/internal/auth"
+	"miaomiaowu/internal/singbox"
+	"miaomiaowu/internal/storage"
 	ruletemplates "miaomiaowu/rule_templates"
 )
 
@@ -530,5 +535,127 @@ func TestRuleTemplatesHandler_ValidateEndpoint(t *testing.T) {
 	}
 	if badRes.Valid || badRes.DeprecatedCount == 0 {
 		t.Fatalf("expected invalid result with deprecated_count > 0, got %+v", badRes)
+	}
+}
+
+func TestRuleTemplatesHandler_PreviewEndpoint(t *testing.T) {
+	repo := relayTestRepo(t)
+	ctx := context.Background()
+	const adminUser = "admin"
+	const normalUser = "alice"
+
+	if err := repo.CreateUser(ctx, adminUser, adminUser+"@example.com", "Admin", "hash", storage.RoleAdmin, ""); err != nil {
+		t.Fatalf("CreateUser admin: %v", err)
+	}
+	if err := repo.CreateUser(ctx, normalUser, normalUser+"@example.com", "Alice", "hash", storage.RoleUser, ""); err != nil {
+		t.Fatalf("CreateUser normal: %v", err)
+	}
+
+	// Seed one shadowsocks outbound node and one wireguard endpoint node
+	ssNode := storage.Node{
+		Username:      adminUser,
+		NodeName:      "HK-01",
+		Protocol:      "shadowsocks",
+		ResourceKind:  singbox.ResourceKindOutbound,
+		SingboxConfig: `{"type":"shadowsocks","tag":"HK-01","server":"1.1.1.1","server_port":443,"method":"aes-128-gcm","password":"pw"}`,
+		Enabled:       true,
+	}
+	if _, err := repo.CreateNode(ctx, ssNode); err != nil {
+		t.Fatalf("CreateNode ss: %v", err)
+	}
+	wgNode := storage.Node{
+		Username:      adminUser,
+		NodeName:      "WG-Edge",
+		Protocol:      "wireguard",
+		ResourceKind:  singbox.ResourceKindEndpoint,
+		SingboxConfig: `{"type":"wireguard","tag":"WG-Edge","address":["10.0.0.2/32"],"private_key":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=","peers":[{"address":"wg.example.com","port":51820,"public_key":"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=","allowed_ips":["0.0.0.0/0"]}]}`,
+		Enabled:       true,
+	}
+	if _, err := repo.CreateNode(ctx, wgNode); err != nil {
+		t.Fatalf("CreateNode wg: %v", err)
+	}
+
+	h := NewRuleTemplatesHandler(repo)
+
+	// 1. Non-admin should receive 403 Forbidden
+	body, _ := json.Marshal(map[string]string{"content": builtinSingboxTemplate})
+	nonAdminReq := httptest.NewRequest(http.MethodPost, "/api/admin/rule-templates/preview", bytes.NewReader(body))
+	nonAdminReq = nonAdminReq.WithContext(auth.ContextWithUsername(ctx, normalUser))
+	nonAdminRec := httptest.NewRecorder()
+	h.ServeHTTP(nonAdminRec, nonAdminReq)
+	if nonAdminRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-admin, got %d: %s", nonAdminRec.Code, nonAdminRec.Body.String())
+	}
+
+	// 2. Valid template rendered with saved workspace nodes
+	req := httptest.NewRequest(http.MethodPost, "/api/admin/rule-templates/preview", bytes.NewReader(body))
+	req = req.WithContext(auth.ContextWithUsername(ctx, adminUser))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var preview SingboxTemplatePreviewResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &preview); err != nil {
+		t.Fatalf("unmarshal preview response: %v", err)
+	}
+	if !preview.Valid {
+		t.Fatalf("expected valid preview, got diagnostics: %+v", preview.Validation.Diagnostics)
+	}
+	if preview.NodeCount != 2 || preview.TotalNodeCount != 2 || preview.Truncated {
+		t.Fatalf("unexpected node counts: node=%d total=%d truncated=%v", preview.NodeCount, preview.TotalNodeCount, preview.Truncated)
+	}
+	if preview.OutboundCount == 0 || preview.EndpointCount != 1 {
+		t.Fatalf("unexpected outbound/endpoint counts: outbounds=%d endpoints=%d", preview.OutboundCount, preview.EndpointCount)
+	}
+	if !strings.Contains(preview.Rendered, `"HK-01"`) || !strings.Contains(preview.Rendered, `"WG-Edge"`) {
+		t.Fatalf("expected rendered preview to include injected nodes, got:\n%s", preview.Rendered)
+	}
+
+	// 3. Invalid JSON should return 200 with structured validation diagnostics (never 500)
+	invalidBody, _ := json.Marshal(map[string]string{"content": `{"outbounds": [`})
+	invalidReq := httptest.NewRequest(http.MethodPost, "/api/admin/rule-templates/preview", bytes.NewReader(invalidBody))
+	invalidReq = invalidReq.WithContext(auth.ContextWithUsername(ctx, adminUser))
+	invalidRec := httptest.NewRecorder()
+	h.ServeHTTP(invalidRec, invalidReq)
+	if invalidRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 with diagnostics for invalid JSON, got %d: %s", invalidRec.Code, invalidRec.Body.String())
+	}
+	var invalidPreview SingboxTemplatePreviewResponse
+	if err := json.Unmarshal(invalidRec.Body.Bytes(), &invalidPreview); err != nil {
+		t.Fatalf("unmarshal invalid preview response: %v", err)
+	}
+	if invalidPreview.Valid || invalidPreview.Validation.ErrorCount == 0 || len(invalidPreview.Validation.Diagnostics) == 0 {
+		t.Fatalf("expected invalid preview with diagnostics, got %+v", invalidPreview)
+	}
+
+	// 4. Cap previewed nodes when workspace exceeds maxTemplatePreviewNodes
+	for i := 0; i < maxTemplatePreviewNodes+5; i++ {
+		name := fmt.Sprintf("Extra-%03d", i)
+		node := storage.Node{
+			Username:      adminUser,
+			NodeName:      name,
+			Protocol:      "shadowsocks",
+			ResourceKind:  singbox.ResourceKindOutbound,
+			SingboxConfig: fmt.Sprintf(`{"type":"shadowsocks","tag":%q,"server":"2.2.2.2","server_port":443,"method":"aes-128-gcm","password":"pw"}`, name),
+			Enabled:       true,
+		}
+		if _, err := repo.CreateNode(ctx, node); err != nil {
+			t.Fatalf("CreateNode extra %d: %v", i, err)
+		}
+	}
+	cappedReq := httptest.NewRequest(http.MethodPost, "/api/admin/rule-templates/preview", bytes.NewReader(body))
+	cappedReq = cappedReq.WithContext(auth.ContextWithUsername(ctx, adminUser))
+	cappedRec := httptest.NewRecorder()
+	h.ServeHTTP(cappedRec, cappedReq)
+	if cappedRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for capped preview, got %d", cappedRec.Code)
+	}
+	var cappedPreview SingboxTemplatePreviewResponse
+	if err := json.Unmarshal(cappedRec.Body.Bytes(), &cappedPreview); err != nil {
+		t.Fatalf("unmarshal capped preview: %v", err)
+	}
+	if !cappedPreview.Valid || !cappedPreview.Truncated || cappedPreview.NodeCount != maxTemplatePreviewNodes || cappedPreview.TotalNodeCount != maxTemplatePreviewNodes+7 {
+		t.Fatalf("expected capped preview at %d/%d, got %+v", maxTemplatePreviewNodes, maxTemplatePreviewNodes+7, cappedPreview)
 	}
 }

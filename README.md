@@ -35,7 +35,7 @@ Go 单二进制服务 (cmd/server)
 
 - **现代节点工作台（`/nodes`）**：按协议与标签快速筛选、批量导入 sing-box JSON 或分享 URI、外部订阅定时同步、分享 URI 复制与二维码生成。
 - **侧滑 sing-box 1.14 检查器**：点击节点即可在侧滑抽屉中以结构化表单或实时 JSON 视图编辑 `outbound` / `endpoint` 配置，支持 TLS、uTLS、REALITY 与传输层参数调整。
-- **可视化模板工作室（`/templates-v3`）**：面向 sing-box 1.14 架构的模板编辑器，提供出站分组（`selector` / `urltest`）、端点、路由与规则集、类型化 DNS 服务器及 `http_clients` 可视化编排，并实时校验零弃用字段。
+- **可视化模板工作室（`/templates`）**：面向 sing-box 1.14 架构的模板编辑器，提供出站分组（`selector` / `urltest`）、端点、路由与规则集、类型化 DNS 服务器及 `http_clients` 可视化编排，并实时校验零弃用字段。
 - **全局命令面板（`Cmd+K` / `Ctrl+K`）**：随时唤起全局搜索，快速跳转页面、检索节点或触发常用操作。
 - **以 sing-box 1.14+ 为主的多客户端订阅分发**：订阅默认与主打输出原生 sing-box 1.14+ 配置（支持自定义 `.json` 模板与内置规则），同时通过 `?t=auto` 按 User-Agent 自动识别或显式 `?t=` 参数兼容 **Clash / Mihomo**、**Shadowrocket**、**v2rayN / 通用 URI** 以及 Surge / Loon / Quantumult X / Stash 等常见客户端；配套独立用户短链、临时订阅、密码 + TOTP 两步验证 + Passkey（WebAuthn）、登录限流与暴力探测防护、Cloudflare Turnstile、SSRF 白名单、多渠道通知以及 WebDAV / S3 / Google Drive 自动备份。
 

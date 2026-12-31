@@ -90,7 +90,7 @@ async function renderSubscriptionPage(
   })
   const templatesRoute = createRoute({
     getParentRoute: () => rootRoute,
-    path: '/templates-v3',
+    path: '/templates',
     component: () => <div>templates</div>,
   })
   const router = createRouter({
