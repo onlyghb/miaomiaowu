@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# 妙妙屋 - 流量监控管理系统 安装脚本
+# Panda's House - 流量监控管理系统 安装脚本
 # 适用于 Debian/Ubuntu Linux 系统
 
 set -e
@@ -190,7 +190,7 @@ create_systemd_service() {
 
     cat > "/etc/systemd/system/${SERVICE_NAME}.service" <<EOF
 [Unit]
-Description=Traffic Info - 妙妙屋个人订阅管理系统
+Description=Panda's House - 个人订阅管理系统
 After=network.target
 Wants=network-online.target
 
@@ -246,7 +246,7 @@ show_status() {
 
     echo ""
     echo "======================================"
-    echo_info "妙妙屋安装完成！"
+    echo_info "Panda's House 安装完成！"
     echo "======================================"
     echo ""
     echo "📦 安装位置: $INSTALL_DIR/$SERVICE_NAME"
@@ -268,7 +268,7 @@ show_status() {
 
 # 更新服务
 update_service() {
-    echo_info "开始更新妙妙屋..."
+    echo_info "开始更新 Panda's House..."
     echo ""
 
     # 检查服务是否已安装
@@ -350,7 +350,7 @@ update_service() {
 
 # 卸载服务
 uninstall_service() {
-    echo_info "开始卸载妙妙屋..."
+    echo_info "开始卸载 Panda's House..."
     echo ""
 
     # 检查服务是否已安装
@@ -450,7 +450,7 @@ main() {
         check_root
         uninstall_service
     else
-        echo_info "开始安装妙妙屋个人 sing-box 订阅管理系统..."
+        echo_info "开始安装 Panda's House 个人 sing-box 订阅管理系统..."
         echo ""
 
         check_root
