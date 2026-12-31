@@ -3,7 +3,6 @@ import { useQuery } from '@tanstack/react-query'
 import {
   Link,
   createFileRoute,
-  redirect,
   useNavigate,
   useSearch,
 } from '@tanstack/react-router'
@@ -39,7 +38,8 @@ import singboxIcon from '@/assets/icons/sing-box_color.png'
 import uriIcon from '@/assets/icons/uri-color.svg'
 import { useAuthStore } from '@/stores/auth-store'
 import { api } from '@/lib/api'
-import { profileQueryFn } from '@/lib/profile'
+import { useProfileQuery } from '@/lib/profile'
+import { requireAuth } from '@/lib/route-guards'
 import { cn } from '@/lib/utils'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import {
@@ -142,10 +142,7 @@ export const Route = createFileRoute('/subscription/')({
     action: typeof search.action === 'string' ? search.action : undefined,
   }),
   beforeLoad: () => {
-    const token = useAuthStore.getState().auth.accessToken
-    if (!token) {
-      throw redirect({ to: '/' })
-    }
+    requireAuth()
   },
   component: SubscriptionPage,
 })
@@ -347,12 +344,7 @@ function SubscriptionPage() {
     tab: ImportDialogTab
   }>({ open: false, tab: 'import' })
 
-  const { data: profile } = useQuery({
-    queryKey: ['profile'],
-    queryFn: profileQueryFn,
-    enabled: Boolean(auth.accessToken),
-    staleTime: 5 * 60 * 1000,
-  })
+  const { data: profile } = useProfileQuery()
 
   const isAdmin = Boolean(profile?.is_admin)
 

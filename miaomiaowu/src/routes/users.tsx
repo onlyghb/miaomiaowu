@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { createFileRoute, redirect } from '@tanstack/react-router'
+import { createFileRoute } from '@tanstack/react-router'
 import { Pencil, Search, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuthStore } from '@/stores/auth-store'
 import { api } from '@/lib/api'
 import { handleServerError } from '@/lib/handle-server-error'
-import { profileQueryFn } from '@/lib/profile'
+import { useProfileQuery } from '@/lib/profile'
+import { requireAuth } from '@/lib/route-guards'
 import {
   DEFAULT_USER_FILTERS,
   type UserRoleFilter,
@@ -52,10 +53,7 @@ import { QueryErrorAlert } from '@/components/query-error-alert'
 
 export const Route = createFileRoute('/users')({
   beforeLoad: () => {
-    const token = useAuthStore.getState().auth.accessToken
-    if (!token) {
-      throw redirect({ to: '/' })
-    }
+    requireAuth()
   },
   component: UsersPage,
 })
@@ -257,12 +255,7 @@ function UsersPage() {
     data: profile,
     isLoading: profileLoading,
     isError: profileError,
-  } = useQuery({
-    queryKey: ['profile'],
-    queryFn: profileQueryFn,
-    enabled: Boolean(auth.accessToken),
-    staleTime: 5 * 60 * 1000,
-  })
+  } = useProfileQuery()
 
   const isAdmin = Boolean(profile?.is_admin)
 

@@ -15,7 +15,7 @@ import { toast } from 'sonner'
 import { useAuthStore } from '@/stores/auth-store'
 import { api } from '@/lib/api'
 import { handleServerError } from '@/lib/handle-server-error'
-import { profileQueryFn } from '@/lib/profile'
+import { useProfileQuery } from '@/lib/profile'
 import { THEME_STYLE_OPTIONS, useThemeStyleStore } from '@/lib/theme-style'
 import useDialogState from '@/hooks/use-dialog-state'
 import {
@@ -45,12 +45,7 @@ export function UserMenu() {
   const queryClient = useQueryClient()
   const { themeStyle, setThemeStyle } = useThemeStyleStore()
 
-  const { data: profile } = useQuery({
-    queryKey: ['profile'],
-    queryFn: profileQueryFn,
-    enabled: Boolean(auth.accessToken),
-    staleTime: 5 * 60 * 1000,
-  })
+  const { data: profile } = useProfileQuery()
 
   const { currentVersion, currentCommit, hasUpdate, releaseUrl } =
     useVersionCheck({

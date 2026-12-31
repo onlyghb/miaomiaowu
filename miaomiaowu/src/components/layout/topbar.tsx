@@ -12,7 +12,7 @@ import {
   groupNavLinks,
   navMenuQueryFn,
 } from '@/lib/nav-links'
-import { profileQueryFn } from '@/lib/profile'
+import { useProfileQuery } from '@/lib/profile'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import {
@@ -55,12 +55,7 @@ export function Topbar() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [moreMenuOpen, setMoreMenuOpen] = useState(false)
 
-  const { data: profile } = useQuery({
-    queryKey: ['profile'],
-    queryFn: profileQueryFn,
-    enabled: Boolean(auth.accessToken),
-    staleTime: 5 * 60 * 1000,
-  })
+  const { data: profile } = useProfileQuery()
 
   const isAdmin = Boolean(profile?.is_admin)
 

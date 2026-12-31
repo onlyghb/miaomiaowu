@@ -9,6 +9,7 @@ import { useAuthStore } from '@/stores/auth-store'
 import { api } from '@/lib/api'
 import { handleServerError } from '@/lib/handle-server-error'
 import { loginWithPasskey, passkeySupported } from '@/lib/passkey'
+import { PROFILE_QUERY_KEY } from '@/lib/profile'
 import { Button } from '@/components/ui/button'
 import {
   Card,
@@ -99,7 +100,7 @@ function handleLoginSuccess(
   navigate: ReturnType<typeof useNavigate>
 ) {
   auth.setAccessToken(payload.token)
-  queryClient.setQueryData(['profile'], {
+  queryClient.setQueryData(PROFILE_QUERY_KEY, {
     username: payload.username,
     email: payload.email,
     nickname: payload.nickname,

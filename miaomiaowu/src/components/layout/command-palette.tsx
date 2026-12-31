@@ -25,7 +25,7 @@ import {
   navMenuQueryFn,
   resolveNavMenuLinks,
 } from '@/lib/nav-links'
-import { profileQueryFn } from '@/lib/profile'
+import { useProfileQuery } from '@/lib/profile'
 import { THEME_STYLE_OPTIONS, useThemeStyleStore } from '@/lib/theme-style'
 import { useTheme } from '@/context/theme-provider'
 import { Badge } from '@/components/ui/badge'
@@ -100,12 +100,7 @@ export function CommandPalette() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [toggle])
 
-  const { data: profile } = useQuery({
-    queryKey: ['profile'],
-    queryFn: profileQueryFn,
-    enabled: Boolean(auth.accessToken),
-    staleTime: 5 * 60 * 1000,
-  })
+  const { data: profile } = useProfileQuery()
 
   const isAdmin = Boolean(profile?.is_admin)
 

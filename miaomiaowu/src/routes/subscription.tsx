@@ -1,12 +1,9 @@
-import { Outlet, createFileRoute, redirect } from '@tanstack/react-router'
-import { useAuthStore } from '@/stores/auth-store'
+import { Outlet, createFileRoute } from '@tanstack/react-router'
+import { requireAuth } from '@/lib/route-guards'
 
 export const Route = createFileRoute('/subscription')({
   beforeLoad: () => {
-    const token = useAuthStore.getState().auth.accessToken
-    if (!token) {
-      throw redirect({ to: '/' })
-    }
+    requireAuth()
   },
   component: SubscriptionShell,
 })
