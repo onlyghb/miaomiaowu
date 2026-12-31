@@ -109,7 +109,7 @@ describe('UserMenu', () => {
     expect(html).not.toContain('docs.miaomiaowu.net')
     expect(html).not.toContain('使用帮助')
     expect(html).toContain('个人设置')
-    expect(html).toContain('Debug 日志')
+    expect(html).not.toContain('Debug 日志')
     expect(html).not.toContain('备份数据')
     expect(html).not.toContain('检查更新')
     expect(html).toContain('退出登录')

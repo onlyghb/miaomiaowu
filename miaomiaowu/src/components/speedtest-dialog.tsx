@@ -29,6 +29,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { ConfirmDialog } from '@/components/confirm-dialog'
 
 const DEFAULT_SPEEDTESTER_NAME = `${BRAND_SLUG}-speedtester`
 
@@ -819,6 +820,12 @@ function TestersView({
     token: string
     name: string
   } | null>(null)
+  const [pendingAction, setPendingAction] = useState<{
+    type: 'rotate' | 'revoke'
+    id: number
+    displayName: string
+    credName: string
+  } | null>(null)
   const masterURL = typeof window !== 'undefined' ? window.location.origin : ''
 
   const { data, isLoading } = useQuery({
@@ -853,6 +860,7 @@ function TestersView({
     mutationFn: async (id: number) =>
       (await api.post('/api/admin/speedtest/testers/revoke', { id })).data,
     onSuccess: () => {
+      setPendingAction(null)
       qc.invalidateQueries({ queryKey: ['speed-testers'] })
       toast.success('测速端已删除')
     },
@@ -872,6 +880,7 @@ function TestersView({
       return { token: d.token, name: tester.name }
     },
     onSuccess: (d) => {
+      setPendingAction(null)
       setNewCred(d)
       qc.invalidateQueries({ queryKey: ['speed-testers'] })
       toast.success('已生成新令牌,请重新部署测速端')
@@ -1054,9 +1063,11 @@ function TestersView({
                         size='sm'
                         className='text-primary hover:text-primary h-6'
                         onClick={() =>
-                          rotateMut.mutate({
+                          setPendingAction({
+                            type: 'rotate',
                             id: x.id,
-                            name: x.name || `tester-${x.id}`,
+                            displayName: x.name || `#${x.id}`,
+                            credName: x.name || `tester-${x.id}`,
                           })
                         }
                         disabled={rotateMut.isPending}
@@ -1070,7 +1081,14 @@ function TestersView({
                       variant='ghost'
                       size='sm'
                       className='h-6 text-red-600 hover:text-red-700'
-                      onClick={() => revokeMut.mutate(x.id)}
+                      onClick={() =>
+                        setPendingAction({
+                          type: 'revoke',
+                          id: x.id,
+                          displayName: x.name || `#${x.id}`,
+                          credName: x.name || `tester-${x.id}`,
+                        })
+                      }
                       disabled={revokeMut.isPending}
                     >
                       <Trash2 className='size-3.5' />
@@ -1082,6 +1100,54 @@ function TestersView({
           </div>
         )}
       </div>
+
+      <ConfirmDialog
+        open={Boolean(pendingAction)}
+        onOpenChange={(open) => {
+          if (!open && !rotateMut.isPending && !revokeMut.isPending) {
+            setPendingAction(null)
+          }
+        }}
+        title={
+          pendingAction?.type === 'rotate'
+            ? '确认重新生成测速端令牌？'
+            : '确认删除测速端？'
+        }
+        desc={
+          pendingAction
+            ? pendingAction.type === 'rotate'
+              ? `确定要为测速端「${pendingAction.displayName}」重新生成令牌吗？原令牌将立即失效，需要重新执行安装命令部署该测速端。`
+              : `确定要删除测速端「${pendingAction.displayName}」吗？删除后该测速端令牌将被吊销且无法继续连接主控。此操作不可撤销。`
+            : ''
+        }
+        cancelBtnText='取消'
+        confirmText={
+          pendingAction?.type === 'rotate'
+            ? rotateMut.isPending
+              ? '重装中…'
+              : '确认重装'
+            : revokeMut.isPending
+              ? '删除中…'
+              : '确认删除'
+        }
+        destructive
+        isLoading={
+          pendingAction?.type === 'rotate'
+            ? rotateMut.isPending
+            : revokeMut.isPending
+        }
+        handleConfirm={() => {
+          if (!pendingAction) return
+          if (pendingAction.type === 'rotate') {
+            rotateMut.mutate({
+              id: pendingAction.id,
+              name: pendingAction.credName,
+            })
+          } else {
+            revokeMut.mutate(pendingAction.id)
+          }
+        }}
+      />
     </>
   )
 }

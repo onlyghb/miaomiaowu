@@ -14,7 +14,7 @@ import { toast } from 'sonner'
 import { useAuthStore } from '@/stores/auth-store'
 import { api } from '@/lib/api'
 import { handleServerError } from '@/lib/handle-server-error'
-import { profileQueryFn } from '@/lib/profile'
+import { useProfileQuery } from '@/lib/profile'
 import { THEME_STYLE_OPTIONS, useThemeStyleStore } from '@/lib/theme-style'
 import useDialogState from '@/hooks/use-dialog-state'
 import {
@@ -44,12 +44,7 @@ export function UserMenu() {
   const queryClient = useQueryClient()
   const { themeStyle, setThemeStyle } = useThemeStyleStore()
 
-  const { data: profile } = useQuery({
-    queryKey: ['profile'],
-    queryFn: profileQueryFn,
-    enabled: Boolean(auth.accessToken),
-    staleTime: 5 * 60 * 1000,
-  })
+  const { data: profile } = useProfileQuery()
 
   const { currentVersion, currentCommit, hasUpdate, releaseUrl } =
     useVersionCheck({
@@ -70,7 +65,7 @@ export function UserMenu() {
         duration?: string
       }
     },
-    enabled: Boolean(auth.accessToken),
+    enabled: Boolean(auth.accessToken && profile?.is_admin),
     refetchInterval: (query) => {
       return query.state.data?.enabled ? 5000 : false
     },
@@ -182,23 +177,26 @@ export function UserMenu() {
           </DropdownMenuItem>
 
           {/* Debug日志开关 */}
-          <DropdownMenuItem
-            className='cursor-pointer justify-between px-2'
-            onSelect={(e) => e.preventDefault()}
-          >
-            <div className='flex items-center gap-2'>
-              <Bug className='size-4' />
-              <span className='text-sm'>Debug 日志</span>
-            </div>
-            <Switch
-              checked={debugStatus?.enabled || false}
-              onCheckedChange={handleDebugToggle}
-              disabled={
-                enableDebugMutation.isPending || disableDebugMutation.isPending
-              }
-              onClick={(e) => e.stopPropagation()}
-            />
-          </DropdownMenuItem>
+          {profile?.is_admin && (
+            <DropdownMenuItem
+              className='cursor-pointer justify-between px-2'
+              onSelect={(e) => e.preventDefault()}
+            >
+              <div className='flex items-center gap-2'>
+                <Bug className='size-4' />
+                <span className='text-sm'>Debug 日志</span>
+              </div>
+              <Switch
+                checked={debugStatus?.enabled || false}
+                onCheckedChange={handleDebugToggle}
+                disabled={
+                  enableDebugMutation.isPending ||
+                  disableDebugMutation.isPending
+                }
+                onClick={(e) => e.stopPropagation()}
+              />
+            </DropdownMenuItem>
+          )}
 
           {/* 界面风格切换（无刷新即时生效） */}
           <DropdownMenuItem

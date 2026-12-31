@@ -7,7 +7,7 @@ import {
   useState,
 } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { createFileRoute, redirect, useSearch } from '@tanstack/react-router'
+import { createFileRoute, useSearch } from '@tanstack/react-router'
 import { type DragEndEvent, type DragStartEvent } from '@dnd-kit/core'
 import { arrayMove } from '@dnd-kit/sortable'
 import { Gauge } from 'lucide-react'
@@ -20,8 +20,9 @@ import {
   hasRegionEmoji,
 } from '@/lib/country-flag'
 import { getApiErrorMessage } from '@/lib/handle-server-error'
-import { profileQueryFn } from '@/lib/profile'
+import { useProfileQuery } from '@/lib/profile'
 import { type ProxyNode, type SingboxProxy } from '@/lib/proxy-types'
+import { requireAuth } from '@/lib/route-guards'
 import URI_Producer from '@/lib/substore/producers/uri'
 import { useExternalSyncSelection } from '@/hooks/use-external-sync-selection'
 import {
@@ -65,10 +66,7 @@ export const Route = createFileRoute('/nodes/')({
     inspect: typeof search.inspect === 'string' ? search.inspect : undefined,
   }),
   beforeLoad: () => {
-    const token = useAuthStore.getState().auth.accessToken
-    if (!token) {
-      throw redirect({ to: '/' })
-    }
+    requireAuth()
   },
   component: NodesPage,
 })
@@ -350,12 +348,7 @@ function NodesPage() {
     data: profile,
     isLoading: profileLoading,
     isError: profileError,
-  } = useQuery({
-    queryKey: ['profile'],
-    queryFn: profileQueryFn,
-    enabled: Boolean(auth.accessToken),
-    staleTime: 5 * 60 * 1000,
-  })
+  } = useProfileQuery()
   const isAdmin = Boolean(profile?.is_admin)
 
   // Fetch saved nodes

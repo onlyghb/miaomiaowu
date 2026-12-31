@@ -75,7 +75,7 @@ func TestRootHandlerLegacyRoutesDoNotTriggerBruteForceBan(t *testing.T) {
 
 	const clientIP = "203.0.113.10"
 	for _, path := range []string{"/generator", "/subscribe-files"} {
-		for i := 0; i < 6; i++ {
+		for i := range 6 {
 			req := httptest.NewRequest(http.MethodGet, path, nil)
 			req.RemoteAddr = clientIP + ":12345"
 			rec := httptest.NewRecorder()
@@ -117,7 +117,7 @@ func TestRootHandlerUnknownAlphanumericPathStillRecordsFailuresAndBlocks(t *test
 	root := newRootHandler(shortLinks, tempHandler, protector, rateLimiter, webHandler)
 
 	const clientIP = "203.0.113.20"
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		req := httptest.NewRequest(http.MethodGet, "/unknown99", nil)
 		req.RemoteAddr = clientIP + ":12345"
 		rec := httptest.NewRecorder()

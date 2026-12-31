@@ -960,24 +960,6 @@ func singboxUnloadableReason(item map[string]any) string {
 	return ""
 }
 
-// relayGroupMembers 取中转组成员名。生成路径给的是 []string,
-// 这里同时容忍 []any(比如从 YAML/JSON 反解出来的组),免得静默得到一个空组。
-func relayGroupMembers(group map[string]any) []string {
-	switch v := group["proxies"].(type) {
-	case []string:
-		return v
-	case []any:
-		out := make([]string, 0, len(v))
-		for _, item := range v {
-			if s, ok := item.(string); ok && s != "" {
-				out = append(out, s)
-			}
-		}
-		return out
-	}
-	return nil
-}
-
 // singboxNodeInput represents a canonical sing-box v1.14 outbound or endpoint ready for direct template injection.
 type singboxNodeInput struct {
 	Tag          string
@@ -1123,68 +1105,21 @@ func injectSingboxNodesIntoTemplate(templateContent string, nodes []singboxNodeI
 	}
 
 	// 中转组。
-	type relayGroup struct {
-		name    string
-		members []string
-		url     string
-		secs    int
-		dead    bool
-	}
-	var relays []*relayGroup
-	for _, g := range relayGroups {
-		name, _ := g["name"].(string)
-		if name == "" || alive[name] {
-			continue
-		}
-		rg := &relayGroup{name: name, members: relayGroupMembers(g), url: "https://www.gstatic.com/generate_204", secs: 300}
-		if u, _ := g["url"].(string); u != "" {
-			rg.url = u
-		}
-		switch n := g["interval"].(type) {
-		case int:
-			rg.secs = n
-		case int64:
-			rg.secs = int(n)
-		case float64:
-			rg.secs = int(n)
-		}
-		alive[name] = true
-		relays = append(relays, rg)
-	}
+	relays := parseRelayGroups(relayGroups, alive, relayGroupParseOptions{})
 
 	// 去悬空引用,反复做到不再变化:中转组的成员没了 → 组没了 → 走这个组的节点也不能发
 	// (detour 指向不存在的出站,sing-box 整份拒载;把 detour 摘掉让它直连落地更糟,绕过了入口)。
-	for changed := true; changed; {
-		changed = false
-		for _, rg := range relays {
-			if rg.dead {
-				continue
-			}
-			kept := rg.members[:0:0]
-			for _, m := range rg.members {
-				if alive[m] && m != rg.name {
-					kept = append(kept, m)
-				}
-			}
-			rg.members = kept
-			if len(kept) == 0 {
-				rg.dead = true
-				delete(alive, rg.name)
-				changed = true
-			}
-		}
-		for _, it := range items {
-			if it.dropped {
-				continue
-			}
-			if detour, _ := it.data["detour"].(string); detour != "" && !alive[detour] {
-				logger.Warn("[sing-box模板] 节点的前置出站不在本次订阅里,本次不下发", "tag", it.tag, "detour", detour)
-				it.dropped = true
-				delete(alive, it.tag)
-				changed = true
-			}
+	pruneNodes := make([]relayPruneNode, len(items))
+	for i, it := range items {
+		pruneNodes[i] = relayPruneNode{
+			name:    it.tag,
+			data:    it.data,
+			dropped: &it.dropped,
 		}
 	}
+	pruneRelayGraph(relays, pruneNodes, alive, "detour", func(tag, detour string) {
+		logger.Warn("[sing-box模板] 节点的前置出站不在本次订阅里,本次不下发", "tag", tag, "detour", detour)
+	})
 
 	var selectable []string
 	for _, it := range items {
@@ -1273,7 +1208,7 @@ func injectSingboxNodesIntoTemplate(templateContent string, nodes []singboxNodeI
 		_ = group.set("tag", rg.name)
 		_ = group.set("outbounds", rg.members)
 		_ = group.set("url", rg.url)
-		_ = group.set("interval", fmt.Sprintf("%ds", rg.secs))
+		_ = group.set("interval", fmt.Sprintf("%ds", rg.interval))
 		_ = group.set("tolerance", 50)
 		outbounds = append(outbounds, group)
 	}

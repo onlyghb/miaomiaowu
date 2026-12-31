@@ -7,12 +7,13 @@
 package backupstore
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 )
@@ -86,11 +87,11 @@ func ApplyRetention(ctx context.Context, d Destination, keep int) ([]string, err
 	}
 	// 按时间升序,删最旧的。时间相同时按名字排,保证结果稳定可预期
 	// (文件名里带时间戳,字典序即时间序)。
-	sort.Slice(managed, func(i, j int) bool {
-		if !managed[i].Modified.Equal(managed[j].Modified) {
-			return managed[i].Modified.Before(managed[j].Modified)
+	slices.SortFunc(managed, func(a, b Object) int {
+		if c := a.Modified.Compare(b.Modified); c != 0 {
+			return c
 		}
-		return managed[i].Name < managed[j].Name
+		return cmp.Compare(a.Name, b.Name)
 	})
 	var deleted []string
 	for _, o := range managed[:len(managed)-keep] {

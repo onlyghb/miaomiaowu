@@ -25,6 +25,7 @@ type TestSubscription = {
   file_short_code?: string
   custom_short_code?: string
   raw_output?: boolean
+  traffic_limit?: number | null
   expire_at?: string | null
   created_at: string
   updated_at: string
@@ -257,6 +258,36 @@ describe('SubscriptionPage dual-mode URL fallback', () => {
     expect(html).not.toContain('前往系统设置')
     expect(html).not.toContain('/system-settings')
     expect(html).not.toContain('个人设置')
+  })
+  it('renders traffic limit badge for limited subscriptions and unlimited badge when null', async () => {
+    const limitedSub: TestSubscription = {
+      ...activeSubWithShortCode,
+      id: 21,
+      name: '限流主力',
+      traffic_limit: 500,
+    }
+    const unlimitedSub: TestSubscription = {
+      ...activeSubWithShortCode,
+      id: 22,
+      name: '不限流订阅',
+      traffic_limit: null,
+    }
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    queryClient.setQueryData(['profile'], {
+      username: 'alice',
+      is_admin: false,
+    })
+    queryClient.setQueryData(['user-subscriptions'], {
+      subscriptions: [limitedSub, unlimitedSub],
+      user_short_code: 'usr01',
+    })
+
+    const html = await renderSubscriptionPage(queryClient)
+
+    expect(html).toContain('流量: 500 GB')
+    expect(html).toContain('不限流量')
   })
 })
 

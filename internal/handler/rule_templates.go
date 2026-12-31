@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"miaomiaowu/internal/auth"
-	"miaomiaowu/internal/singbox"
 	"miaomiaowu/internal/storage"
 	"net/http"
 	"os"
@@ -509,46 +508,6 @@ func (h *RuleTemplatesHandler) collectWorkspacePreviewNodes(ctx context.Context,
 		nodeByID[node.ID] = node
 	}
 
-	buildNode := func(node storage.Node) (singboxNodeInput, bool) {
-		raw := strings.TrimSpace(node.SingboxConfig)
-		if raw == "" {
-			return singboxNodeInput{}, false
-		}
-		var cfg map[string]any
-		if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
-			return singboxNodeInput{}, false
-		}
-		typ, _ := cfg["type"].(string)
-		if strings.TrimSpace(typ) == "" {
-			return singboxNodeInput{}, false
-		}
-		cfg["tag"] = node.NodeName
-		delete(cfg, "name")
-		if node.ChainProxyNodeID != nil {
-			if targetName, ok := nodeIDToName[*node.ChainProxyNodeID]; ok {
-				cfg["detour"] = targetName
-			}
-		}
-		if len(node.RelayGroupNodeIDs) > 0 && node.RelayGroupName != "" {
-			cfg["detour"] = node.RelayGroupName
-		}
-
-		kind := singbox.NormalizeResourceKind(node.ResourceKind, typ)
-		marshaled, err := json.Marshal(cfg)
-		if err != nil {
-			return singboxNodeInput{}, false
-		}
-		if _, err := singbox.ValidateNodeJSON(string(marshaled), kind); err != nil {
-			return singboxNodeInput{}, false
-		}
-		return singboxNodeInput{
-			Tag:          node.NodeName,
-			ResourceKind: kind,
-			Data:         cfg,
-			Selectable:   true,
-		}, true
-	}
-
 	var validNodes []singboxNodeInput
 	var keptStorageNodes []storage.Node
 	seenTags := make(map[string]bool)
@@ -556,7 +515,9 @@ func (h *RuleTemplatesHandler) collectWorkspacePreviewNodes(ctx context.Context,
 		if !node.Enabled || seenTags[node.NodeName] {
 			continue
 		}
-		item, ok := buildNode(node)
+		item, ok := buildSingboxNodeInput(node, nodeIDToName, singboxNodeBuildOptions{
+			selectable: true,
+		})
 		if !ok {
 			continue
 		}
@@ -573,37 +534,7 @@ func (h *RuleTemplatesHandler) collectWorkspacePreviewNodes(ctx context.Context,
 		truncated = true
 	}
 
-	relayGroupMap := make(map[string]map[string]any)
-	for _, node := range keptStorageNodes {
-		if len(node.RelayGroupNodeIDs) == 0 || node.RelayGroupName == "" {
-			continue
-		}
-		if _, exists := relayGroupMap[node.RelayGroupName]; exists {
-			continue
-		}
-		var groupProxies []string
-		for _, rid := range node.RelayGroupNodeIDs {
-			member, ok := nodeByID[rid]
-			if !ok || !member.Enabled {
-				continue
-			}
-			groupProxies = append(groupProxies, member.NodeName)
-		}
-		if len(groupProxies) > 0 {
-			relayGroupMap[node.RelayGroupName] = map[string]any{
-				"name":      node.RelayGroupName,
-				"type":      "urltest",
-				"proxies":   groupProxies,
-				"url":       "https://www.gstatic.com/generate_204",
-				"interval":  300,
-				"tolerance": 50,
-			}
-		}
-	}
-	var relayGroups []map[string]any
-	for _, rg := range relayGroupMap {
-		relayGroups = append(relayGroups, rg)
-	}
+	relayGroups := collectSingboxRelayGroups(keptStorageNodes, nodeByID, collectSingboxRelayGroupsOptions{})
 
 	return validNodes, relayGroups, totalNodes, truncated, nil
 }

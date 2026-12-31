@@ -428,6 +428,7 @@ func NewSubscriptionListHandler(repo *storage.TrafficRepository) http.Handler {
 			FileShortCode   string     `json:"file_short_code,omitempty"`
 			CustomShortCode string     `json:"custom_short_code,omitempty"`
 			RawOutput       bool       `json:"raw_output"`
+			TrafficLimit    *float64   `json:"traffic_limit"`
 			ExpireAt        *time.Time `json:"expire_at,omitempty"`
 			UpdatedAt       time.Time  `json:"updated_at"`
 			LatestVersion   int64      `json:"latest_version,omitempty"`
@@ -452,6 +453,7 @@ func NewSubscriptionListHandler(repo *storage.TrafficRepository) http.Handler {
 				FileShortCode:   fileShortCode,
 				CustomShortCode: customShortCode,
 				RawOutput:       file.RawOutput,
+				TrafficLimit:    file.TrafficLimit,
 				ExpireAt:        file.ExpireAt,
 				UpdatedAt:       file.UpdatedAt,
 			})

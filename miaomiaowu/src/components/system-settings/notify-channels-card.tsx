@@ -35,6 +35,7 @@ import {
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { QueryCardState } from '@/components/query-card-state'
 
 // 推送渠道。「哪些事件要发」仍由「通知推送」里的事件开关决定(全局);
 // 这里决定「发到哪」:每个渠道可只订阅部分事件,不选 = 全部已开启的事件。
@@ -384,113 +385,128 @@ export function NotifyChannelsCard({
               将已开启的事件分发至下方启用的渠道，各渠道可独立筛选事件。
             </CardDescription>
           </div>
-          <Button size='sm' onClick={openCreate}>
+          <Button
+            size='sm'
+            onClick={openCreate}
+            disabled={query.data === undefined}
+          >
             <Plus className='mr-1 h-4 w-4' />
             添加渠道
           </Button>
         </div>
       </CardHeader>
       <CardContent className='space-y-3'>
-        {!notifyEnabled && (
-          <p className='text-muted-foreground rounded-md border border-dashed p-2 text-xs'>
-            通知总开关关着,任何渠道都不会推送。
-          </p>
-        )}
-        {channels.map((c) => (
-          <div key={c.id} className='space-y-2 rounded-lg border p-3'>
-            <div className='flex flex-wrap items-center justify-between gap-2'>
-              <div className='flex min-w-0 flex-wrap items-center gap-2'>
-                <Badge variant='secondary'>{typeLabel(c.type)}</Badge>
-                <span className='truncate text-sm font-medium'>
-                  {c.builtin ? 'Telegram(内置)' : c.name || typeLabel(c.type)}
+        <QueryCardState
+          isLoading={query.isLoading}
+          isError={query.isError}
+          isFetching={query.isFetching}
+          hasData={query.data !== undefined}
+          errorTitle='加载推送渠道失败'
+          onRetry={() => void query.refetch()}
+        >
+          {!notifyEnabled && (
+            <p className='text-muted-foreground rounded-md border border-dashed p-2 text-xs'>
+              通知总开关关着,任何渠道都不会推送。
+            </p>
+          )}
+          {channels.map((c) => (
+            <div key={c.id} className='space-y-2 rounded-lg border p-3'>
+              <div className='flex flex-wrap items-center justify-between gap-2'>
+                <div className='flex min-w-0 flex-wrap items-center gap-2'>
+                  <Badge variant='secondary'>{typeLabel(c.type)}</Badge>
+                  <span className='truncate text-sm font-medium'>
+                    {c.builtin ? 'Telegram(内置)' : c.name || typeLabel(c.type)}
+                  </span>
+                  {!c.configured && (
+                    <Badge variant='outline' className='text-amber-600'>
+                      未配置
+                    </Badge>
+                  )}
+                </div>
+                <div className='flex items-center gap-1'>
+                  <Button
+                    variant='ghost'
+                    size='sm'
+                    className='h-8 px-2'
+                    disabled={!c.configured || testMutation.isPending}
+                    onClick={() =>
+                      testMutation.mutate({
+                        id: c.id,
+                        type: c.type,
+                        name: c.name,
+                      })
+                    }
+                    title='发送测试'
+                  >
+                    <Send className='h-4 w-4' />
+                  </Button>
+                  {!c.builtin && (
+                    <>
+                      <Button
+                        variant='ghost'
+                        size='sm'
+                        className='h-8 px-2'
+                        onClick={() => openEdit(c)}
+                        title='编辑'
+                      >
+                        <Pencil className='h-4 w-4' />
+                      </Button>
+                      <Button
+                        variant='ghost'
+                        size='sm'
+                        className='text-destructive h-8 px-2'
+                        onClick={() => setRemoving(c)}
+                        title='删除'
+                      >
+                        <Trash2 className='h-4 w-4' />
+                      </Button>
+                    </>
+                  )}
+                  <Switch
+                    checked={c.enabled}
+                    disabled={
+                      patchMutation.isPending ||
+                      (!c.builtin && !c.configured && !c.enabled)
+                    }
+                    onCheckedChange={(enabled) =>
+                      patchMutation.mutate({ id: c.id, patch: { enabled } })
+                    }
+                  />
+                </div>
+              </div>
+              <div className='text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 text-xs'>
+                <span>
+                  {c.events.length === 0
+                    ? '全部已开启的事件'
+                    : `订阅 ${c.events.length} 类事件`}
                 </span>
-                {!c.configured && (
-                  <Badge variant='outline' className='text-amber-600'>
-                    未配置
-                  </Badge>
+                {c.last_ok_at > 0 && (
+                  <span>最近成功 {formatTime(c.last_ok_at)}</span>
+                )}
+                {c.builtin && (
+                  <span>
+                    Bot Token / Chat ID 在上方「通知推送」的配置里设置
+                  </span>
                 )}
               </div>
-              <div className='flex items-center gap-1'>
-                <Button
-                  variant='ghost'
-                  size='sm'
-                  className='h-8 px-2'
-                  disabled={!c.configured || testMutation.isPending}
-                  onClick={() =>
-                    testMutation.mutate({
-                      id: c.id,
-                      type: c.type,
-                      name: c.name,
-                    })
-                  }
-                  title='发送测试'
-                >
-                  <Send className='h-4 w-4' />
-                </Button>
-                {!c.builtin && (
-                  <>
-                    <Button
-                      variant='ghost'
-                      size='sm'
-                      className='h-8 px-2'
-                      onClick={() => openEdit(c)}
-                      title='编辑'
-                    >
-                      <Pencil className='h-4 w-4' />
-                    </Button>
-                    <Button
-                      variant='ghost'
-                      size='sm'
-                      className='text-destructive h-8 px-2'
-                      onClick={() => setRemoving(c)}
-                      title='删除'
-                    >
-                      <Trash2 className='h-4 w-4' />
-                    </Button>
-                  </>
-                )}
-                <Switch
-                  checked={c.enabled}
-                  disabled={
-                    patchMutation.isPending ||
-                    (!c.builtin && !c.configured && !c.enabled)
-                  }
-                  onCheckedChange={(enabled) =>
-                    patchMutation.mutate({ id: c.id, patch: { enabled } })
-                  }
-                />
-              </div>
-            </div>
-            <div className='text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 text-xs'>
-              <span>
-                {c.events.length === 0
-                  ? '全部已开启的事件'
-                  : `订阅 ${c.events.length} 类事件`}
-              </span>
-              {c.last_ok_at > 0 && (
-                <span>最近成功 {formatTime(c.last_ok_at)}</span>
+              {c.last_error && (
+                <p className='text-destructive text-xs break-all'>
+                  最近失败 {formatTime(c.last_error_at)}:{c.last_error}
+                </p>
               )}
               {c.builtin && (
-                <span>Bot Token / Chat ID 在上方「通知推送」的配置里设置</span>
+                <EventPicker
+                  groups={eventGroups}
+                  value={c.events}
+                  compact
+                  onChange={(events) =>
+                    patchMutation.mutate({ id: c.id, patch: { events } })
+                  }
+                />
               )}
             </div>
-            {c.last_error && (
-              <p className='text-destructive text-xs break-all'>
-                最近失败 {formatTime(c.last_error_at)}:{c.last_error}
-              </p>
-            )}
-            {c.builtin && (
-              <EventPicker
-                groups={eventGroups}
-                value={c.events}
-                compact
-                onChange={(events) =>
-                  patchMutation.mutate({ id: c.id, patch: { events } })
-                }
-              />
-            )}
-          </div>
-        ))}
+          ))}
+        </QueryCardState>
       </CardContent>
 
       <ConfirmDialog

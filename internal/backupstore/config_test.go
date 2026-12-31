@@ -1,6 +1,7 @@
 package backupstore
 
 import (
+	"encoding/hex"
 	"strings"
 	"testing"
 )
@@ -122,5 +123,17 @@ func TestNormalizeClampsInterval(t *testing.T) {
 func TestMarshalRefusesWithoutMasterSeed(t *testing.T) {
 	if _, err := sample().Marshal(nil); err == nil {
 		t.Fatal("没有密钥种子时应当报错,不能明文落库")
+	}
+}
+
+// 迁移到标准库 crypto/hkdf 后,派生出的 AES-256 密钥必须与原有 x/crypto/hkdf 逐字节一致。
+func TestDeriveSecretKeyCompatibilityVector(t *testing.T) {
+	key, err := deriveSecretKey(seed)
+	if err != nil {
+		t.Fatalf("deriveSecretKey failed: %v", err)
+	}
+	const wantHex = "3a581653760ae9b1780211e3f91f728361a198f9d1bc79aa93d7b8d56d0bb206"
+	if gotHex := hex.EncodeToString(key); gotHex != wantHex {
+		t.Fatalf("derived key mismatch:\n got: %s\nwant: %s", gotHex, wantHex)
 	}
 }
