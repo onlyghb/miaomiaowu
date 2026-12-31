@@ -86,7 +86,7 @@ func stripJSONComments(src []byte) []byte {
 			}
 		case c == '/' && i+1 < len(src) && src[i+1] == '*':
 			i += 2
-			for i+1 < len(src) && !(src[i] == '*' && src[i+1] == '/') {
+			for i+1 < len(src) && (src[i] != '*' || src[i+1] != '/') {
 				i++
 			}
 			i++
@@ -355,10 +355,11 @@ func (r *SingboxTemplateValidationResult) add(d SingboxTemplateDiagnostic) {
 		d.Section = "root"
 	}
 	r.Diagnostics = append(r.Diagnostics, d)
-	if d.Level == "error" {
+	switch d.Level {
+	case "error":
 		r.ErrorCount++
 		r.Valid = false
-	} else if d.Level == "warning" {
+	case "warning":
 		r.WarningCount++
 	}
 	if d.Deprecated {

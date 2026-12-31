@@ -50,20 +50,20 @@ func (h *RuleTemplatesHandler) isAdmin(r *http.Request) bool {
 func (h *RuleTemplatesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/api/admin/rule-templates")
 
-	switch {
-	case path == "" || path == "/":
+	switch path {
+	case "", "/":
 		if r.Method != http.MethodGet {
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
 		h.handleListTemplates(w, r)
-	case path == "/validate":
+	case "/validate":
 		if r.Method != http.MethodPost {
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
 		h.handleValidateTemplate(w, r)
-	case path == "/preview":
+	case "/preview":
 		if r.Method != http.MethodPost {
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 			return
@@ -73,7 +73,7 @@ func (h *RuleTemplatesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		h.handlePreviewTemplate(w, r)
-	case path == "/upload":
+	case "/upload":
 		if r.Method != http.MethodPost {
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 			return
@@ -83,7 +83,7 @@ func (h *RuleTemplatesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		h.handleUploadTemplate(w, r)
-	case path == "/rename":
+	case "/rename":
 		if r.Method != http.MethodPost {
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 			return
@@ -138,7 +138,7 @@ func (h *RuleTemplatesHandler) handleListTemplates(w http.ResponseWriter, r *htt
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{
+	_ = json.NewEncoder(w).Encode(map[string]any{
 		"templates": templates,
 	})
 }
@@ -162,7 +162,7 @@ func (h *RuleTemplatesHandler) handleGetTemplate(w http.ResponseWriter, r *http.
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{
+	_ = json.NewEncoder(w).Encode(map[string]any{
 		"content": string(content),
 	})
 }
@@ -199,7 +199,7 @@ func (h *RuleTemplatesHandler) handleUpdateTemplate(w http.ResponseWriter, r *ht
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
-		json.NewEncoder(w).Encode(map[string]any{
+		_ = json.NewEncoder(w).Encode(map[string]any{
 			"error":      "sing-box 模板无效: " + errMsg,
 			"validation": validation,
 		})
@@ -212,7 +212,7 @@ func (h *RuleTemplatesHandler) handleUpdateTemplate(w http.ResponseWriter, r *ht
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{
+	_ = json.NewEncoder(w).Encode(map[string]any{
 		"message": "模板保存成功",
 	})
 }
@@ -227,7 +227,7 @@ func (h *RuleTemplatesHandler) handleDeleteTemplate(w http.ResponseWriter, r *ht
 	if _, err := os.Stat(templatePath); os.IsNotExist(err) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusNotFound)
-		json.NewEncoder(w).Encode(map[string]any{
+		_ = json.NewEncoder(w).Encode(map[string]any{
 			"error": "模板文件不存在",
 		})
 		return
@@ -239,7 +239,7 @@ func (h *RuleTemplatesHandler) handleDeleteTemplate(w http.ResponseWriter, r *ht
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{
+	_ = json.NewEncoder(w).Encode(map[string]any{
 		"message": "模板删除成功",
 	})
 }
@@ -259,7 +259,7 @@ func (h *RuleTemplatesHandler) handleRenameTemplate(w http.ResponseWriter, r *ht
 	if oldName == "" || newName == "" {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
-		json.NewEncoder(w).Encode(map[string]any{
+		_ = json.NewEncoder(w).Encode(map[string]any{
 			"error": "文件名不能为空",
 		})
 		return
@@ -282,7 +282,7 @@ func (h *RuleTemplatesHandler) handleRenameTemplate(w http.ResponseWriter, r *ht
 	if _, err := os.Stat(oldPath); os.IsNotExist(err) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusNotFound)
-		json.NewEncoder(w).Encode(map[string]any{
+		_ = json.NewEncoder(w).Encode(map[string]any{
 			"error": "原文件不存在",
 		})
 		return
@@ -291,7 +291,7 @@ func (h *RuleTemplatesHandler) handleRenameTemplate(w http.ResponseWriter, r *ht
 	if _, err := os.Stat(newPath); err == nil {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusConflict)
-		json.NewEncoder(w).Encode(map[string]any{
+		_ = json.NewEncoder(w).Encode(map[string]any{
 			"error": "目标文件名已存在",
 		})
 		return
@@ -303,7 +303,7 @@ func (h *RuleTemplatesHandler) handleRenameTemplate(w http.ResponseWriter, r *ht
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{
+	_ = json.NewEncoder(w).Encode(map[string]any{
 		"message":  "模板重命名成功",
 		"filename": newName,
 	})
@@ -326,7 +326,7 @@ func (h *RuleTemplatesHandler) handleUploadTemplate(w http.ResponseWriter, r *ht
 	if !isSingboxTemplateFile(filename) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
-		json.NewEncoder(w).Encode(map[string]any{
+		_ = json.NewEncoder(w).Encode(map[string]any{
 			"error": "只支持 sing-box .json 模板文件",
 		})
 		return
@@ -347,7 +347,7 @@ func (h *RuleTemplatesHandler) handleUploadTemplate(w http.ResponseWriter, r *ht
 	if _, err := os.Stat(templatePath); err == nil {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
-		json.NewEncoder(w).Encode(map[string]any{
+		_ = json.NewEncoder(w).Encode(map[string]any{
 			"error": fmt.Sprintf("模板文件 %s 已存在", filename),
 		})
 		return
@@ -384,7 +384,7 @@ func (h *RuleTemplatesHandler) handleUploadTemplate(w http.ResponseWriter, r *ht
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
-		json.NewEncoder(w).Encode(map[string]any{
+		_ = json.NewEncoder(w).Encode(map[string]any{
 			"error":      "sing-box 模板无效: " + errMsg,
 			"validation": validation,
 		})
@@ -392,7 +392,7 @@ func (h *RuleTemplatesHandler) handleUploadTemplate(w http.ResponseWriter, r *ht
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{
+	_ = json.NewEncoder(w).Encode(map[string]any{
 		"filename": filename,
 		"message":  "模板上传成功",
 	})
@@ -409,7 +409,7 @@ func (h *RuleTemplatesHandler) handleValidateTemplate(w http.ResponseWriter, r *
 
 	result := validateSingboxTemplateDetailed(payload.Content)
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(result)
+	_ = json.NewEncoder(w).Encode(result)
 }
 
 func (h *RuleTemplatesHandler) handlePreviewTemplate(w http.ResponseWriter, r *http.Request) {
@@ -424,7 +424,7 @@ func (h *RuleTemplatesHandler) handlePreviewTemplate(w http.ResponseWriter, r *h
 	validation := validateSingboxTemplateDetailed(payload.Content)
 	if !validation.Valid {
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(SingboxTemplatePreviewResponse{
+		_ = json.NewEncoder(w).Encode(SingboxTemplatePreviewResponse{
 			Valid:      false,
 			Validation: validation,
 		})
@@ -440,7 +440,7 @@ func (h *RuleTemplatesHandler) handlePreviewTemplate(w http.ResponseWriter, r *h
 			Message: fmt.Sprintf("读取工作区节点失败: %v", err),
 		})
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(SingboxTemplatePreviewResponse{
+		_ = json.NewEncoder(w).Encode(SingboxTemplatePreviewResponse{
 			Valid:      false,
 			Validation: validation,
 		})
@@ -455,7 +455,7 @@ func (h *RuleTemplatesHandler) handlePreviewTemplate(w http.ResponseWriter, r *h
 			Message: err.Error(),
 		})
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(SingboxTemplatePreviewResponse{
+		_ = json.NewEncoder(w).Encode(SingboxTemplatePreviewResponse{
 			Valid:          false,
 			Validation:     validation,
 			NodeCount:      len(nodes),
@@ -477,7 +477,7 @@ func (h *RuleTemplatesHandler) handlePreviewTemplate(w http.ResponseWriter, r *h
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(SingboxTemplatePreviewResponse{
+	_ = json.NewEncoder(w).Encode(SingboxTemplatePreviewResponse{
 		Valid:          true,
 		Rendered:       rendered,
 		Validation:     validation,

@@ -141,7 +141,7 @@ func TestSingboxSubscribeEndpoint(t *testing.T) {
 			idxBeta = i
 		}
 	}
-	if !(idxAlpha >= 0 && idxWG > idxAlpha && idxBeta > idxWG) {
+	if idxAlpha < 0 || idxWG <= idxAlpha || idxBeta <= idxWG {
 		t.Fatalf("expected selector order SS-Alpha < WG-Endpoint < SS-Beta, got %v", selectorMembers)
 	}
 }

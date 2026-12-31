@@ -594,7 +594,9 @@ CREATE INDEX IF NOT EXISTS idx_nodes_enabled ON nodes(enabled);
 		return err
 	}
 	// Migrate existing tag data to tags column
-	r.db.Exec(`UPDATE nodes SET tags = '["' || REPLACE(tag, '"', '\"') || '"]' WHERE (tags = '[]' OR tags = '') AND tag != '' AND tag IS NOT NULL`)
+	if _, err := r.db.Exec(`UPDATE nodes SET tags = '["' || REPLACE(tag, '"', '\"') || '"]' WHERE (tags = '[]' OR tags = '') AND tag != '' AND tag IS NOT NULL`); err != nil {
+		return fmt.Errorf("migrate legacy node tags: %w", err)
+	}
 
 	// Add chain_proxy_node_id column for chain proxy node reference
 	if err := r.ensureTableColumn("nodes", "chain_proxy_node_id", "INTEGER"); err != nil {
@@ -2205,7 +2207,7 @@ func (r *TrafficRepository) DeleteUser(ctx context.Context, username string) err
 	if err != nil {
 		return fmt.Errorf("begin transaction: %w", err)
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 
 	// Delete user's subscriptions bindings
 	_, err = tx.ExecContext(ctx, `DELETE FROM user_subscriptions WHERE username = ?`, username)
@@ -2516,7 +2518,7 @@ func (r *TrafficRepository) SetUserSubscriptions(ctx context.Context, username s
 	if err != nil {
 		return fmt.Errorf("begin transaction: %w", err)
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 
 	// 删除用户的所有现有订阅
 	_, err = tx.ExecContext(ctx, `DELETE FROM user_subscriptions WHERE username = ?`, username)
@@ -2594,7 +2596,7 @@ func (r *TrafficRepository) SetSubscriptionUsers(ctx context.Context, subscripti
 	if err != nil {
 		return fmt.Errorf("begin transaction: %w", err)
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 
 	var exists int
 	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM subscribe_files WHERE id = ?`, subscriptionID).Scan(&exists); err != nil {

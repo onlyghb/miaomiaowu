@@ -49,6 +49,10 @@ jobs:
         working-directory: miaomiaowu
         run: npm run knip
 
+      - name: Run frontend tests
+        working-directory: miaomiaowu
+        run: npm test
+
       - name: Build frontend
         working-directory: miaomiaowu
         run: npm run build
@@ -64,6 +68,11 @@ jobs:
             echo "$unformatted"
             exit 1
           fi
+
+      - name: Run golangci-lint
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
+        with:
+          version: v2.16.0
 
       - name: Go vet
         run: go vet -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_tailscale" ./...

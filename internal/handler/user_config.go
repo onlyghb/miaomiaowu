@@ -402,11 +402,13 @@ func handleUpdateUserConfig(w http.ResponseWriter, r *http.Request, repo *storag
 			if payload.SilentMode {
 				status = "已开启"
 			}
-			go n.Send(context.Background(), notify.Event{
-				Type:    notify.EventSilentMode,
-				Title:   "静默模式变更",
-				Message: fmt.Sprintf("静默模式 %s", status),
-			})
+			go func() {
+				_ = n.Send(context.Background(), notify.Event{
+					Type:    notify.EventSilentMode,
+					Title:   "静默模式变更",
+					Message: fmt.Sprintf("静默模式 %s", status),
+				})
+			}()
 		}
 	}
 

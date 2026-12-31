@@ -476,11 +476,13 @@ func (h *SubscriptionHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 	)
 
 	if n := GetNotifier(); n != nil {
-		go n.Send(context.Background(), notify.Event{
-			Type:    notify.EventSubscribeFetch,
-			Title:   "订阅获取",
-			Message: fmt.Sprintf("用户 `%s` 获取了订阅 `%s`\n客户端: %s", username, displayName, clientType),
-		})
+		go func() {
+			_ = n.Send(context.Background(), notify.Event{
+				Type:    notify.EventSubscribeFetch,
+				Title:   "订阅获取",
+				Message: fmt.Sprintf("用户 `%s` 获取了订阅 `%s`\n客户端: %s", username, displayName, clientType),
+			})
+		}()
 	}
 
 	clientIP := GetClientIP(r)

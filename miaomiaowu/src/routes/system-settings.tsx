@@ -9,6 +9,7 @@ import {
   getApiErrorMessage,
   handleServerError,
 } from '@/lib/handle-server-error'
+import { profileQueryFn } from '@/lib/profile'
 import { Button } from '@/components/ui/button'
 import {
   Card,
@@ -216,10 +217,22 @@ interface UserConfig {
 }
 
 export const Route = createFileRoute('/system-settings')({
-  beforeLoad: () => {
+  beforeLoad: async ({ context }) => {
     const token = useAuthStore.getState().auth.accessToken
     if (!token) {
-      throw redirect({ to: '/' })
+      throw redirect({ to: '/login' })
+    }
+    let profile
+    try {
+      profile = await context.queryClient.fetchQuery({
+        queryKey: ['profile'],
+        queryFn: profileQueryFn,
+      })
+    } catch {
+      throw redirect({ to: '/login' })
+    }
+    if (!profile?.is_admin) {
+      throw redirect({ to: '/subscription' })
     }
   },
   component: SystemSettingsPage,
@@ -343,6 +356,16 @@ function SystemSettingsPage() {
   const [configDraft, setConfigDraft] = useState<Partial<UserConfig>>({})
   const [notifyDraft, setNotifyDraft] = useState<Partial<NotifyConfig>>({})
 
+  const { data: profile } = useQuery({
+    queryKey: ['profile'],
+    queryFn: profileQueryFn,
+    enabled: Boolean(auth.accessToken),
+    staleTime: 5 * 60 * 1000,
+  })
+
+  const isAdmin = Boolean(profile?.is_admin)
+  const canAccessAdmin = Boolean(isAdmin && auth.accessToken)
+
   // Notify config query
   const {
     data: notifyConfigData,
@@ -355,7 +378,7 @@ function SystemSettingsPage() {
       const response = await api.get('/api/admin/notify-config')
       return response.data as NotifyConfig
     },
-    enabled: Boolean(auth.accessToken),
+    enabled: canAccessAdmin,
     staleTime: 5 * 60 * 1000,
   })
 
@@ -1098,11 +1121,11 @@ function SystemSettingsPage() {
 
                 <hr className='border-border/50' />
 
-                <TurnstileSettings />
+                <TurnstileSettings isAdmin={canAccessAdmin} />
 
                 <hr className='border-border/50' />
 
-                <FetchAllowListSettings />
+                <FetchAllowListSettings isAdmin={canAccessAdmin} />
 
                 <hr className='border-border/50' />
 
@@ -1218,7 +1241,7 @@ function SystemSettingsPage() {
 
           <TabsContent value='advanced' className='space-y-6'>
             {/* 访问控制:仅本机访问开关(issue #106) */}
-            <AccessControlCard />
+            <AccessControlCard isAdmin={canAccessAdmin} />
 
             {/* 自动备份到 WebDAV / S3 / Google Drive(从妙妙屋X 移植) */}
             <AutoBackupCard />
@@ -1253,7 +1276,7 @@ function SystemSettingsPage() {
 }
 
 // 访问控制:仅本机访问开关(issue #106)。自成一体,不进大配置对象。
-function AccessControlCard() {
+function AccessControlCard({ isAdmin }: { isAdmin: boolean }) {
   const queryClient = useQueryClient()
   const { data } = useQuery({
     queryKey: ['access-control'],
@@ -1262,6 +1285,7 @@ function AccessControlCard() {
         local_only: boolean
         is_docker: boolean
       },
+    enabled: isAdmin,
   })
   const localOnly = data?.local_only ?? false
   const isDocker = data?.is_docker ?? false
@@ -1304,7 +1328,7 @@ function AccessControlCard() {
   )
 }
 
-function TurnstileSettings() {
+function TurnstileSettings({ isAdmin }: { isAdmin: boolean }) {
   const [siteKeyDraft, setSiteKeyDraft] = useState<string | null>(null)
   const [secretKeyDraft, setSecretKeyDraft] = useState<string | null>(null)
   const settings = useQuery({
@@ -1315,6 +1339,7 @@ function TurnstileSettings() {
         secret_key: string
         enabled: boolean
       },
+    enabled: isAdmin,
   })
   const siteKey = siteKeyDraft ?? settings.data?.site_key ?? ''
   const secretKey = secretKeyDraft ?? settings.data?.secret_key ?? ''
@@ -1385,7 +1410,7 @@ function TurnstileSettings() {
   )
 }
 
-function FetchAllowListSettings() {
+function FetchAllowListSettings({ isAdmin }: { isAdmin: boolean }) {
   const [allowedHostsDraft, setAllowedHostsDraft] = useState<string | null>(
     null
   )
@@ -1395,6 +1420,7 @@ function FetchAllowListSettings() {
       (await api.get('/api/admin/security/fetch-allowlist')).data as {
         allowed_hosts: string
       },
+    enabled: isAdmin,
   })
   const allowedHosts = allowedHostsDraft ?? settings.data?.allowed_hosts ?? ''
   const save = useMutation({

@@ -453,7 +453,7 @@ func NewUserCustomShortCodeHandler(repo *storage.TrafficRepository) http.Handler
 
 		// Validate: alphanumeric only
 		for _, c := range code {
-			if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) {
+			if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') {
 				writeError(w, http.StatusBadRequest, errors.New("自定义连接只能包含字母和数字"))
 				return
 			}

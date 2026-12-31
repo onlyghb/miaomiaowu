@@ -458,6 +458,12 @@ func applySingboxTLS(sb, out map[string]any, sniKey string, alwaysTLS bool) {
 					rOpts["short-id"] = sidStr
 				}
 			}
+			for _, curve := range stringSliceVal(tlsMap["curve_preferences"]) {
+				if strings.EqualFold(curve, "X25519MLKEM768") {
+					rOpts["support-x25519mlkem768"] = true
+					break
+				}
+			}
 			if len(rOpts) > 0 {
 				out["reality-opts"] = rOpts
 			}

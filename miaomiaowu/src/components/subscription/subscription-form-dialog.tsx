@@ -527,8 +527,8 @@ function SubscriptionFormInner({
               onChange={(e) => setFilename(e.target.value)}
               placeholder={
                 isEdit
-                  ? 'subscription.yaml'
-                  : '留空将按订阅名称自动生成 (.yaml)'
+                  ? 'subscription.json（兼容 .yaml）'
+                  : '留空将按订阅名称自动生成 (.json，兼容 .yaml)'
               }
               disabled={saveMutation.isPending}
             />

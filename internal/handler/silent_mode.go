@@ -177,16 +177,12 @@ func (m *SilentModeManager) isAllowedPath(path string) bool {
 
 	// 短链接：精确匹配已知的短链接组合
 	trimmedPath := strings.Trim(path, "/")
-	if m.isKnownShortLink(trimmedPath) {
-		return true
-	}
-
-	return false
+	return m.isKnownShortLink(trimmedPath)
 }
 
 func isAlphanumericPath(s string) bool {
 	for _, r := range s {
-		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')) {
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') {
 			return false
 		}
 	}
