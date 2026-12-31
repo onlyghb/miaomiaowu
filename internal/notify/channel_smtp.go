@@ -19,6 +19,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"miaomiaowu/internal/brand"
 )
 
 // ===== 邮件(SMTP)=====
@@ -116,7 +118,7 @@ func newSMTPChannel(p map[string]string) (Channel, error) {
 	if name := strings.TrimSpace(p["from_name"]); name != "" {
 		from.Name = name
 	} else if from.Name == "" {
-		from.Name = "妙妙屋"
+		from.Name = brand.Name
 	}
 
 	to, err := parseRecipients(p["to"])
@@ -336,7 +338,7 @@ func (c *smtpChannel) buildMessage(m Msg, now time.Time) ([]byte, error) {
 	title, body := splitTitle(m)
 	title = strings.TrimSpace(strings.NewReplacer("\r", " ", "\n", " ").Replace(title))
 	if title == "" {
-		title = "妙妙屋通知"
+		title = brand.NotificationTitle
 	}
 	text := strings.TrimSpace(ToPlainText(body))
 	if text == "" {

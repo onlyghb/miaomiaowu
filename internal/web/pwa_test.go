@@ -31,21 +31,36 @@ func TestManifestDefaultsAndHeaders(t *testing.T) {
 	if cc := rec.Header().Get("Cache-Control"); cc != "no-cache" {
 		t.Fatalf("Cache-Control=%q", cc)
 	}
-	if m["name"] != manifestAppName || m["short_name"] != manifestAppName {
+	if m["name"] != "Panda's House" || m["short_name"] != "Panda's House" {
 		t.Fatalf("name=%v short_name=%v", m["name"], m["short_name"])
 	}
-	for k, want := range map[string]string{"start_url": "/", "scope": "/", "display": "standalone"} {
+	for k, want := range map[string]string{
+		"start_url":        "/",
+		"scope":            "/",
+		"display":          "standalone",
+		"theme_color":      "#F5F4EF",
+		"background_color": "#F5F4EF",
+	} {
 		if m[k] != want {
 			t.Fatalf("%s=%v want %s", k, m[k], want)
 		}
 	}
 	icons, _ := m["icons"].([]any)
-	if len(icons) != 2 {
-		t.Fatalf("内置图标应为 192 + 512 两张,得到 %v", m["icons"])
+	wantIcons := []map[string]string{
+		{"src": "/images/pwa-192x192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+		{"src": "/images/pwa-512x512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+		{"src": "/images/pwa-maskable-512x512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
 	}
-	first := icons[0].(map[string]any)
-	if first["sizes"] != "192x192" || first["type"] != "image/png" {
-		t.Fatalf("icons[0]=%v", first)
+	if len(icons) != len(wantIcons) {
+		t.Fatalf("内置图标应为 %d 张,得到 %v", len(wantIcons), m["icons"])
+	}
+	for i, want := range wantIcons {
+		got, _ := icons[i].(map[string]any)
+		for k, v := range want {
+			if got[k] != v {
+				t.Fatalf("icons[%d][%q]=%v want %q", i, k, got[k], v)
+			}
+		}
 	}
 }
 

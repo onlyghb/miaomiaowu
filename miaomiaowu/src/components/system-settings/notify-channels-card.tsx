@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { BRAND_NAME } from '@/config/brand'
 import { BellRing, Pencil, Plus, Send, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
@@ -142,7 +143,7 @@ const PARAM_FIELDS: Record<string, ParamField[]> = {
       key: 'from_name',
       label: '发件人名称',
       optional: true,
-      placeholder: '妙妙屋',
+      placeholder: BRAND_NAME,
     },
     { key: 'to', label: '收件人', placeholder: 'a@example.com, b@example.com' },
   ],
@@ -186,7 +187,7 @@ const PARAM_FIELDS: Record<string, ParamField[]> = {
       optional: true,
       placeholder: 'https://api.day.app',
     },
-    { key: 'group', label: '分组', optional: true, placeholder: '妙妙屋' },
+    { key: 'group', label: '分组', optional: true, placeholder: BRAND_NAME },
     {
       key: 'level',
       label: '推送级别',

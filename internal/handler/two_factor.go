@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"miaomiaowu/internal/auth"
+	"miaomiaowu/internal/brand"
 	"miaomiaowu/internal/logger"
 	"miaomiaowu/internal/notify"
 	"miaomiaowu/internal/storage"
@@ -155,7 +156,7 @@ func NewTwoFactorSetupHandler(manager *auth.Manager, repo *storage.TrafficReposi
 			return
 		}
 
-		key, err := auth.GenerateTOTPKey(username, "妙妙屋")
+		key, err := auth.GenerateTOTPKey(username, brand.Name)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err)
 			return

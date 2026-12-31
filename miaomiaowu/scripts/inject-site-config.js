@@ -17,13 +17,18 @@ const siteUrl =
 const indexPath = path.resolve(__dirname, '../../internal/web/dist/index.html')
 let html = fs.readFileSync(indexPath, 'utf-8')
 
+const faviconIco = siteConfig.favicon || '/images/favicon.ico'
+const favicon32 = siteConfig.favicon32 || '/images/favicon-32x32.png'
+const favicon16 = siteConfig.favicon16 || '/images/favicon-16x16.png'
+const twitterCard = siteConfig.twitterCard || 'summary_large_image'
+
 // 替换配置
 html = html
   // 替换 title
   .replace(/<title>.*?<\/title>/g, `<title>${siteConfig.name}</title>`)
   // 替换 meta title
   .replace(
-    /<meta name="title" content=".*?" \/>/g,
+    /<meta\s+name="title"\s+content=".*?"\s*\/>/g,
     `<meta name="title" content="${siteConfig.name}" />`
   )
   // 替换 meta description
@@ -31,19 +36,29 @@ html = html
     /<meta\s+name="description"\s+content=".*?"\s*\/>/g,
     `<meta name="description" content="${siteConfig.description}" />`
   )
-  // 替换 favicon
+  // 替换 favicon.ico
   .replace(
-    /<link rel="icon" type="image\/x-icon" href=".*?" \/>/g,
-    `<link rel="icon" type="image/x-icon" href="${siteConfig.favicon}" />`
+    /<link\s+rel="icon"\s+type="image\/x-icon"[^>]*\/>/g,
+    `<link rel="icon" type="image/x-icon" href="${faviconIco}" sizes="any" data-default-href="${faviconIco}" />`
+  )
+  // 替换 32x32 PNG favicon
+  .replace(
+    /<link\s+rel="icon"\s+type="image\/png"\s+sizes="32x32"[^>]*\/>/g,
+    `<link rel="icon" type="image/png" sizes="32x32" href="${favicon32}" data-default-href="${favicon32}" />`
+  )
+  // 替换 16x16 PNG favicon
+  .replace(
+    /<link\s+rel="icon"\s+type="image\/png"\s+sizes="16x16"[^>]*\/>/g,
+    `<link rel="icon" type="image/png" sizes="16x16" href="${favicon16}" data-default-href="${favicon16}" />`
   )
   // 替换 Open Graph URL
   .replace(
-    /<meta property="og:url" content=".*?" \/>/g,
+    /<meta\s+property="og:url"\s+content=".*?"\s*\/>/g,
     `<meta property="og:url" content="${siteUrl}" />`
   )
   // 替换 Open Graph title
   .replace(
-    /<meta property="og:title" content=".*?" \/>/g,
+    /<meta\s+property="og:title"\s+content=".*?"\s*\/>/g,
     `<meta property="og:title" content="${siteConfig.name}" />`
   )
   // 替换 Open Graph description
@@ -58,17 +73,17 @@ html = html
   )
   // 替换 Twitter card
   .replace(
-    /<meta property="twitter:card" content=".*?" \/>/g,
-    `<meta property="twitter:card" content="${siteUrl}${siteConfig.previewImage}" />`
+    /<meta\s+property="twitter:card"\s+content=".*?"\s*\/>/g,
+    `<meta property="twitter:card" content="${twitterCard}" />`
   )
   // 替换 Twitter URL
   .replace(
-    /<meta property="twitter:url" content=".*?" \/>/g,
+    /<meta\s+property="twitter:url"\s+content=".*?"\s*\/>/g,
     `<meta property="twitter:url" content="${siteUrl}" />`
   )
   // 替换 Twitter title
   .replace(
-    /<meta property="twitter:title" content=".*?" \/>/g,
+    /<meta\s+property="twitter:title"\s+content=".*?"\s*\/>/g,
     `<meta property="twitter:title" content="${siteConfig.name}" />`
   )
   // 替换 Twitter description
@@ -83,8 +98,18 @@ html = html
   )
   // 替换 theme-color
   .replace(
-    /<meta name="theme-color" content=".*?" \/>/g,
+    /<meta\s+name="theme-color"\s+content=".*?"\s*\/>/g,
     `<meta name="theme-color" content="${siteConfig.themeColor}" />`
+  )
+  // 替换 iOS Web App 标题
+  .replace(
+    /<meta\s+name="apple-mobile-web-app-title"\s+content=".*?"\s*\/>/g,
+    `<meta name="apple-mobile-web-app-title" content="${siteConfig.name}" />`
+  )
+  // 保持 apple-touch-icon 为根相对路径（避免 Vite base:'./' 在嵌套路由下失效）
+  .replace(
+    /<link\s+rel="apple-touch-icon"[^>]*\/>/g,
+    `<link rel="apple-touch-icon" sizes="180x180" href="/images/apple-touch-icon.png" />`
   )
 
 // 写回文件

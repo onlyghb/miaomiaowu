@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, redirect, useNavigate } from '@tanstack/react-router'
+import { BRAND_SLUG } from '@/config/brand'
 import { Download, KeyRound } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import { toast } from 'sonner'
@@ -824,7 +825,7 @@ function TwoFactorCard() {
                     const url = URL.createObjectURL(blob)
                     const a = document.createElement('a')
                     a.href = url
-                    a.download = `妙妙屋-${profile?.username || 'user'}.txt`
+                    a.download = `${BRAND_SLUG}-${profile?.username || 'user'}.txt`
                     a.click()
                     URL.revokeObjectURL(url)
                   }}

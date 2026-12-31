@@ -10,13 +10,16 @@
 
 ```json
 {
-  "name": "妙妙屋",
-  "description": "妙妙屋 Subscribe WebSite By 2ha.me",
-  "url": "https://mmwdemo.2ha.me",
+  "name": "Panda's House",
+  "description": "Panda's House",
+  "url": "auto",
   "favicon": "/images/favicon.ico",
-  "previewImage": "/images/preview.png",
-  "twitterImage": "/safari-pinned-tab.svg",
-  "themeColor": "#fff"
+  "favicon32": "/images/favicon-32x32.png",
+  "favicon16": "/images/favicon-16x16.png",
+  "previewImage": "/images/pwa-512x512.png",
+  "twitterCard": "summary_large_image",
+  "twitterImage": "/images/pwa-512x512.png",
+  "themeColor": "#F5F4EF"
 }
 ```
 
@@ -24,13 +27,16 @@
 
 | 字段 | 说明 | 示例值 |
 |------|------|--------|
-| `name` | 网站名称，会显示在浏览器标签、SEO 元数据中 | `"妙妙屋"` |
-| `description` | 网站描述，用于 SEO 和社交媒体分享 | `"妙妙屋 Subscribe WebSite By 2ha.me"` |
-| `url` | 网站的完整 URL | `"https://mmwdemo.2ha.me"` |
-| `favicon` | 网站图标路径 | `"/images/favicon.ico"` |
-| `previewImage` | Open Graph 预览图片路径 | `"/images/preview.png"` |
-| `twitterImage` | Twitter 卡片图片路径 | `"/safari-pinned-tab.svg"` |
-| `themeColor` | 浏览器主题颜色（移动端） | `"#fff"` |
+| `name` | 网站名称，会显示在浏览器标签、iOS 主屏标题与 SEO 元数据中 | `"Panda's House"` |
+| `description` | 网站描述，用于 SEO 和社交媒体分享 | `"Panda's House"` |
+| `url` | 网站的完整 URL（`"auto"` 表示留空使用当前访问地址） | `"auto"` |
+| `favicon` | 默认 ICO 网站图标路径（根相对路径） | `"/images/favicon.ico"` |
+| `favicon32` | 可选，32×32 PNG 图标路径（默认 `"/images/favicon-32x32.png"`） | `"/images/favicon-32x32.png"` |
+| `favicon16` | 可选，16×16 PNG 图标路径（默认 `"/images/favicon-16x16.png"`） | `"/images/favicon-16x16.png"` |
+| `previewImage` | Open Graph 预览图片路径 | `"/images/pwa-512x512.png"` |
+| `twitterCard` | 可选，Twitter 卡片类型（默认 `"summary_large_image"`） | `"summary_large_image"` |
+| `twitterImage` | Twitter 卡片图片路径 | `"/images/pwa-512x512.png"` |
+| `themeColor` | 浏览器主题颜色（移动端） | `"#F5F4EF"` |
 
 ## 使用方法
 
@@ -44,8 +50,11 @@
   "description": "这是我的个人订阅管理网站",
   "url": "https://example.com",
   "favicon": "/images/favicon.ico",
-  "previewImage": "/images/preview.png",
-  "twitterImage": "/safari-pinned-tab.svg",
+  "favicon32": "/images/favicon-32x32.png",
+  "favicon16": "/images/favicon-16x16.png",
+  "previewImage": "/images/pwa-512x512.png",
+  "twitterCard": "summary_large_image",
+  "twitterImage": "/images/pwa-512x512.png",
   "themeColor": "#1a1a1a"
 }
 ```
@@ -86,11 +95,14 @@ npm run build
 
 | 配置项 | HTML 元素 |
 |--------|-----------|
-| `name` | `<title>`, `<meta name="title">`, `<meta property="og:title">`, `<meta property="twitter:title">` |
+| `name` | `<title>`, `<meta name="title">`, `<meta property="og:title">`, `<meta property="twitter:title">`, `<meta name="apple-mobile-web-app-title">` |
 | `description` | `<meta name="description">`, `<meta property="og:description">`, `<meta property="twitter:description">` |
 | `url` | `<meta property="og:url">`, `<meta property="twitter:url">` |
-| `favicon` | `<link rel="icon">` |
+| `favicon` | `<link rel="icon" type="image/x-icon">`（同步更新 `data-default-href`） |
+| `favicon32` | `<link rel="icon" type="image/png" sizes="32x32">`（同步更新 `data-default-href`） |
+| `favicon16` | `<link rel="icon" type="image/png" sizes="16x16">`（同步更新 `data-default-href`） |
 | `previewImage` | `<meta property="og:image">` |
+| `twitterCard` | `<meta property="twitter:card">` |
 | `twitterImage` | `<meta property="twitter:image">` |
 | `themeColor` | `<meta name="theme-color">` |
 
@@ -132,8 +144,8 @@ npm run build
 
 ```json
 {
-  "name": "妙妙屋",
-  "description": "妙妙屋订阅管理系统",
+  "name": "Panda's House",
+  "description": "Panda's House 订阅管理系统",
   "url": "https://sub.yourdomain.com"
 }
 ```

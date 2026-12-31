@@ -1,6 +1,7 @@
 import { Fragment, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useRouterState } from '@tanstack/react-router'
+import { BRAND_HOME_TITLE } from '@/config/brand'
 import { ChevronDown, Menu, Search } from 'lucide-react'
 import { useAuthStore } from '@/stores/auth-store'
 import { useCommandPaletteStore } from '@/stores/command-palette-store'
@@ -31,6 +32,7 @@ import {
   SheetTitle,
   SheetTrigger,
 } from '@/components/ui/sheet'
+import { BrandLockup } from '@/components/layout/brand-lockup'
 import { NavIcon } from '@/components/layout/nav-icon'
 import { ThemeSwitch } from '@/components/theme-switch'
 import { UserMenu } from './user-menu'
@@ -123,15 +125,12 @@ export function Topbar() {
             </SheetTrigger>
             <SheetContent side='left' className='w-72 gap-0 p-0'>
               <SheetHeader className='border-b border-[color:rgba(241,140,110,0.22)] px-4 py-4 text-left'>
-                <SheetTitle className='flex items-center gap-3'>
-                  <img
-                    src={`${import.meta.env.BASE_URL}images/logo.webp`}
-                    alt='妙妙屋 Logo'
-                    className='h-8 w-8 shrink-0 border-2 border-[color:rgba(241,140,110,0.4)] shadow-[3px_3px_0_rgba(0,0,0,0.2)]'
+                <SheetTitle className='flex items-center'>
+                  <BrandLockup
+                    variant='horizontal'
+                    size='sm'
+                    className='gap-3'
                   />
-                  <span className='pixel-text text-primary text-base'>
-                    妙妙屋
-                  </span>
                 </SheetTitle>
                 <SheetDescription className='sr-only'>
                   主导航菜单
@@ -184,17 +183,14 @@ export function Topbar() {
           <Link
             to='/'
             aria-label='返回首页'
-            title='妙妙屋首页'
-            className='hover:text-primary flex shrink-0 items-center gap-2.5 text-lg font-semibold tracking-tight transition outline-none focus:outline-none'
+            title={BRAND_HOME_TITLE}
+            className='hover:text-primary flex min-w-0 items-center text-lg font-semibold tracking-tight transition outline-none focus:outline-none md:shrink-0'
           >
-            <img
-              src={`${import.meta.env.BASE_URL}images/logo.webp`}
-              alt='妙妙屋 Logo'
-              className='h-9 w-9 shrink-0 border-2 border-[color:rgba(241,140,110,0.4)] shadow-[3px_3px_0_rgba(0,0,0,0.2)]'
+            <BrandLockup
+              variant='horizontal'
+              size='md'
+              textClassName='inline truncate text-sm sm:text-base md:hidden lg:inline'
             />
-            <span className='pixel-text text-primary inline text-base whitespace-nowrap md:hidden lg:inline'>
-              妙妙屋
-            </span>
           </Link>
 
           {/* Streamlined Desktop Navigation (md+) */}
