@@ -3,16 +3,14 @@ package backupstore
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hkdf"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"strings"
-
-	"golang.org/x/crypto/hkdf"
 )
 
 // Config 是「自动备份」的完整配置,整体存在 system_settings 的一个键里。
@@ -163,12 +161,7 @@ func deriveSecretKey(masterSeed []byte) ([]byte, error) {
 	if len(masterSeed) == 0 {
 		return nil, errors.New("备份凭据密钥不可用,无法加解密备份凭据")
 	}
-	r := hkdf.New(sha256.New, masterSeed, nil, []byte("miaomiaowu-backup-destination-secret-v1"))
-	key := make([]byte, 32)
-	if _, err := io.ReadFull(r, key); err != nil {
-		return nil, err
-	}
-	return key, nil
+	return hkdf.Key(sha256.New, masterSeed, nil, "miaomiaowu-backup-destination-secret-v1", 32)
 }
 
 func encryptSecret(masterSeed []byte, plain string) (string, error) {

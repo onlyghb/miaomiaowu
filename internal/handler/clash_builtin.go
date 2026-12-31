@@ -144,73 +144,24 @@ func buildBuiltinClashConfig(proxies []map[string]any, relayGroups []map[string]
 		items = append(items, &proxyItem{name: name, data: m})
 	}
 
-	type relayGroup struct {
-		name      string
-		members   []string
-		url       string
-		interval  int
-		tolerance int
-		dead      bool
-	}
-	var relays []*relayGroup
-	for _, g := range relayGroups {
-		name, _ := g["name"].(string)
-		name = strings.TrimSpace(name)
-		if name == "" || alive[name] {
-			continue
-		}
-		rg := &relayGroup{
-			name:      name,
-			members:   relayGroupMembers(g),
-			url:       "https://www.gstatic.com/generate_204",
-			interval:  300,
-			tolerance: 50,
-		}
-		if u, _ := g["url"].(string); strings.TrimSpace(u) != "" {
-			rg.url = u
-		}
-		if iv := intValFromAny(g["interval"]); iv > 0 {
-			rg.interval = iv
-		}
-		if tol := intValFromAny(g["tolerance"]); tol > 0 {
-			rg.tolerance = tol
-		}
-		alive[name] = true
-		relays = append(relays, rg)
-	}
+	relays := parseRelayGroups(relayGroups, alive, relayGroupParseOptions{
+		trimStrings:            true,
+		parseIntervalFlexible:  true,
+		parseToleranceFlexible: true,
+	})
 
 	// Fixed-point pruning of dangling dialer-proxy & relay group references
-	for changed := true; changed; {
-		changed = false
-		for _, rg := range relays {
-			if rg.dead {
-				continue
-			}
-			kept := rg.members[:0:0]
-			for _, m := range rg.members {
-				if alive[m] && m != rg.name {
-					kept = append(kept, m)
-				}
-			}
-			rg.members = kept
-			if len(kept) == 0 {
-				rg.dead = true
-				delete(alive, rg.name)
-				changed = true
-			}
-		}
-		for _, it := range items {
-			if it.dropped {
-				continue
-			}
-			if dp, _ := it.data["dialer-proxy"].(string); dp != "" && !alive[dp] {
-				logger.Warn("[Clash配置] 节点的前置代理不在本次订阅里,本次不下发", "node", it.name, "dialer_proxy", dp)
-				it.dropped = true
-				delete(alive, it.name)
-				changed = true
-			}
+	pruneNodes := make([]relayPruneNode, len(items))
+	for i, it := range items {
+		pruneNodes[i] = relayPruneNode{
+			name:    it.name,
+			data:    it.data,
+			dropped: &it.dropped,
 		}
 	}
+	pruneRelayGraph(relays, pruneNodes, alive, "dialer-proxy", func(name, dp string) {
+		logger.Warn("[Clash配置] 节点的前置代理不在本次订阅里,本次不下发", "node", name, "dialer_proxy", dp)
+	})
 
 	finalProxies := make([]map[string]any, 0, len(items))
 	allNames := make([]string, 0, len(items))

@@ -119,6 +119,126 @@ func applyNodeNameFilterToProxies(proxies []any, filterRegex *regexp.Regexp, fil
 	return filteredProxies, filteredCount
 }
 
+var (
+	externalSyncMatchRuleDesc = map[string]string{
+		"node_name":             "节点名称",
+		"server_port":           "服务器:端口",
+		"type_server_port":      "类型:服务器:端口",
+		"type_server_port_cred": "类型:服务器:端口:凭据",
+	}
+	externalSyncScopeDesc = map[string]string{
+		"saved_only": "仅同步已保存节点",
+		"all":        "同步所有节点",
+	}
+)
+
+func defaultUserSyncSettings() storage.UserSettings {
+	return storage.UserSettings{
+		MatchRule:         "node_name",
+		SyncScope:         "saved_only",
+		KeepNodeName:      true,
+		ForceSyncExternal: false,
+		NodeNameFilter:    defaultNodeNameFilterPattern,
+	}
+}
+
+func loadUserSyncSettings(ctx context.Context, repo *storage.TrafficRepository, username, logPrefix string, includeUserInLog bool) storage.UserSettings {
+	userSettings, err := repo.GetUserSettings(ctx, username)
+	if err != nil {
+		if logPrefix != "" {
+			if includeUserInLog {
+				logger.Info(logPrefix+" 获取用户设置失败，使用默认设置", "user", username, "error", err)
+			} else {
+				logger.Info(logPrefix+" 获取用户设置失败，使用默认设置", "error", err)
+			}
+		}
+		return defaultUserSyncSettings()
+	}
+	return userSettings
+}
+
+func logExternalSyncConfig(logPrefix string, userSettings storage.UserSettings) {
+	logger.Info(logPrefix+" 同步配置",
+		"match_rule", userSettings.MatchRule,
+		"match_rule_desc", externalSyncMatchRuleDesc[userSettings.MatchRule],
+		"sync_scope", userSettings.SyncScope,
+		"sync_scope_desc", externalSyncScopeDesc[userSettings.SyncScope],
+		"keep_node_name", userSettings.KeepNodeName)
+}
+
+func persistExternalSubscriptionSyncResult(ctx context.Context, repo *storage.TrafficRepository, updatedSub storage.ExternalSubscription, nodeCount int) error {
+	now := time.Now()
+	updatedSub.LastSyncAt = &now
+	updatedSub.NodeCount = nodeCount
+	return repo.UpdateExternalSubscription(ctx, updatedSub)
+}
+
+type externalSyncBatchOptions struct {
+	deferNewNodes  bool
+	logPrefix      string
+	onBeforeSub    func(index, total int, sub storage.ExternalSubscription)
+	onSubError     func(index, total int, sub storage.ExternalSubscription, err error, elapsed time.Duration)
+	onPersistError func(sub storage.ExternalSubscription, err error)
+	onAfterSub     func(index, total int, sub storage.ExternalSubscription, nodeCount int)
+}
+
+type externalSyncBatchResult struct {
+	totalNodes int
+	candidates []externalSyncCandidate
+}
+
+func syncExternalSubscriptionBatch(
+	ctx context.Context,
+	repo *storage.TrafficRepository,
+	subscribeDir, username string,
+	subs []storage.ExternalSubscription,
+	userSettings storage.UserSettings,
+	opts externalSyncBatchOptions,
+) externalSyncBatchResult {
+	client := newSSRFSafeHTTPClient(30 * time.Second)
+	var batch externalSyncBatchResult
+
+	for i, sub := range subs {
+		if opts.onBeforeSub != nil {
+			opts.onBeforeSub(i+1, len(subs), sub)
+		} else if opts.logPrefix != "" {
+			logger.Info(opts.logPrefix+" 开始同步订阅", "index", i+1, "total", len(subs), "name", sub.Name)
+		}
+
+		subSyncStart := time.Now()
+		nodeCount, updatedSub, candidates, err := syncSingleExternalSubscriptionWithSelection(ctx, client, repo, subscribeDir, username, sub, userSettings, opts.deferNewNodes)
+		if err != nil {
+			if opts.onSubError != nil {
+				opts.onSubError(i+1, len(subs), sub, err, time.Since(subSyncStart))
+			} else if opts.logPrefix != "" {
+				logger.Info(opts.logPrefix+" 同步订阅失败", "index", i+1, "total", len(subs), "name", sub.Name, "error", err)
+			}
+			continue
+		}
+
+		batch.totalNodes += nodeCount
+		batch.candidates = append(batch.candidates, candidates...)
+
+		// Update last sync time and node count
+		// Use updatedSub which contains traffic info from parseAndUpdateTrafficInfo
+		if err := persistExternalSubscriptionSyncResult(ctx, repo, updatedSub, nodeCount); err != nil {
+			if opts.onPersistError != nil {
+				opts.onPersistError(sub, err)
+			} else if opts.logPrefix != "" {
+				logger.Info(opts.logPrefix+" 更新订阅同步时间失败", "name", sub.Name, "error", err)
+			}
+		}
+
+		if opts.onAfterSub != nil {
+			opts.onAfterSub(i+1, len(subs), sub, nodeCount)
+		} else if opts.logPrefix != "" {
+			logger.Info(opts.logPrefix+" 订阅同步完成", "index", i+1, "total", len(subs), "name", sub.Name, "node_count", nodeCount)
+		}
+	}
+
+	return batch
+}
+
 // syncExternalSubscriptionsManual is for manual sync triggered by user - syncs ALL external subscriptions regardless of ForceSyncExternal setting
 func syncExternalSubscriptionsManual(ctx context.Context, repo *storage.TrafficRepository, subscribeDir, username string) (manualExternalSyncResult, error) {
 	var result manualExternalSyncResult
@@ -126,78 +246,35 @@ func syncExternalSubscriptionsManual(ctx context.Context, repo *storage.TrafficR
 		return result, fmt.Errorf("invalid parameters")
 	}
 
-	logger.Info("[外部订阅同步-手动] 开始手动同步外部订阅", "user", username)
+	const logPrefix = "[外部订阅同步-手动]"
+	logger.Info(logPrefix+" 开始手动同步外部订阅", "user", username)
 
 	// Get user settings to check match rule (but ignore ForceSyncExternal for manual sync)
-	userSettings, err := repo.GetUserSettings(ctx, username)
-	if err != nil {
-		logger.Info("[外部订阅同步-手动] 获取用户设置失败，使用默认设置", "error", err)
-		userSettings.MatchRule = "node_name"
-		userSettings.SyncScope = "saved_only"
-		userSettings.KeepNodeName = true
-		userSettings.NodeNameFilter = defaultNodeNameFilterPattern
-	}
-
-	matchRuleDesc := map[string]string{
-		"node_name":             "节点名称",
-		"server_port":           "服务器:端口",
-		"type_server_port":      "类型:服务器:端口",
-		"type_server_port_cred": "类型:服务器:端口:凭据",
-	}
-	syncScopeDesc := map[string]string{
-		"saved_only": "仅同步已保存节点",
-		"all":        "同步所有节点",
-	}
-
-	logger.Info("[外部订阅同步-手动] 同步配置",
-		"match_rule", userSettings.MatchRule,
-		"match_rule_desc", matchRuleDesc[userSettings.MatchRule],
-		"sync_scope", userSettings.SyncScope,
-		"sync_scope_desc", syncScopeDesc[userSettings.SyncScope],
-		"keep_node_name", userSettings.KeepNodeName)
+	userSettings := loadUserSyncSettings(ctx, repo, username, logPrefix, false)
+	logExternalSyncConfig(logPrefix, userSettings)
 
 	// Get user's external subscriptions
 	externalSubs, err := repo.ListExternalSubscriptions(ctx, username)
 	if err != nil {
-		logger.Info("[外部订阅同步-手动] 获取外部订阅列表失败", "error", err)
+		logger.Info(logPrefix+" 获取外部订阅列表失败", "error", err)
 		return result, fmt.Errorf("list external subscriptions: %w", err)
 	}
 
 	if len(externalSubs) == 0 {
-		logger.Info("[外部订阅同步-手动] 没有配置外部订阅，跳过同步", "user", username)
+		logger.Info(logPrefix+" 没有配置外部订阅，跳过同步", "user", username)
 		return result, nil
 	}
 
-	logger.Info("[外部订阅同步-手动] 外部订阅数量", "user", username, "count", len(externalSubs))
+	logger.Info(logPrefix+" 外部订阅数量", "user", username, "count", len(externalSubs))
 
-	client := newSSRFSafeHTTPClient(30 * time.Second)
+	batchResult := syncExternalSubscriptionBatch(ctx, repo, subscribeDir, username, externalSubs, userSettings, externalSyncBatchOptions{
+		deferNewNodes: true,
+		logPrefix:     logPrefix,
+	})
+	result.UpdatedCount = batchResult.totalNodes
+	result.Candidates = batchResult.candidates
 
-	// Track total nodes synced
-	totalNodesSynced := 0
-
-	for i, sub := range externalSubs {
-		logger.Info("[外部订阅同步-手动] 开始同步订阅", "index", i+1, "total", len(externalSubs), "name", sub.Name)
-		nodeCount, updatedSub, candidates, err := syncSingleExternalSubscriptionWithSelection(ctx, client, repo, subscribeDir, username, sub, userSettings, true)
-		if err != nil {
-			logger.Info("[外部订阅同步-手动] 同步订阅失败", "index", i+1, "total", len(externalSubs), "name", sub.Name, "error", err)
-			continue
-		}
-
-		totalNodesSynced += nodeCount
-		result.UpdatedCount += nodeCount
-		result.Candidates = append(result.Candidates, candidates...)
-
-		// Update last sync time and node count
-		now := time.Now()
-		updatedSub.LastSyncAt = &now
-		updatedSub.NodeCount = nodeCount
-		if err := repo.UpdateExternalSubscription(ctx, updatedSub); err != nil {
-			logger.Info("[外部订阅同步-手动] 更新订阅同步时间失败", "name", sub.Name, "error", err)
-		}
-		logger.Info("[外部订阅同步-手动] 订阅同步完成", "index", i+1, "total", len(externalSubs), "name", sub.Name, "node_count", nodeCount)
-	}
-
-	logger.Info("[外部订阅同步-手动] 同步完成", "user", username, "subscription_count", len(externalSubs), "total_nodes", totalNodesSynced)
+	logger.Info(logPrefix+" 同步完成", "user", username, "subscription_count", len(externalSubs), "total_nodes", batchResult.totalNodes)
 
 	return result, nil
 }
@@ -208,107 +285,65 @@ func syncExternalSubscriptions(ctx context.Context, repo *storage.TrafficReposit
 		return fmt.Errorf("invalid parameters")
 	}
 
-	logger.Info("[外部订阅同步-自动] 用户 开始自动同步外部订阅", "user", username)
+	const logPrefix = "[外部订阅同步-自动]"
+	logger.Info(logPrefix+" 用户 开始自动同步外部订阅", "user", username)
 
 	// Get user settings to check match rule and ForceSyncExternal
-	userSettings, err := repo.GetUserSettings(ctx, username)
-	if err != nil {
-		logger.Info("[外部订阅同步-自动] 获取用户设置失败，使用默认设置", "error", err)
-		userSettings.MatchRule = "node_name"
-		userSettings.SyncScope = "saved_only"
-		userSettings.KeepNodeName = true
-		userSettings.ForceSyncExternal = false
-		userSettings.NodeNameFilter = defaultNodeNameFilterPattern
-	}
-
-	matchRuleDesc := map[string]string{
-		"node_name":             "节点名称",
-		"server_port":           "服务器:端口",
-		"type_server_port":      "类型:服务器:端口",
-		"type_server_port_cred": "类型:服务器:端口:凭据",
-	}
-	syncScopeDesc := map[string]string{
-		"saved_only": "仅同步已保存节点",
-		"all":        "同步所有节点",
-	}
-
-	logger.Info("[外部订阅同步-自动] 同步配置",
-		"match_rule", userSettings.MatchRule,
-		"match_rule_desc", matchRuleDesc[userSettings.MatchRule],
-		"sync_scope", userSettings.SyncScope,
-		"sync_scope_desc", syncScopeDesc[userSettings.SyncScope],
-		"keep_node_name", userSettings.KeepNodeName)
+	userSettings := loadUserSyncSettings(ctx, repo, username, logPrefix, false)
+	logExternalSyncConfig(logPrefix, userSettings)
 
 	// Get user's external subscriptions
 	externalSubs, err := repo.ListExternalSubscriptions(ctx, username)
 	if err != nil {
-		logger.Info("[外部订阅同步-自动] 获取外部订阅列表失败", "error", err)
+		logger.Info(logPrefix+" 获取外部订阅列表失败", "error", err)
 		return fmt.Errorf("list external subscriptions: %w", err)
 	}
 
 	if len(externalSubs) == 0 {
-		logger.Info("[外部订阅同步-自动] 用户 没有配置外部订阅，跳过同步", "user", username)
+		logger.Info(logPrefix+" 用户 没有配置外部订阅，跳过同步", "user", username)
 		return nil
 	}
 
 	// If ForceSyncExternal is enabled, only sync subscriptions used in config files
 	var subsToSync []storage.ExternalSubscription
 	if userSettings.ForceSyncExternal {
-		logger.Info("[外部订阅同步-自动] 强制同步已开启，正在筛选配置文件中使用的订阅...")
+		logger.Info(logPrefix + " 强制同步已开启，正在筛选配置文件中使用的订阅...")
 		usedURLs, err := getUsedExternalSubscriptionURLs(ctx, repo, subscribeDir, username)
 		if err != nil {
-			logger.Info("[外部订阅同步-自动] 获取配置文件中使用的订阅URL失败，将同步所有订阅", "error", err)
+			logger.Info(logPrefix+" 获取配置文件中使用的订阅URL失败，将同步所有订阅", "error", err)
 			subsToSync = externalSubs
 		} else {
 			// Filter subscriptions to only those used in config files
 			for _, sub := range externalSubs {
 				if _, used := usedURLs[sub.URL]; used {
 					subsToSync = append(subsToSync, sub)
-					logger.Info("[外部订阅同步-自动] 订阅 在配置文件中被使用，将进行同步", "name", sub.Name)
+					logger.Info(logPrefix+" 订阅 在配置文件中被使用，将进行同步", "name", sub.Name)
 				} else {
-					logger.Info("[外部订阅同步-自动] 订阅 未在配置文件中使用，跳过同步", "name", sub.Name)
+					logger.Info(logPrefix+" 订阅 未在配置文件中使用，跳过同步", "name", sub.Name)
 				}
 			}
-			logger.Info("[外部订阅同步-自动] 筛选完成", "sync_count", len(subsToSync), "total_count", len(externalSubs))
+			logger.Info(logPrefix+" 筛选完成", "sync_count", len(subsToSync), "total_count", len(externalSubs))
 		}
 	} else {
 		subsToSync = externalSubs
 	}
 
 	if len(subsToSync) == 0 {
-		logger.Info("[外部订阅同步-自动] 用户 没有需要同步的订阅", "user", username)
+		logger.Info(logPrefix+" 用户 没有需要同步的订阅", "user", username)
 		return nil
 	}
 
-	logger.Info("[外部订阅同步-自动] 用户共有外部订阅需要同步", "user", username, "count", len(subsToSync))
+	logger.Info(logPrefix+" 用户共有外部订阅需要同步", "user", username, "count", len(subsToSync))
 
-	client := newSSRFSafeHTTPClient(30 * time.Second)
+	batchResult := syncExternalSubscriptionBatch(ctx, repo, subscribeDir, username, subsToSync, userSettings, externalSyncBatchOptions{
+		deferNewNodes: false,
+		logPrefix:     logPrefix,
+		onPersistError: func(sub storage.ExternalSubscription, err error) {
+			logger.Info(logPrefix+" 更新订阅 的同步时间失败", "name", sub.Name, "error", err)
+		},
+	})
 
-	// Track total nodes synced
-	totalNodesSynced := 0
-
-	for i, sub := range subsToSync {
-		logger.Info("[外部订阅同步-自动] 开始同步订阅", "index", i+1, "total", len(subsToSync), "name", sub.Name)
-		nodeCount, updatedSub, err := syncSingleExternalSubscription(ctx, client, repo, subscribeDir, username, sub, userSettings)
-		if err != nil {
-			logger.Info("[外部订阅同步-自动] 同步订阅失败", "index", i+1, "total", len(subsToSync), "name", sub.Name, "error", err)
-			continue
-		}
-
-		totalNodesSynced += nodeCount
-
-		// Update last sync time and node count
-		// Use updatedSub which contains traffic info from parseAndUpdateTrafficInfo
-		now := time.Now()
-		updatedSub.LastSyncAt = &now
-		updatedSub.NodeCount = nodeCount
-		if err := repo.UpdateExternalSubscription(ctx, updatedSub); err != nil {
-			logger.Info("[外部订阅同步-自动] 更新订阅 的同步时间失败", "name", sub.Name, "error", err)
-		}
-		logger.Info("[外部订阅同步-自动] 订阅同步完成", "index", i+1, "total", len(subsToSync), "name", sub.Name, "node_count", nodeCount)
-	}
-
-	logger.Info("[外部订阅同步-自动] 用户同步完成", "user", username, "subscription_count", len(subsToSync), "total_nodes", totalNodesSynced)
+	logger.Info(logPrefix+" 用户同步完成", "user", username, "subscription_count", len(subsToSync), "total_nodes", batchResult.totalNodes)
 
 	return nil
 }
@@ -675,25 +710,10 @@ func syncSingleExternalSubscriptionWithSelection(ctx context.Context, client *ht
 			// Match by type:server:port
 			matchKey := fmt.Sprintf("%s:%s:%v", newType, newServer, newPort)
 			if newServer != "" && newPort != nil && newType != "" {
-				for i := range existingNodes {
-					var existingConfig map[string]any
-					if err := json.Unmarshal([]byte(existingNodes[i].SingboxConfig), &existingConfig); err == nil {
-						// 使用解析IP前的域名匹配
-						existingServer, existingPortInt := singbox.ExtractServerPort(existingConfig)
-						if existingNodes[i].OriginalServer != "" {
-							existingServer = existingNodes[i].OriginalServer
-						}
-						existingType, _ := existingConfig["type"].(string)
-
-						// Compare type:server:port
-						if existingType == newType && existingServer == newServer && existingPortInt == newPortInt {
-							existingNode = &existingNodes[i]
-							logger.Info("[外部订阅同步] 节点 按 type:server:port 匹配成功 -> 已有节点", "node_name", node.NodeName, "param", matchKey, "node_name", existingNode.NodeName)
-							break
-						}
-					}
-				}
-				if existingNode == nil {
+				existingNode = matchExternalNodeByEndpoint(existingNodes, matchRule, newType, newServer, newPortInt, "")
+				if existingNode != nil {
+					logger.Info("[外部订阅同步] 节点 按 type:server:port 匹配成功 -> 已有节点", "node_name", node.NodeName, "param", matchKey, "node_name", existingNode.NodeName)
+				} else {
 					logger.Info("[外部订阅同步] 节点 按 type:server:port 未找到匹配", "node_name", node.NodeName, "param", matchKey)
 				}
 			}
@@ -701,21 +721,10 @@ func syncSingleExternalSubscriptionWithSelection(ctx context.Context, client *ht
 			// Match by server:port
 			matchKey := fmt.Sprintf("%s:%v", newServer, newPort)
 			if newServer != "" && newPort != nil {
-				for i := range existingNodes {
-					var existingConfig map[string]any
-					if err := json.Unmarshal([]byte(existingNodes[i].SingboxConfig), &existingConfig); err == nil {
-						existingServer, existingPortInt := singbox.ExtractServerPort(existingConfig)
-						if existingNodes[i].OriginalServer != "" {
-							existingServer = existingNodes[i].OriginalServer
-						}
-						if existingServer == newServer && existingPortInt == newPortInt {
-							existingNode = &existingNodes[i]
-							logger.Info("[外部订阅同步] 节点 按 server:port 匹配成功 -> 已有节点", "node_name", node.NodeName, "param", matchKey, "node_name", existingNode.NodeName)
-							break
-						}
-					}
-				}
-				if existingNode == nil {
+				existingNode = matchExternalNodeByEndpoint(existingNodes, matchRule, newType, newServer, newPortInt, "")
+				if existingNode != nil {
+					logger.Info("[外部订阅同步] 节点 按 server:port 匹配成功 -> 已有节点", "node_name", node.NodeName, "param", matchKey, "node_name", existingNode.NodeName)
+				} else {
 					logger.Info("[外部订阅同步] 节点 按 server:port 未找到匹配", "node_name", node.NodeName, "param", matchKey)
 				}
 			}
@@ -726,26 +735,10 @@ func syncSingleExternalSubscriptionWithSelection(ctx context.Context, client *ht
 			newCred := nodeCredentialKey(newNodeConfig)
 			matchKey := fmt.Sprintf("%s:%s:%v#%s", newType, newServer, newPort, newCred)
 			if newServer != "" && newPort != nil && newType != "" {
-				for i := range existingNodes {
-					var existingConfig map[string]any
-					if err := json.Unmarshal([]byte(existingNodes[i].SingboxConfig), &existingConfig); err == nil {
-						existingServer, existingPortInt := singbox.ExtractServerPort(existingConfig)
-						if existingNodes[i].OriginalServer != "" {
-							existingServer = existingNodes[i].OriginalServer
-						}
-						existingType, _ := existingConfig["type"].(string)
-						existingCred := nodeCredentialKey(existingConfig)
-
-						if existingType == newType && existingServer == newServer &&
-							existingPortInt == newPortInt &&
-							existingCred == newCred {
-							existingNode = &existingNodes[i]
-							logger.Info("[外部订阅同步] 节点 按 type:server:port:凭据 匹配成功 -> 已有节点", "node_name", node.NodeName, "param", matchKey, "matched_node", existingNode.NodeName)
-							break
-						}
-					}
-				}
-				if existingNode == nil {
+				existingNode = matchExternalNodeByEndpoint(existingNodes, matchRule, newType, newServer, newPortInt, newCred)
+				if existingNode != nil {
+					logger.Info("[外部订阅同步] 节点 按 type:server:port:凭据 匹配成功 -> 已有节点", "node_name", node.NodeName, "param", matchKey, "matched_node", existingNode.NodeName)
+				} else {
 					logger.Info("[外部订阅同步] 节点 按 type:server:port:凭据 未找到匹配", "node_name", node.NodeName, "param", matchKey)
 				}
 			}
@@ -891,10 +884,74 @@ func syncSingleExternalSubscriptionWithSelection(ctx context.Context, client *ht
 	return syncedCount, sub, candidates, nil
 }
 
-// ParseTrafficInfoHeader parses subscription-userinfo header and returns traffic info
-// Format: upload=0; download=685404160; total=1073741824; expire=1705276800
-// This function only parses the header, does not update database
-func ParseTrafficInfoHeader(userInfo string) (upload, download, total int64, expire *time.Time) {
+func matchExternalNodeByEndpoint(existingNodes []storage.Node, matchRule, newType, newServer string, newPort int, newCred string) *storage.Node {
+	if newServer == "" || newPort <= 0 {
+		return nil
+	}
+	requireType := matchRule == "type_server_port" || matchRule == "type_server_port_cred"
+	requireCred := matchRule == "type_server_port_cred"
+	if requireType && newType == "" {
+		return nil
+	}
+	for i := range existingNodes {
+		var existingConfig map[string]any
+		if err := json.Unmarshal([]byte(existingNodes[i].SingboxConfig), &existingConfig); err != nil {
+			continue
+		}
+		// 使用解析IP前的域名匹配
+		existingServer, existingPortInt := singbox.ExtractServerPort(existingConfig)
+		if existingNodes[i].OriginalServer != "" {
+			existingServer = existingNodes[i].OriginalServer
+		}
+		if existingServer != newServer || existingPortInt != newPort {
+			continue
+		}
+		if requireType {
+			existingType, _ := existingConfig["type"].(string)
+			if existingType != newType {
+				continue
+			}
+		}
+		if requireCred && nodeCredentialKey(existingConfig) != newCred {
+			continue
+		}
+		return &existingNodes[i]
+	}
+	return nil
+}
+
+type parsedTrafficField struct {
+	value   int64
+	set     bool
+	isFloat bool
+	rawErr  string
+	err     error
+}
+
+type parsedTrafficInfo struct {
+	upload      parsedTrafficField
+	download    parsedTrafficField
+	total       parsedTrafficField
+	expire      *time.Time
+	expireFloat bool
+}
+
+func parseTrafficInt64(value string, allowFloat bool) (int64, bool, error) {
+	if v, err := strconv.ParseInt(value, 10, 64); err == nil {
+		return v, false, nil
+	} else if allowFloat {
+		if f, ferr := strconv.ParseFloat(value, 64); ferr == nil {
+			return int64(f), true, nil
+		} else {
+			return 0, false, ferr
+		}
+	} else {
+		return 0, false, err
+	}
+}
+
+func parseTrafficInfoFields(userInfo string, allowFloat bool) parsedTrafficInfo {
+	var info parsedTrafficInfo
 	parts := strings.SplitSeq(userInfo, ";")
 
 	for part := range parts {
@@ -909,27 +966,45 @@ func ParseTrafficInfoHeader(userInfo string) (upload, download, total int64, exp
 
 		switch key {
 		case "upload":
-			if v, err := strconv.ParseInt(value, 10, 64); err == nil {
-				upload = v
+			if v, isFloat, err := parseTrafficInt64(value, allowFloat); err == nil {
+				info.upload = parsedTrafficField{value: v, set: true, isFloat: isFloat}
+			} else {
+				info.upload.rawErr = value
+				info.upload.err = err
 			}
 		case "download":
-			if v, err := strconv.ParseInt(value, 10, 64); err == nil {
-				download = v
+			if v, isFloat, err := parseTrafficInt64(value, allowFloat); err == nil {
+				info.download = parsedTrafficField{value: v, set: true, isFloat: isFloat}
+			} else {
+				info.download.rawErr = value
+				info.download.err = err
 			}
 		case "total":
-			if v, err := strconv.ParseInt(value, 10, 64); err == nil {
-				total = v
+			if v, isFloat, err := parseTrafficInt64(value, allowFloat); err == nil {
+				info.total = parsedTrafficField{value: v, set: true, isFloat: isFloat}
+			} else {
+				info.total.rawErr = value
+				info.total.err = err
 			}
 		case "expire":
 			// 修复remnawave永不过期expire值为0导致过期时间错误设置为1970-01-01
-			if v, err := strconv.ParseInt(value, 10, 64); err == nil && v > 0 {
+			if v, isFloat, err := parseTrafficInt64(value, allowFloat); err == nil && v > 0 {
 				expireTime := time.Unix(v, 0)
-				expire = &expireTime
+				info.expire = &expireTime
+				info.expireFloat = isFloat
 			}
 		}
 	}
 
-	return
+	return info
+}
+
+// ParseTrafficInfoHeader parses subscription-userinfo header and returns traffic info
+// Format: upload=0; download=685404160; total=1073741824; expire=1705276800
+// This function only parses the header, does not update database
+func ParseTrafficInfoHeader(userInfo string) (upload, download, total int64, expire *time.Time) {
+	info := parseTrafficInfoFields(userInfo, false)
+	return info.upload.value, info.download.value, info.total.value, info.expire
 }
 
 // parseAndUpdateTrafficInfo parses subscription-userinfo header and updates traffic info
@@ -938,64 +1013,47 @@ func parseAndUpdateTrafficInfo(ctx context.Context, repo *storage.TrafficReposit
 	logger.Info("[External Sync] Parsing traffic info for subscription ()", "name", sub.Name, "url", sub.URL)
 	logger.Info("[External Sync] Raw subscription-userinfo", "value", userInfo)
 
-	// Parse subscription-userinfo
-	// Example: upload=0; download=685404160; total=1073741824; expire=1705276800
-	parts := strings.SplitSeq(userInfo, ";")
+	info := parseTrafficInfoFields(userInfo, true)
 
-	for part := range parts {
-		part = strings.TrimSpace(part)
-		kv := strings.SplitN(part, "=", 2)
-		if len(kv) != 2 {
-			continue
+	if info.upload.set {
+		sub.Upload = info.upload.value
+		if info.upload.isFloat {
+			logger.Info("[外部订阅同步] 解析上传流量(浮点)", "bytes", sub.Upload, "mb", float64(sub.Upload)/(1024*1024))
+		} else {
+			logger.Info("[外部订阅同步] 解析上传流量", "bytes", sub.Upload, "mb", float64(sub.Upload)/(1024*1024))
 		}
+	} else if info.upload.err != nil {
+		logger.Info("[外部订阅同步] 解析上传流量失败", "value", info.upload.rawErr, "error", info.upload.err)
+	}
 
-		key := strings.TrimSpace(kv[0])
-		value := strings.TrimSpace(kv[1])
+	if info.download.set {
+		sub.Download = info.download.value
+		if info.download.isFloat {
+			logger.Info("[外部订阅同步] 解析下载流量(浮点)", "bytes", sub.Download, "mb", float64(sub.Download)/(1024*1024))
+		} else {
+			logger.Info("[外部订阅同步] 解析下载流量", "bytes", sub.Download, "mb", float64(sub.Download)/(1024*1024))
+		}
+	} else if info.download.err != nil {
+		logger.Info("[外部订阅同步] 解析下载流量失败", "value", info.download.rawErr, "error", info.download.err)
+	}
 
-		switch key {
-		case "upload":
-			if v, err := strconv.ParseInt(value, 10, 64); err == nil {
-				sub.Upload = v
-				logger.Info("[外部订阅同步] 解析上传流量", "bytes", v, "mb", float64(v)/(1024*1024))
-			} else if f, err := strconv.ParseFloat(value, 64); err == nil {
-				// 支持带小数点的值，取整
-				sub.Upload = int64(f)
-				logger.Info("[外部订阅同步] 解析上传流量(浮点)", "bytes", sub.Upload, "mb", f/(1024*1024))
-			} else {
-				logger.Info("[外部订阅同步] 解析上传流量失败", "value", value, "error", err)
-			}
-		case "download":
-			if v, err := strconv.ParseInt(value, 10, 64); err == nil {
-				sub.Download = v
-				logger.Info("[外部订阅同步] 解析下载流量", "bytes", v, "mb", float64(v)/(1024*1024))
-			} else if f, err := strconv.ParseFloat(value, 64); err == nil {
-				// 支持带小数点的值，取整
-				sub.Download = int64(f)
-				logger.Info("[外部订阅同步] 解析下载流量(浮点)", "bytes", sub.Download, "mb", f/(1024*1024))
-			} else {
-				logger.Info("[外部订阅同步] 解析下载流量失败", "value", value, "error", err)
-			}
-		case "total":
-			if v, err := strconv.ParseInt(value, 10, 64); err == nil {
-				sub.Total = v
-				logger.Info("[外部订阅同步] 解析总流量", "bytes", v, "gb", float64(v)/(1024*1024*1024))
-			} else if f, err := strconv.ParseFloat(value, 64); err == nil {
-				// 支持带小数点的值，取整
-				sub.Total = int64(f)
-				logger.Info("[外部订阅同步] 解析总流量(浮点)", "bytes", sub.Total, "gb", f/(1024*1024*1024))
-			} else {
-				logger.Info("[外部订阅同步] 解析总流量失败", "value", value, "error", err)
-			}
-		case "expire":
-			if v, err := strconv.ParseInt(value, 10, 64); err == nil && v > 0 {
-				expireTime := time.Unix(v, 0)
-				sub.Expire = &expireTime
-				logger.Info("[外部订阅同步] 解析过期时间", "expire", expireTime.Format("2006-01-02 15:04:05"))
-			} else if f, err := strconv.ParseFloat(value, 64); err == nil && int64(f) > 0 {
-				expireTime := time.Unix(int64(f), 0)
-				sub.Expire = &expireTime
-				logger.Info("[外部订阅同步] 解析过期时间(浮点)", "expire", expireTime.Format("2006-01-02 15:04:05"))
-			}
+	if info.total.set {
+		sub.Total = info.total.value
+		if info.total.isFloat {
+			logger.Info("[外部订阅同步] 解析总流量(浮点)", "bytes", sub.Total, "gb", float64(sub.Total)/(1024*1024*1024))
+		} else {
+			logger.Info("[外部订阅同步] 解析总流量", "bytes", sub.Total, "gb", float64(sub.Total)/(1024*1024*1024))
+		}
+	} else if info.total.err != nil {
+		logger.Info("[外部订阅同步] 解析总流量失败", "value", info.total.rawErr, "error", info.total.err)
+	}
+
+	if info.expire != nil {
+		sub.Expire = info.expire
+		if info.expireFloat {
+			logger.Info("[外部订阅同步] 解析过期时间(浮点)", "expire", info.expire.Format("2006-01-02 15:04:05"))
+		} else {
+			logger.Info("[外部订阅同步] 解析过期时间", "expire", info.expire.Format("2006-01-02 15:04:05"))
 		}
 	}
 
@@ -1079,14 +1137,7 @@ func (h *SyncSingleExternalSubscriptionHandler) ServeHTTP(w http.ResponseWriter,
 	logger.Info("[Sync API] Single subscription sync triggered by user, subscription ID", "user", username, "param", subID)
 
 	// Get user settings
-	userSettings, err := h.repo.GetUserSettings(r.Context(), username)
-	if err != nil {
-		logger.Info("[Sync API] 获取用户设置失败，使用默认设置", "error", err)
-		userSettings.MatchRule = "node_name"
-		userSettings.SyncScope = "saved_only"
-		userSettings.KeepNodeName = true
-		userSettings.NodeNameFilter = defaultNodeNameFilterPattern
-	}
+	userSettings := loadUserSyncSettings(r.Context(), h.repo, username, "[Sync API]", false)
 
 	// Get the specific subscription
 	externalSubs, err := h.repo.ListExternalSubscriptions(r.Context(), username)
@@ -1134,10 +1185,7 @@ func (h *SyncSingleExternalSubscriptionHandler) ServeHTTP(w http.ResponseWriter,
 	}
 
 	// Update last sync time and node count
-	now := time.Now()
-	updatedSub.LastSyncAt = &now
-	updatedSub.NodeCount = nodeCount
-	if err := h.repo.UpdateExternalSubscription(r.Context(), updatedSub); err != nil {
+	if err := persistExternalSubscriptionSyncResult(r.Context(), h.repo, updatedSub, nodeCount); err != nil {
 		logger.Info("[Sync API] 更新订阅 的同步时间失败", "name", targetSub.Name, "error", err)
 	}
 
@@ -1472,16 +1520,7 @@ func runExternalSubscriptionAutoUpdates(ctx context.Context, repo *storage.Traff
 
 		userSettings, ok := settingsCache[sub.Username]
 		if !ok {
-			userSettings, err = repo.GetUserSettings(runCtx, sub.Username)
-			if err != nil {
-				logger.Info("[外部订阅定时更新] 获取用户设置失败，使用默认设置", "user", sub.Username, "error", err)
-				userSettings = storage.UserSettings{
-					MatchRule:      "node_name",
-					SyncScope:      "saved_only",
-					KeepNodeName:   true,
-					NodeNameFilter: defaultNodeNameFilterPattern,
-				}
-			}
+			userSettings = loadUserSyncSettings(runCtx, repo, sub.Username, "[外部订阅定时更新]", true)
 			settingsCache[sub.Username] = userSettings
 		}
 
@@ -1491,11 +1530,8 @@ func runExternalSubscriptionAutoUpdates(ctx context.Context, repo *storage.Traff
 			continue
 		}
 
-		syncTime := time.Now()
-		updatedSub.LastSyncAt = &syncTime
-		updatedSub.NodeCount = nodeCount
 		// 保留定时更新设置（sync 返回的 sub 已包含）
-		if err := repo.UpdateExternalSubscription(runCtx, updatedSub); err != nil {
+		if err := persistExternalSubscriptionSyncResult(runCtx, repo, updatedSub, nodeCount); err != nil {
 			logger.Info("[外部订阅定时更新] 更新同步时间失败", "user", sub.Username, "name", sub.Name, "error", err)
 			continue
 		}

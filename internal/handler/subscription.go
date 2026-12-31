@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,7 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -690,35 +691,19 @@ func syncReferencedExternalSubscriptions(ctx context.Context, repo *storage.Traf
 		return fmt.Errorf("invalid parameters")
 	}
 
-	userSettings, err := repo.GetUserSettings(ctx, username)
-	if err != nil {
-		userSettings.MatchRule = "node_name"
-		userSettings.SyncScope = "saved_only"
-		userSettings.KeepNodeName = true
-		userSettings.NodeNameFilter = defaultNodeNameFilterPattern
-	}
+	userSettings := loadUserSyncSettings(ctx, repo, username, "", false)
 
-	client := newSSRFSafeHTTPClient(30 * time.Second)
-	totalNodesSynced := 0
-
-	for _, sub := range subsToSync {
-		subSyncStart := time.Now()
-		nodeCount, updatedSub, err := syncSingleExternalSubscription(ctx, client, repo, subscribeDir, username, sub, userSettings)
-		if err != nil {
-			logger.Info("[⏱️ 耗时监测] 同步订阅失败", "name", sub.Name, "url", sub.URL, "error", err, "duration_ms", time.Since(subSyncStart).Milliseconds())
-			continue
-		}
-
-		totalNodesSynced += nodeCount
-		now := time.Now()
-		updatedSub.LastSyncAt = &now
-		updatedSub.NodeCount = nodeCount
-		if err := repo.UpdateExternalSubscription(ctx, updatedSub); err != nil {
+	batchResult := syncExternalSubscriptionBatch(ctx, repo, subscribeDir, username, subsToSync, userSettings, externalSyncBatchOptions{
+		deferNewNodes: false,
+		onSubError: func(_, _ int, sub storage.ExternalSubscription, err error, elapsed time.Duration) {
+			logger.Info("[⏱️ 耗时监测] 同步订阅失败", "name", sub.Name, "url", sub.URL, "error", err, "duration_ms", elapsed.Milliseconds())
+		},
+		onPersistError: func(sub storage.ExternalSubscription, err error) {
 			logger.Info("[Subscription] 更新订阅同步时间失败", "name", sub.Name, "error", err)
-		}
-	}
+		},
+	})
 
-	logger.Info("[Subscription] 同步完成", "total_nodes", totalNodesSynced, "subscription_count", len(subsToSync))
+	logger.Info("[Subscription] 同步完成", "total_nodes", batchResult.totalNodes, "subscription_count", len(subsToSync))
 	return nil
 }
 
@@ -1026,17 +1011,20 @@ func sortNodesByNodeOrder(nodes []storage.Node, nodeOrder []int64) {
 		nodeIDToPosition[nodeID] = pos
 	}
 
-	sort.SliceStable(nodes, func(i, j int) bool {
-		posI, foundI := nodeIDToPosition[nodes[i].ID]
-		posJ, foundJ := nodeIDToPosition[nodes[j].ID]
+	slices.SortStableFunc(nodes, func(a, b storage.Node) int {
+		posA, foundA := nodeIDToPosition[a.ID]
+		posB, foundB := nodeIDToPosition[b.ID]
 
-		if !foundI {
-			return false
+		if !foundA && !foundB {
+			return 0
 		}
-		if !foundJ {
-			return true
+		if !foundA {
+			return 1
 		}
-		return posI < posJ
+		if !foundB {
+			return -1
+		}
+		return cmp.Compare(posA, posB)
 	})
 }
 
@@ -1121,47 +1109,9 @@ func (h *SubscriptionHandler) collectSingboxNodesAndRelayGroups(ctx context.Cont
 		nodeByID[node.ID] = node
 	}
 
-	buildSingboxNode := func(node storage.Node, selectable bool) (singboxNodeInput, bool) {
-		raw := strings.TrimSpace(node.SingboxConfig)
-		if raw == "" {
-			return singboxNodeInput{}, false
-		}
-		var cfg map[string]any
-		if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
-			logger.Info("[模板生成] 解析节点 sing-box 配置失败，跳过", "node", node.NodeName, "error", err)
-			return singboxNodeInput{}, false
-		}
-		typ, _ := cfg["type"].(string)
-		if strings.TrimSpace(typ) == "" {
-			logger.Warn("[模板生成] 节点配置缺少 type,本次不下发", "node_id", node.ID, "node", node.NodeName)
-			return singboxNodeInput{}, false
-		}
-		cfg["tag"] = node.NodeName
-		delete(cfg, "name")
-		if node.ChainProxyNodeID != nil {
-			if targetName, ok := nodeIDToName[*node.ChainProxyNodeID]; ok {
-				cfg["detour"] = targetName
-			}
-		}
-		if len(node.RelayGroupNodeIDs) > 0 && node.RelayGroupName != "" {
-			cfg["detour"] = node.RelayGroupName
-		}
-
-		kind := singbox.NormalizeResourceKind(node.ResourceKind, typ)
-		marshaled, err := json.Marshal(cfg)
-		if err != nil {
-			return singboxNodeInput{}, false
-		}
-		if _, err := singbox.ValidateNodeJSON(string(marshaled), kind); err != nil {
-			logger.Warn("[模板生成] 节点 sing-box 配置校验失败,本次不下发", "node_id", node.ID, "node", node.NodeName, "error", err)
-			return singboxNodeInput{}, false
-		}
-		return singboxNodeInput{
-			Tag:          node.NodeName,
-			ResourceKind: kind,
-			Data:         cfg,
-			Selectable:   selectable,
-		}, true
+	nodeBuildOpts := singboxNodeBuildOptions{
+		selectable: true,
+		logErrors:  true,
 	}
 
 	var primaryNodes []singboxNodeInput
@@ -1180,7 +1130,7 @@ func (h *SubscriptionHandler) collectSingboxNodesAndRelayGroups(ctx context.Cont
 			logger.Warn("[DEDUP] 移除重复节点", "user", username, "node", node.NodeName)
 			continue
 		}
-		item, ok := buildSingboxNode(node, true)
+		item, ok := buildSingboxNodeInput(node, nodeIDToName, nodeBuildOpts)
 		if !ok {
 			continue
 		}
@@ -1188,50 +1138,26 @@ func (h *SubscriptionHandler) collectSingboxNodesAndRelayGroups(ctx context.Cont
 		seenTags[node.NodeName] = true
 	}
 
-	relayGroupMap := make(map[string]map[string]any)
 	var extraNodes []singboxNodeInput
-	for _, node := range nodes {
-		if !node.Enabled || len(node.RelayGroupNodeIDs) == 0 || node.RelayGroupName == "" {
-			continue
-		}
-		if hasNodeFilter && !selectedNodeIDsMap[node.ID] {
-			continue
-		}
-		if hasTagFilter && !node.HasAnyTag(selectedTagsMap) {
-			continue
-		}
-		if _, exists := relayGroupMap[node.RelayGroupName]; exists {
-			continue
-		}
-		var groupProxies []string
-		for _, rid := range node.RelayGroupNodeIDs {
-			member, ok := nodeByID[rid]
-			if !ok || !member.Enabled {
-				continue
+	relayGroups := collectSingboxRelayGroups(nodes, nodeByID, collectSingboxRelayGroupsOptions{
+		include: func(node storage.Node) bool {
+			if hasNodeFilter && !selectedNodeIDsMap[node.ID] {
+				return false
 			}
-			groupProxies = append(groupProxies, member.NodeName)
+			if hasTagFilter && !node.HasAnyTag(selectedTagsMap) {
+				return false
+			}
+			return true
+		},
+		onMember: func(member storage.Node) {
 			if !seenTags[member.NodeName] {
-				if item, ok := buildSingboxNode(member, true); ok {
+				if item, ok := buildSingboxNodeInput(member, nodeIDToName, nodeBuildOpts); ok {
 					extraNodes = append(extraNodes, item)
 					seenTags[member.NodeName] = true
 				}
 			}
-		}
-		if len(groupProxies) > 0 {
-			relayGroupMap[node.RelayGroupName] = map[string]any{
-				"name":      node.RelayGroupName,
-				"type":      "urltest",
-				"proxies":   groupProxies,
-				"url":       "https://www.gstatic.com/generate_204",
-				"interval":  300,
-				"tolerance": 50,
-			}
-		}
-	}
-	var relayGroups []map[string]any
-	for _, rg := range relayGroupMap {
-		relayGroups = append(relayGroups, rg)
-	}
+		},
+	})
 
 	allMaps := make([]map[string]any, 0, len(primaryNodes)+len(extraNodes))
 	for _, item := range primaryNodes {

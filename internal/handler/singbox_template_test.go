@@ -630,7 +630,7 @@ func TestRuleTemplatesHandler_PreviewEndpoint(t *testing.T) {
 	}
 
 	// 4. Cap previewed nodes when workspace exceeds maxTemplatePreviewNodes
-	for i := 0; i < maxTemplatePreviewNodes+5; i++ {
+	for i := range maxTemplatePreviewNodes + 5 {
 		name := fmt.Sprintf("Extra-%03d", i)
 		node := storage.Node{
 			Username:      adminUser,

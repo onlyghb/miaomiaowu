@@ -99,6 +99,22 @@ func TestApplyRetentionWorksWithIDBearingObjects(t *testing.T) {
 	}
 }
 
+// 修改时间相同时按文件名升序排列,先删字典序较小的旧备份。
+func TestApplyRetentionTieBreaksByName(t *testing.T) {
+	f := &fakeDest{objects: []Object{
+		obj("miaomiaowu-backup-20260101-000003.zip", 1),
+		obj("miaomiaowu-backup-20260101-000001.zip", 1),
+		obj("miaomiaowu-backup-20260101-000002.zip", 1),
+	}}
+	deleted, err := applyRetentionOn(t, f, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(deleted) != 2 || deleted[0] != "miaomiaowu-backup-20260101-000001.zip" || deleted[1] != "miaomiaowu-backup-20260101-000002.zip" {
+		t.Fatalf("同时间应按文件名升序删最旧两份,实际删了 %v", deleted)
+	}
+}
+
 func TestIsManagedBackup(t *testing.T) {
 	yes := []string{
 		"miaomiaowu-backup-20260101-000000.zip",

@@ -1,11 +1,12 @@
 package handler
 
 import (
+	"cmp"
 	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 
 	"miaomiaowu/internal/logger"
@@ -91,11 +92,14 @@ func collectLogFiles() ([]logFileInfo, int64, error) {
 		})
 	}
 	// 活跃文件置顶,其余按修改时间倒序 —— 最需要关注的永远在第一行。
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Active != out[j].Active {
-			return out[i].Active
+	slices.SortFunc(out, func(a, b logFileInfo) int {
+		if a.Active != b.Active {
+			if a.Active {
+				return -1
+			}
+			return 1
 		}
-		return out[i].Modified > out[j].Modified
+		return cmp.Compare(b.Modified, a.Modified)
 	})
 	return out, total, nil
 }
