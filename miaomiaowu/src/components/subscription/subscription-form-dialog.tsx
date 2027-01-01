@@ -100,10 +100,25 @@ function toDateTimeLocalValue(iso?: string | null): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
+export type SubscriptionCreatePrefill = {
+  template?: string
+  tags?: string[]
+  nodeIds?: number[]
+}
+
 function getInitialSelectionMode(
-  editingFile: AdminSubscribeFile | null
+  editingFile: AdminSubscribeFile | null,
+  initialPrefill?: SubscriptionCreatePrefill | null
 ): NodeSelectionMode {
-  if (!editingFile) return 'all'
+  if (!editingFile) {
+    if (initialPrefill?.nodeIds && initialPrefill.nodeIds.length > 0) {
+      return 'nodes'
+    }
+    if (initialPrefill?.tags && initialPrefill.tags.length > 0) {
+      return 'tags'
+    }
+    return 'all'
+  }
   if (editingFile.all_nodes) return 'all'
   if (editingFile.selected_node_ids.length > 0) return 'nodes'
   if (editingFile.selected_tags.length > 0) return 'tags'
@@ -114,16 +129,25 @@ type SubscriptionFormDialogProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
   editingFile: AdminSubscribeFile | null
+  initialPrefill?: SubscriptionCreatePrefill | null
 }
 
 export function SubscriptionFormDialog({
   open,
   onOpenChange,
   editingFile,
+  initialPrefill,
 }: SubscriptionFormDialogProps) {
+  const prefillKey = initialPrefill
+    ? [
+        initialPrefill.template ?? '',
+        (initialPrefill.tags ?? []).join(','),
+        (initialPrefill.nodeIds ?? []).join(','),
+      ].join('|')
+    : ''
   const formKey = editingFile
     ? `edit-${editingFile.id}-${editingFile.updated_at}`
-    : 'create'
+    : `create-${prefillKey}`
 
   const {
     confirmDiscardOpen,
@@ -147,6 +171,7 @@ export function SubscriptionFormDialog({
             <SubscriptionFormInner
               key={formKey}
               editingFile={editingFile}
+              initialPrefill={initialPrefill}
               onGuardStateChange={setGuardState}
               onRequestClose={requestClose}
               onForceClose={forceClose}
@@ -167,12 +192,14 @@ export function SubscriptionFormDialog({
 
 function SubscriptionFormInner({
   editingFile,
+  initialPrefill,
   onGuardStateChange,
   onRequestClose,
   onForceClose,
   onGuardedLinkClick,
 }: {
   editingFile: AdminSubscribeFile | null
+  initialPrefill?: SubscriptionCreatePrefill | null
   onGuardStateChange: (state: DialogCloseGuardState) => void
   onRequestClose: () => void
   onForceClose: () => void
@@ -184,14 +211,18 @@ function SubscriptionFormInner({
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const isEdit = Boolean(editingFile)
-  const initialMode = getInitialSelectionMode(editingFile)
+  const initialMode = getInitialSelectionMode(editingFile, initialPrefill)
   const initialName = editingFile?.name ?? ''
   const initialDescription = editingFile?.description ?? ''
   const initialFilename = editingFile?.filename ?? ''
-  const initialSelectedTags = editingFile?.selected_tags ?? []
-  const initialSelectedNodeIds = editingFile?.selected_node_ids ?? []
+  const initialSelectedTags =
+    editingFile?.selected_tags ?? initialPrefill?.tags ?? []
+  const initialSelectedNodeIds =
+    editingFile?.selected_node_ids ?? initialPrefill?.nodeIds ?? []
   const initialTemplateFilename =
-    editingFile?.template_filename || NO_TEMPLATE_VALUE
+    editingFile?.template_filename ||
+    (!editingFile && initialPrefill?.template ? initialPrefill.template : '') ||
+    NO_TEMPLATE_VALUE
   const initialExpireAtLocal = toDateTimeLocalValue(editingFile?.expire_at)
   const initialTrafficLimit =
     editingFile?.traffic_limit != null && editingFile.traffic_limit > 0
@@ -341,8 +372,23 @@ function SubscriptionFormInner({
       const trimmedDescription = description.trim()
       const trimmedFilename = filename.trim()
       const trimmedShortCode = customShortCode.trim()
+      const knownNodeIds = new Set(nodes.map((node) => node.id))
+      const knownTags = new Set(availableTags.map((item) => item.tag))
+      const sanitizedSelectedNodeIds =
+        nodes.length > 0
+          ? selectedNodeIds.filter((id) => knownNodeIds.has(id))
+          : selectedNodeIds
+      const sanitizedSelectedTags =
+        availableTags.length > 0
+          ? selectedTags.filter((tag) => knownTags.has(tag))
+          : selectedTags
       const resolvedTemplate =
-        templateFilename === NO_TEMPLATE_VALUE ? '' : templateFilename
+        templateFilename === NO_TEMPLATE_VALUE ||
+        (!isEdit &&
+          !isTemplatesPending &&
+          !templates.includes(templateFilename))
+          ? ''
+          : templateFilename
 
       let expireAtISO = ''
       if (expireAtLocal.trim()) {
@@ -404,8 +450,9 @@ function SubscriptionFormInner({
         description: trimmedDescription,
         filename: trimmedFilename,
         all_nodes: selectionMode === 'all',
-        selected_tags: selectionMode === 'tags' ? selectedTags : [],
-        selected_node_ids: selectionMode === 'nodes' ? selectedNodeIds : [],
+        selected_tags: selectionMode === 'tags' ? sanitizedSelectedTags : [],
+        selected_node_ids:
+          selectionMode === 'nodes' ? sanitizedSelectedNodeIds : [],
         template_filename: resolvedTemplate,
       }
       if (expireAtISO) {
