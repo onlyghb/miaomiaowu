@@ -314,7 +314,7 @@ func (r *TrafficRepository) DeleteNode(ctx context.Context, id int64, username s
 	var rawURL string
 	err := r.db.QueryRowContext(ctx, `SELECT raw_url FROM nodes WHERE id = ? AND username = ?`, id, username).Scan(&rawURL)
 	if err != nil {
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNodeNotFound
 		}
 		return fmt.Errorf("get node raw_url: %w", err)
@@ -363,39 +363,49 @@ func (r *TrafficRepository) DeleteNode(ctx context.Context, id int64, username s
 // 若移除后某节点的中转组成员为空，则直接清除其整个中转组配置（relay_group_name + relay_group_node_ids），
 // 使该节点在生成订阅时回退为普通节点，避免悬空的中转组引用。
 func (r *TrafficRepository) pruneRelayGroupMember(ctx context.Context, deletedID int64, username string) {
-	rows, err := r.db.QueryContext(ctx, `SELECT id, relay_group_node_ids FROM nodes WHERE username = ? AND relay_group_node_ids != '' AND relay_group_node_ids != '[]'`, username)
-	if err != nil {
-		return
-	}
 	type pending struct {
 		id  int64
 		ids []int64
 	}
-	var updates []pending
-	for rows.Next() {
-		var nid int64
-		var idsJSON string
-		if err := rows.Scan(&nid, &idsJSON); err != nil {
-			continue
+	updates, err := func() ([]pending, error) {
+		rows, err := r.db.QueryContext(ctx, `SELECT id, relay_group_node_ids FROM nodes WHERE username = ? AND relay_group_node_ids != '' AND relay_group_node_ids != '[]'`, username)
+		if err != nil {
+			return nil, err
 		}
-		var ids []int64
-		if err := json.Unmarshal([]byte(idsJSON), &ids); err != nil {
-			continue
-		}
-		var filtered []int64
-		removed := false
-		for _, x := range ids {
-			if x == deletedID {
-				removed = true
+		defer rows.Close()
+
+		var out []pending
+		for rows.Next() {
+			var nid int64
+			var idsJSON string
+			if err := rows.Scan(&nid, &idsJSON); err != nil {
 				continue
 			}
-			filtered = append(filtered, x)
+			var ids []int64
+			if err := json.Unmarshal([]byte(idsJSON), &ids); err != nil {
+				continue
+			}
+			var filtered []int64
+			removed := false
+			for _, x := range ids {
+				if x == deletedID {
+					removed = true
+					continue
+				}
+				filtered = append(filtered, x)
+			}
+			if removed {
+				out = append(out, pending{id: nid, ids: filtered})
+			}
 		}
-		if removed {
-			updates = append(updates, pending{id: nid, ids: filtered})
+		if err := rows.Err(); err != nil {
+			return nil, err
 		}
+		return out, nil
+	}()
+	if err != nil {
+		return
 	}
-	rows.Close()
 
 	for _, u := range updates {
 		if len(u.ids) == 0 {
@@ -469,24 +479,29 @@ func (r *TrafficRepository) BatchCreateNodes(ctx context.Context, nodes []Node) 
 		if username == "" || takenByUser[username] != nil {
 			continue
 		}
-		taken := make(map[string]bool)
-		rows, queryErr := tx.QueryContext(ctx, `SELECT node_name FROM nodes WHERE username = ?`, username)
-		if queryErr != nil {
-			return nil, fmt.Errorf("list existing node names: %w", queryErr)
-		}
-		for rows.Next() {
-			var name string
-			if scanErr := rows.Scan(&name); scanErr != nil {
-				rows.Close()
-				return nil, fmt.Errorf("scan existing node name: %w", scanErr)
+		taken, queryErr := func() (map[string]bool, error) {
+			rows, err := tx.QueryContext(ctx, `SELECT node_name FROM nodes WHERE username = ?`, username)
+			if err != nil {
+				return nil, fmt.Errorf("list existing node names: %w", err)
 			}
-			taken[name] = true
+			defer rows.Close()
+
+			names := make(map[string]bool)
+			for rows.Next() {
+				var name string
+				if scanErr := rows.Scan(&name); scanErr != nil {
+					return nil, fmt.Errorf("scan existing node name: %w", scanErr)
+				}
+				names[name] = true
+			}
+			if rowsErr := rows.Err(); rowsErr != nil {
+				return nil, fmt.Errorf("list existing node names: %w", rowsErr)
+			}
+			return names, nil
+		}()
+		if queryErr != nil {
+			return nil, queryErr
 		}
-		if rowsErr := rows.Err(); rowsErr != nil {
-			rows.Close()
-			return nil, fmt.Errorf("list existing node names: %w", rowsErr)
-		}
-		rows.Close()
 		takenByUser[username] = taken
 	}
 

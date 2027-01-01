@@ -15,6 +15,9 @@
 !/scripts
 /scripts/*
 !/scripts/inject-site-config.js
+!/public
+/public/*
+!/public/sw.js
 
 # Ignore auto generated routeTree.gen.ts
 /src/routeTree.gen.ts

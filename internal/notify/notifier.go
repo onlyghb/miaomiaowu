@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+
+	"miaomiaowu/internal/brand"
 )
 
 // Notifier manages sending notifications based on configuration.
@@ -257,7 +259,7 @@ func (n *Notifier) Send(ctx context.Context, event Event) error {
 }
 
 const testTitle = "测试通知"
-const testBody = "喵喵喵喵屋通知配置成功 ✓"
+const testBody = brand.Name + " 通知配置成功 ✓"
 
 // SendTest sends a test message regardless of event type toggles.
 func (n *Notifier) SendTest(ctx context.Context) error {

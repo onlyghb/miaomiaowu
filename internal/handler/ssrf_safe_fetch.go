@@ -181,6 +181,7 @@ func newSSRFSafeHTTPClientTLS(timeout time.Duration, insecureSkipVerify bool) *h
 		ResponseHeaderTimeout: 20 * time.Second,
 	}
 	if insecureSkipVerify {
+		// #nosec G402 -- caller explicitly opts in to skip TLS verification for subscription fetches while SSRF dial protection remains active
 		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
 	}
 	return &http.Client{

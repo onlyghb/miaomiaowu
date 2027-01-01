@@ -15,18 +15,10 @@ const (
 	SubscribeTypeUpload = "upload"
 )
 
-func subscribeFileSelectColumnsWithAlias(alias string) string {
-	prefix := ""
-	if alias != "" {
-		prefix = alias + "."
-	}
-	return fmt.Sprintf(
-		`%sid, %sname, COALESCE(%sdescription, ''), COALESCE(%surl, ''), %stype, %sfilename, COALESCE(%sfile_short_code, ''), COALESCE(%scustom_short_code, ''), COALESCE(%stemplate_filename, ''), COALESCE(%sselected_tags, '[]'), COALESCE(%sselected_node_ids, '[]'), %sexpire_at, COALESCE(%sraw_output, 0), COALESCE(%ssort_order, 0), %screated_at, %supdated_at, %straffic_limit, COALESCE(%sall_nodes, 0)`,
-		prefix, prefix, prefix, prefix, prefix, prefix, prefix, prefix, prefix, prefix, prefix, prefix, prefix, prefix, prefix, prefix, prefix, prefix,
-	)
-}
-
-var subscribeFileSelectColumns = subscribeFileSelectColumnsWithAlias("")
+const (
+	subscribeFileSelectColumns  = `id, name, COALESCE(description, ''), COALESCE(url, ''), type, filename, COALESCE(file_short_code, ''), COALESCE(custom_short_code, ''), COALESCE(template_filename, ''), COALESCE(selected_tags, '[]'), COALESCE(selected_node_ids, '[]'), expire_at, COALESCE(raw_output, 0), COALESCE(sort_order, 0), created_at, updated_at, traffic_limit, COALESCE(all_nodes, 0)`
+	subscribeFileSelectColumnsS = `s.id, s.name, COALESCE(s.description, ''), COALESCE(s.url, ''), s.type, s.filename, COALESCE(s.file_short_code, ''), COALESCE(s.custom_short_code, ''), COALESCE(s.template_filename, ''), COALESCE(s.selected_tags, '[]'), COALESCE(s.selected_node_ids, '[]'), s.expire_at, COALESCE(s.raw_output, 0), COALESCE(s.sort_order, 0), s.created_at, s.updated_at, s.traffic_limit, COALESCE(s.all_nodes, 0)`
+)
 
 func parseSubscribeFileJSONFields(file *SubscribeFile, tagsJSON, nodeIDsJSON string) {
 	if tagsJSON != "" && tagsJSON != "[]" {

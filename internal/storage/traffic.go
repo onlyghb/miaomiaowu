@@ -1600,6 +1600,9 @@ func (r *TrafficRepository) generateMissingFileShortCodes() error {
 		}
 		fileIDs = append(fileIDs, id)
 	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate subscribe files without file short codes: %w", err)
+	}
 
 	// Generate file short code for each file
 	for _, id := range fileIDs {
@@ -1640,6 +1643,9 @@ func (r *TrafficRepository) generateMissingUserShortCodes() error {
 			return fmt.Errorf("scan username: %w", err)
 		}
 		usernames = append(usernames, username)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate users without user short codes: %w", err)
 	}
 
 	// Generate user short code for each user
@@ -1686,6 +1692,9 @@ func (r *TrafficRepository) ResetAllSubscriptionShortURLs(ctx context.Context) e
 			return fmt.Errorf("scan file ID: %w", err)
 		}
 		fileIDs = append(fileIDs, id)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate subscribe_files IDs: %w", err)
 	}
 
 	// Reset file short code for each subscribe_file
@@ -2637,8 +2646,8 @@ func (r *TrafficRepository) GetUserSubscriptions(ctx context.Context, username s
 		return nil, errors.New("username is required")
 	}
 
-	stmt := `
-		SELECT ` + subscribeFileSelectColumnsWithAlias("s") + `
+	const stmt = `
+		SELECT ` + subscribeFileSelectColumnsS + `
 		FROM subscribe_files s
 		INNER JOIN user_subscriptions us ON s.id = us.subscription_id
 		WHERE us.username = ?

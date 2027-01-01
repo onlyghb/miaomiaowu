@@ -70,8 +70,11 @@ go mod verify
 # Check Go formatting (must return empty output; auto-format with `gofmt -w .`)
 gofmt -l .
 
-# Run golangci-lint static analysis (uses .golangci.yml with all five sing-box build tags)
+# Run golangci-lint static analysis (uses .golangci.yml with all five sing-box build tags;
+# enforces errcheck, govet, ineffassign, staticcheck, unused, rowserrcheck, sqlclosecheck,
+# bodyclose, errorlint, scoped gosec, and nolintlint)
 # Install pinned version if missing: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
+golangci-lint config verify
 golangci-lint run ./...
 
 # Run static analysis, tests, and build (with required sing-box 1.14 build tags)

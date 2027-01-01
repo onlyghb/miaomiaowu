@@ -73,7 +73,7 @@ func (h *SystemSettingsHandler) UploadPanelWallpaper(w http.ResponseWriter, r *h
 	// 先读头部嗅探类型,再把整个文件读出来 —— 嗅探消费掉的 512 字节用 MultiReader 接回去。
 	head := make([]byte, 512)
 	n, err := io.ReadFull(file, head)
-	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
 		writeBadRequest(w, "读取文件失败")
 		return
 	}

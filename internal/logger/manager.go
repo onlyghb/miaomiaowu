@@ -1,6 +1,7 @@
 package logger
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -41,7 +42,7 @@ func (m *LogManager) CreateLogFile() (string, error) {
 func (m *LogManager) CleanupOldLogs() error {
 	entries, err := os.ReadDir(m.BaseDir)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, os.ErrNotExist) {
 			return nil // 目录不存在，无需清理
 		}
 		return fmt.Errorf("读取日志目录失败: %w", err)
