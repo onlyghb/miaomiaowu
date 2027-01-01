@@ -452,7 +452,7 @@ func (h *subscribeFilesHandler) handleImport(w http.ResponseWriter, r *http.Requ
 	}
 
 	// 保存文件到subscribes目录
-	subscribesDir := "subscribes"
+	subscribesDir := storage.SubscribesDir()
 	if err := os.MkdirAll(subscribesDir, 0755); err != nil {
 		writeError(w, http.StatusInternalServerError, errors.New("创建订阅目录失败"))
 		return
@@ -536,7 +536,7 @@ func (h *subscribeFilesHandler) handleUpload(w http.ResponseWriter, r *http.Requ
 		}
 	}
 
-	subscribesDir := "subscribes"
+	subscribesDir := storage.SubscribesDir()
 	if err := os.MkdirAll(subscribesDir, 0755); err != nil {
 		writeError(w, http.StatusInternalServerError, errors.New("创建订阅目录失败"))
 		return
@@ -797,8 +797,8 @@ func (h *subscribeFilesHandler) handleUpdate(w http.ResponseWriter, r *http.Requ
 
 	// 如果文件名发生变化，重命名物理文件
 	if needRenameFile {
-		oldPath := filepath.Join("subscribes", oldFilename)
-		newPath := filepath.Join("subscribes", req.Filename)
+		oldPath := filepath.Join(storage.SubscribesDir(), oldFilename)
+		newPath := filepath.Join(storage.SubscribesDir(), req.Filename)
 
 		// 检查旧文件是否存在
 		if _, err := os.Stat(oldPath); err == nil {
@@ -865,7 +865,7 @@ func (h *subscribeFilesHandler) handleDelete(w http.ResponseWriter, r *http.Requ
 	}
 
 	// 删除物理文件
-	filePath := filepath.Join("subscribes", file.Filename)
+	filePath := filepath.Join(storage.SubscribesDir(), file.Filename)
 	_ = os.Remove(filePath) // 忽略错误，即使文件不存在也继续
 
 	respondJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
@@ -1072,7 +1072,7 @@ func (h *subscribeFilesHandler) handleCreateFromConfig(w http.ResponseWriter, r 
 	fixedContent := RemoveUnicodeEscapeQuotes(string(reserializedContent))
 
 	// 保存文件到subscribes目录
-	subscribesDir := "subscribes"
+	subscribesDir := storage.SubscribesDir()
 	if err := os.MkdirAll(subscribesDir, 0755); err != nil {
 		writeError(w, http.StatusInternalServerError, errors.New("创建订阅目录失败"))
 		return
@@ -1146,7 +1146,7 @@ func (h *subscribeFilesHandler) handleGetContent(w http.ResponseWriter, r *http.
 			rawFormat = strings.TrimSpace(r.URL.Query().Get("t"))
 		}
 		username := auth.UsernameFromContext(r.Context())
-		subHandler := NewSubscriptionHandlerConcrete(h.repo, "subscribes")
+		subHandler := NewSubscriptionHandlerConcrete(h.repo, storage.SubscribesDir())
 		liveContent, resolvedFormat, contentType, genErr := subHandler.generateDynamicPreview(r.Context(), username, subscribeFile, rawFormat)
 		if genErr != nil {
 			writeError(w, http.StatusInternalServerError, genErr)
@@ -1164,7 +1164,7 @@ func (h *subscribeFilesHandler) handleGetContent(w http.ResponseWriter, r *http.
 	}
 
 	// 读取文件内容
-	filePath := filepath.Join("subscribes", filename)
+	filePath := filepath.Join(storage.SubscribesDir(), filename)
 	content, err := os.ReadFile(filePath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -1266,7 +1266,7 @@ func (h *subscribeFilesHandler) handleUpdateContent(w http.ResponseWriter, r *ht
 	}
 
 	// 保存文件
-	filePath := filepath.Join("subscribes", filename)
+	filePath := filepath.Join(storage.SubscribesDir(), filename)
 	if err := os.WriteFile(filePath, []byte(contentToSave), 0644); err != nil {
 		writeError(w, http.StatusInternalServerError, errors.New("保存文件失败"))
 		return
@@ -1406,7 +1406,7 @@ func (h *subscribeFilesHandler) handleCreateAggregate(w http.ResponseWriter, r *
 
 	// Build initial content (also used as fallback file on disk)
 	var content []byte
-	subHandler := NewSubscriptionHandlerConcrete(h.repo, "subscribes")
+	subHandler := NewSubscriptionHandlerConcrete(h.repo, storage.SubscribesDir())
 	previewFile := storage.SubscribeFile{
 		AllNodes:         req.AllNodes,
 		SelectedTags:     tags,
@@ -1434,7 +1434,7 @@ func (h *subscribeFilesHandler) handleCreateAggregate(w http.ResponseWriter, r *
 		return
 	}
 
-	subscribesDir := "subscribes"
+	subscribesDir := storage.SubscribesDir()
 	if err := os.MkdirAll(subscribesDir, 0755); err != nil {
 		writeError(w, http.StatusInternalServerError, errors.New("创建订阅目录失败"))
 		return
@@ -1493,59 +1493,34 @@ func (h *subscribeFilesHandler) handleCreateAggregate(w http.ResponseWriter, r *
 }
 
 // buildAggregateConfigContent 生成聚合订阅的初始内容。
-// 有 sing-box 模板时走 sing-box 模板处理；无模板时生成包含节点的配置。
+// 有 sing-box 模板时走 sing-box 模板处理；无模板时走统一的 sing-box 动态节点管线。
 func buildAggregateConfigContent(ctx context.Context, repo *storage.TrafficRepository, username string, tags []string, templateFilename string) ([]byte, error) {
+	subHandler := NewSubscriptionHandlerConcrete(repo, storage.SubscribesDir())
 	if isSingboxTemplateFile(templateFilename) {
-		subHandler := NewSubscriptionHandlerConcrete(repo, "subscribes")
 		return subHandler.generateFromTemplate(ctx, username, storage.SubscribeFile{
 			SelectedTags:     tags,
 			TemplateFilename: templateFilename,
 		})
 	}
 
-	nodes, err := repo.ListNodes(ctx, username)
-	if err != nil {
-		return nil, fmt.Errorf("获取节点列表失败: %w", err)
-	}
-
-	selectedTagsMap := make(map[string]bool, len(tags))
-	for _, t := range tags {
-		selectedTagsMap[t] = true
-	}
-
-	var sbNodes []singboxNodeInput
-	for _, node := range nodes {
-		if !node.Enabled {
-			continue
-		}
-		if !node.HasAnyTag(selectedTagsMap) {
-			continue
-		}
-		var cfg map[string]any
-		if err := json.Unmarshal([]byte(node.SingboxConfig), &cfg); err != nil {
-			continue
-		}
-		cfg["tag"] = node.NodeName
-		delete(cfg, "name")
-		typ, _ := cfg["type"].(string)
-		sbNodes = append(sbNodes, singboxNodeInput{
-			Tag:          node.NodeName,
-			ResourceKind: singbox.NormalizeResourceKind(node.ResourceKind, typ),
-			Data:         cfg,
-			Selectable:   true,
-		})
-	}
-	if len(sbNodes) == 0 {
+	if len(tags) == 0 {
 		placeholder := noAvailableNodeProxy()
 		tag, _ := placeholder["tag"].(string)
-		sbNodes = append(sbNodes, singboxNodeInput{
+		out, err := buildSingboxConfigFromNodes([]singboxNodeInput{{
 			Tag:          tag,
 			ResourceKind: singbox.ResourceKindOutbound,
 			Data:         placeholder,
 			Selectable:   true,
-		})
+		}}, nil)
+		if err != nil {
+			return nil, fmt.Errorf("生成 sing-box 配置失败: %w", err)
+		}
+		return out, nil
 	}
-	out, err := buildSingboxConfigFromNodes(sbNodes, nil)
+
+	out, err := subHandler.generateFromDynamicNodes(ctx, username, storage.SubscribeFile{
+		SelectedTags: tags,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("生成 sing-box 配置失败: %w", err)
 	}
@@ -1558,13 +1533,17 @@ func (h *subscribeFilesHandler) regenerateFromTemplate(ctx context.Context, user
 		return errors.New("仅支持 sing-box (.json) 模板")
 	}
 
-	subHandler := NewSubscriptionHandlerConcrete(h.repo, "subscribes")
+	subscribesDir := storage.SubscribesDir()
+	subHandler := NewSubscriptionHandlerConcrete(h.repo, subscribesDir)
 	result, err := subHandler.generateFromTemplate(ctx, username, subscribeFile)
 	if err != nil {
 		return err
 	}
 
-	subscribePath := filepath.Join("subscribes", subscribeFile.Filename)
+	if err := os.MkdirAll(subscribesDir, 0755); err != nil {
+		return fmt.Errorf("创建订阅目录失败: %w", err)
+	}
+	subscribePath := filepath.Join(subscribesDir, subscribeFile.Filename)
 	if err := os.WriteFile(subscribePath, result, 0644); err != nil {
 		return fmt.Errorf("写入订阅文件失败: %w", err)
 	}

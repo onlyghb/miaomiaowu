@@ -129,7 +129,7 @@ func TestSubscribeFilesAdminCRUD(t *testing.T) {
 	}
 
 	// 6. Delete subscription removes both DB record and physical file
-	filePath := filepath.Join("subscribes", updatedResp.File.Filename)
+	filePath := filepath.Join(storage.SubscribesDir(), updatedResp.File.Filename)
 	if _, err := os.Stat(filePath); err != nil {
 		t.Fatalf("expected subscribe file on disk before delete: %v", err)
 	}
@@ -207,7 +207,7 @@ func TestSubscribeFilesFilenameDefaultsAndRenames(t *testing.T) {
 	if resp.File.Filename != "renamed-json.json" {
 		t.Fatalf("expected renamed-json.json, got %q", resp.File.Filename)
 	}
-	if _, err := os.Stat(filepath.Join("subscribes", "renamed-json.json")); err != nil {
+	if _, err := os.Stat(filepath.Join(storage.SubscribesDir(), "renamed-json.json")); err != nil {
 		t.Fatalf("expected renamed-json.json on disk: %v", err)
 	}
 
@@ -265,7 +265,7 @@ func TestSubscribeFilesModeAwarePreviewAndRawEditing(t *testing.T) {
 	if w.Code != http.StatusCreated {
 		t.Fatalf("create dynamic sub failed: %d %s", w.Code, w.Body.String())
 	}
-	diskPath := filepath.Join("subscribes", "dyn-main.json")
+	diskPath := filepath.Join(storage.SubscribesDir(), "dyn-main.json")
 	staleMarker := `{"stale":"snapshot"}`
 	if err := os.WriteFile(diskPath, []byte(staleMarker), 0644); err != nil {
 		t.Fatal(err)
@@ -327,10 +327,10 @@ func TestSubscribeFilesModeAwarePreviewAndRawEditing(t *testing.T) {
 	}
 
 	// 2. Raw-output subscription: non-JSON/YAML text edits succeed and custom extension renames preserve extension
-	if err := os.MkdirAll("subscribes", 0755); err != nil {
+	if err := os.MkdirAll(storage.SubscribesDir(), 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join("subscribes", "custom.conf"), []byte("initial raw text"), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(storage.SubscribesDir(), "custom.conf"), []byte("initial raw text"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	rawCreated, err := repo.CreateSubscribeFile(ctx, storage.SubscribeFile{
@@ -370,7 +370,7 @@ func TestSubscribeFilesModeAwarePreviewAndRawEditing(t *testing.T) {
 	}
 
 	// Runtime subscription delivery serves the updated verbatim bytes
-	subHandler := NewSubscriptionHandlerConcrete(repo, "subscribes")
+	subHandler := NewSubscriptionHandlerConcrete(repo, storage.SubscribesDir())
 	subReq := httptest.NewRequest(http.MethodGet, "/api/singbox/subscribe?filename=custom.conf", nil)
 	subReq = subReq.WithContext(auth.ContextWithUsername(ctx, "admin"))
 	subRec := httptest.NewRecorder()
@@ -394,7 +394,7 @@ func TestSubscribeFilesModeAwarePreviewAndRawEditing(t *testing.T) {
 	if rawUpdated.File.Filename != "v2.conf" {
 		t.Fatalf("expected v2.conf, got %q", rawUpdated.File.Filename)
 	}
-	if _, err := os.Stat(filepath.Join("subscribes", "v2.conf")); err != nil {
+	if _, err := os.Stat(filepath.Join(storage.SubscribesDir(), "v2.conf")); err != nil {
 		t.Fatalf("expected v2.conf on disk: %v", err)
 	}
 
@@ -467,7 +467,7 @@ func TestSubscribeFilesTriStateTrafficLimitAndDeliveryHeader(t *testing.T) {
 	}
 
 	// Delivery emits subscription-userinfo with total=536870912000
-	subHandler := NewSubscriptionHandlerConcrete(repo, "subscribes")
+	subHandler := NewSubscriptionHandlerConcrete(repo, storage.SubscribesDir())
 	subReq := httptest.NewRequest(http.MethodGet, "/api/singbox/subscribe?filename=quota-sub.json", nil)
 	subReq = subReq.WithContext(auth.ContextWithUsername(ctx, "admin"))
 	subRec := httptest.NewRecorder()

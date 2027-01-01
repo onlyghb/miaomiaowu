@@ -1,6 +1,6 @@
 services:
   miaomiaowu:
-    image: ghcr.io/onlyghb/miaomiaowu:latest
+    image: ghcr.io/onlyghb/pandahouse:latest
     container_name: miaomiaowu
     restart: unless-stopped
     user: root

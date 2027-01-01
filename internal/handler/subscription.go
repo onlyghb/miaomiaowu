@@ -98,7 +98,7 @@ func newSubscriptionHandler(repo *storage.TrafficRepository, baseDir, fallback s
 	}
 
 	if baseDir == "" {
-		baseDir = filepath.FromSlash("subscribes")
+		baseDir = storage.SubscribesDir()
 	}
 
 	cleanedBase := filepath.Clean(baseDir)
@@ -1034,7 +1034,7 @@ func (h *SubscriptionHandler) generateFromTemplate(ctx context.Context, username
 		return nil, errors.New("仅支持 sing-box (.json) 模板")
 	}
 
-	templatePath := filepath.Join("rule_templates", subscribeFile.TemplateFilename)
+	templatePath := filepath.Join(storage.RuleTemplatesDir(), subscribeFile.TemplateFilename)
 	templateContent, err := os.ReadFile(templatePath)
 	if err != nil {
 		return nil, fmt.Errorf("读取模板文件失败: %w", err)

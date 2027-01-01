@@ -1,13 +1,13 @@
 #!/bin/bash
 
-# Panda's House - 流量监控管理系统 安装脚本
+# Panda's House - sing-box 代理节点与订阅管理平台 安装脚本
 # 适用于 Debian/Ubuntu Linux 系统
 
 set -e
 
 # 配置
 VERSION="v0.10.1"
-GITHUB_REPO="${GITHUB_REPO:-onlyghb/miaomiaowu}"
+GITHUB_REPO="${GITHUB_REPO:-onlyghb/pandahouse}"
 BINARY_NAME=""  # 将根据架构自动设置
 INSTALL_DIR="/usr/local/bin"
 SERVICE_NAME="mmw"
@@ -207,8 +207,6 @@ SyslogIdentifier=$SERVICE_NAME
 
 # 环境变量
 Environment="PORT=$PORT_INPUT"
-Environment="DATABASE_PATH=$DATA_DIR/traffic.db"
-Environment="LOG_LEVEL=info"
 
 # 安全选项
 NoNewPrivileges=true

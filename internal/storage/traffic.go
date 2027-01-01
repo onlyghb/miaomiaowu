@@ -726,7 +726,7 @@ CREATE INDEX IF NOT EXISTS idx_external_subscriptions_url ON external_subscripti
 	if err := r.ensureTableColumn("external_subscriptions", "expire", "TIMESTAMP"); err != nil {
 		return err
 	}
-	if err := r.ensureTableColumn("external_subscriptions", "user_agent", "TEXT NOT NULL DEFAULT 'clash-meta/2.4.0'"); err != nil {
+	if err := r.ensureTableColumn("external_subscriptions", "user_agent", "TEXT NOT NULL DEFAULT '"+DefaultExternalSubscriptionUserAgent+"'"); err != nil {
 		return err
 	}
 	if err := r.ensureTableColumn("external_subscriptions", "traffic_mode", "TEXT NOT NULL DEFAULT 'both'"); err != nil {
@@ -2801,7 +2801,11 @@ func (r *TrafficRepository) UpsertUserSettings(ctx context.Context, settings Use
 	return nil
 }
 
-const externalSubscriptionSelectColumns = `id, username, name, COALESCE(name_prefix, ''), COALESCE(applied_name_prefix, ''), url, COALESCE(user_agent, 'clash-meta/2.4.0'), node_count, last_sync_at, COALESCE(upload, 0), COALESCE(download, 0), COALESCE(total, 0), expire, COALESCE(traffic_mode, 'both'), COALESCE(auto_update, 0), COALESCE(update_interval_minutes, 0), created_at, updated_at`
+// DefaultExternalSubscriptionUserAgent is the default User-Agent used when
+// storing, probing, and syncing external subscriptions without a custom UA.
+const DefaultExternalSubscriptionUserAgent = "sing-box/1.14.0"
+
+const externalSubscriptionSelectColumns = `id, username, name, COALESCE(name_prefix, ''), COALESCE(applied_name_prefix, ''), url, COALESCE(user_agent, '` + DefaultExternalSubscriptionUserAgent + `'), node_count, last_sync_at, COALESCE(upload, 0), COALESCE(download, 0), COALESCE(total, 0), expire, COALESCE(traffic_mode, 'both'), COALESCE(auto_update, 0), COALESCE(update_interval_minutes, 0), created_at, updated_at`
 
 func scanExternalSubscription(scanner rowScanner) (ExternalSubscription, error) {
 	var sub ExternalSubscription
@@ -2860,7 +2864,7 @@ func prepareExternalSubscriptionWrite(sub ExternalSubscription) (preparedExterna
 
 	sub.UserAgent = strings.TrimSpace(sub.UserAgent)
 	if sub.UserAgent == "" {
-		sub.UserAgent = "clash-meta/2.4.0"
+		sub.UserAgent = DefaultExternalSubscriptionUserAgent
 	}
 
 	sub.TrafficMode = strings.TrimSpace(sub.TrafficMode)

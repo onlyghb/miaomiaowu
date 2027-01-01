@@ -61,7 +61,7 @@ func (a *BackupArchive) Close() error {
 	return err
 }
 
-// BuildBackupArchive 打一份完整备份(data/ + subscribes/),写进临时文件并把读位置倒回开头。
+// BuildBackupArchive 打一份完整备份(data/，包含数据库、subscribes 与 rule_templates),写进临时文件并把读位置倒回开头。
 //
 // 抽成独立函数是为了让「手工下载」和「自动备份」共用同一份产物定义:两边各打各的,
 // 迟早会打出内容不一样的包,而备份最不能有的就是"恢复出来跟你以为的不一样"。
@@ -86,12 +86,27 @@ func BuildBackupArchive(ctx context.Context, repo *storage.TrafficRepository) (*
 		}
 	}()
 
+	dataDir := storage.DataDir()
+	subscribesDir := storage.SubscribesDir()
+	ruleTemplatesDir := storage.RuleTemplatesDir()
+
 	zipWriter := zip.NewWriter(tmp)
-	if err := addDirToZip(zipWriter, "data", "data"); err != nil {
+	if err := addDirToZip(zipWriter, dataDir, "data"); err != nil {
 		return nil, fmt.Errorf("打包 data 失败: %w", err)
 	}
-	if err := addDirToZip(zipWriter, "subscribes", "subscribes"); err != nil {
-		return nil, fmt.Errorf("打包 subscribes 失败: %w", err)
+	if !isSubpathOf(dataDir, subscribesDir) {
+		if _, err := os.Stat(subscribesDir); err == nil {
+			if err := addDirToZip(zipWriter, subscribesDir, "subscribes"); err != nil {
+				return nil, fmt.Errorf("打包 subscribes 失败: %w", err)
+			}
+		}
+	}
+	if !isSubpathOf(dataDir, ruleTemplatesDir) {
+		if _, err := os.Stat(ruleTemplatesDir); err == nil {
+			if err := addDirToZip(zipWriter, ruleTemplatesDir, "rule_templates"); err != nil {
+				return nil, fmt.Errorf("打包 rule_templates 失败: %w", err)
+			}
+		}
 	}
 	if err := zipWriter.Close(); err != nil {
 		return nil, fmt.Errorf("finalize zip: %w", err)
@@ -250,7 +265,7 @@ func addDirToZip(zipWriter *zip.Writer, srcDir, baseInZip string) error {
 		if err != nil {
 			return err
 		}
-		zipPath := filepath.Join(baseInZip, relPath)
+		zipPath := filepath.ToSlash(filepath.Join(baseInZip, relPath))
 
 		// Create file header with proper modification time
 		header, err := zip.FileInfoHeader(info)
@@ -276,6 +291,46 @@ func addDirToZip(zipWriter *zip.Writer, srcDir, baseInZip string) error {
 	})
 }
 
+func isSubpathOf(baseDir, targetDir string) bool {
+	rel, err := filepath.Rel(filepath.Clean(baseDir), filepath.Clean(targetDir))
+	if err != nil {
+		return false
+	}
+	return rel == "." || (!strings.HasPrefix(rel, "..") && !filepath.IsAbs(rel))
+}
+
+func resolveBackupEntryDest(entryName string) (string, bool) {
+	if entryName == "" || strings.Contains(entryName, "\\") || strings.HasPrefix(entryName, "/") {
+		return "", false
+	}
+	for _, seg := range strings.Split(entryName, "/") {
+		if seg == ".." {
+			return "", false
+		}
+	}
+
+	var rootDir, rel string
+	switch {
+	case strings.HasPrefix(entryName, "data/"):
+		rootDir = storage.DataDir()
+		rel = strings.TrimPrefix(entryName, "data/")
+	case strings.HasPrefix(entryName, "subscribes/"):
+		rootDir = storage.SubscribesDir()
+		rel = strings.TrimPrefix(entryName, "subscribes/")
+	case strings.HasPrefix(entryName, "rule_templates/"):
+		rootDir = storage.RuleTemplatesDir()
+		rel = strings.TrimPrefix(entryName, "rule_templates/")
+	default:
+		return "", false
+	}
+
+	destPath := filepath.Join(rootDir, filepath.FromSlash(rel))
+	if !isSubpathOf(rootDir, destPath) {
+		return "", false
+	}
+	return destPath, true
+}
+
 // extractBackup extracts a backup zip file to the appropriate directories
 func extractBackup(zipPath string) error {
 	reader, err := zip.OpenReader(zipPath)
@@ -285,34 +340,24 @@ func extractBackup(zipPath string) error {
 	defer reader.Close()
 
 	// Validate zip contents first
-	hasData := false
-	hasSubscribes := false
+	hasValidRoot := false
 	for _, f := range reader.File {
-		if strings.HasPrefix(f.Name, "data/") {
-			hasData = true
-		}
-		if strings.HasPrefix(f.Name, "subscribes/") {
-			hasSubscribes = true
+		if _, ok := resolveBackupEntryDest(f.Name); ok {
+			hasValidRoot = true
+			break
 		}
 	}
 
-	if !hasData && !hasSubscribes {
-		return errors.New("备份文件格式无效：缺少 data 或 subscribes 目录")
+	if !hasValidRoot {
+		return errors.New("备份文件格式无效：缺少 data、subscribes 或 rule_templates 目录")
 	}
 
 	// Extract files
 	for _, f := range reader.File {
-		// Security check: prevent path traversal
-		if strings.Contains(f.Name, "..") {
+		destPath, ok := resolveBackupEntryDest(f.Name)
+		if !ok {
 			continue
 		}
-
-		// Only extract data/ and subscribes/ directories
-		if !strings.HasPrefix(f.Name, "data/") && !strings.HasPrefix(f.Name, "subscribes/") {
-			continue
-		}
-
-		destPath := f.Name
 
 		if f.FileInfo().IsDir() {
 			if err := os.MkdirAll(destPath, 0755); err != nil {

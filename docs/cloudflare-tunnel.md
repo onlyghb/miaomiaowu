@@ -1,6 +1,6 @@
 # Panda's House — Docker Compose + Cloudflare Tunnel 零端口暴露部署
 
-此配置通过 Cloudflare Tunnel 暴露 **Panda's House**（仓库 `onlyghb/miaomiaowu`，默认拉取 `ghcr.io/onlyghb/miaomiaowu:latest`，支持通过 `MMW_IMAGE` 覆盖镜像），无需在 VPS 上映射任何入站端口。访问路径为：
+此配置通过 Cloudflare Tunnel 暴露 **Panda's House**（仓库 `onlyghb/pandahouse`，默认拉取 `ghcr.io/onlyghb/pandahouse:latest`，支持通过 `MMW_IMAGE` 覆盖镜像），无需在 VPS 上映射任何入站端口。访问路径为：
 
 ```text
 浏览器 / sing-box 客户端 → https://mmw.example.com → Cloudflare Tunnel
@@ -57,7 +57,7 @@ docker compose --env-file .env.cloudflare -f docker-compose.cloudflare.yml logs 
 
 | 宿主机路径 | 容器路径 | 内容 |
 | --- | --- | --- |
-| `./data` | `/app/data` | SQLite 数据库、系统日志、备份密钥及应用数据 |
+| `./data` | `/app/data` | SQLite 数据库（`traffic.db`）、订阅文件（`subscribes/`）、自定义 sing-box 1.14 规则模板（`rule_templates/`）、系统日志、备份密钥及应用数据 |
 
 容器重建会保留该目录。若从默认 Compose 配置迁移，先停止旧服务并备份，再直接复用原来的 `./data` 目录即可。两份配置默认使用不同的 Compose 项目名，启动新配置不会自动停止旧配置。
 
@@ -82,14 +82,14 @@ docker compose --env-file .env.cloudflare -f docker-compose.cloudflare.yml start
 
 ## 4. 覆盖默认镜像（`MMW_IMAGE`，可选）
 
-仓库 `.github/workflows/docker-ghcr.yml` 会为 `onlyghb/miaomiaowu` 自动发布多架构镜像（`linux/amd64`、`linux/arm64`），支持 `:latest`、`:main` 与 `sha-<commit>` 标签。
+仓库 `.github/workflows/docker-ghcr.yml` 会为 `onlyghb/pandahouse` 自动发布多架构镜像（`linux/amd64`、`linux/arm64`），支持 `:latest`、`:main` 与 `sha-<commit>` 标签。
 
 如需固定版本标签或使用你自己的 GHCR 镜像，可在 `.env.cloudflare` 中设置 `MMW_IMAGE`（用户名和仓库名需小写）：
 
 ```dotenv
-MMW_IMAGE=ghcr.io/onlyghb/miaomiaowu:main
+MMW_IMAGE=ghcr.io/onlyghb/pandahouse:main
 # 或固定到具体提交：
-# MMW_IMAGE=ghcr.io/onlyghb/miaomiaowu:sha-xxxxxxx
+# MMW_IMAGE=ghcr.io/onlyghb/pandahouse:sha-xxxxxxx
 ```
 
 然后拉取并重启：

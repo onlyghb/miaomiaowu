@@ -4,7 +4,7 @@
 set -e
 
 VERSION="v0.10.1"
-GITHUB_REPO="${GITHUB_REPO:-onlyghb/miaomiaowu}"
+GITHUB_REPO="${GITHUB_REPO:-onlyghb/pandahouse}"
 VERSION_FILE=".version"
 PORT_FILE=".port"
 

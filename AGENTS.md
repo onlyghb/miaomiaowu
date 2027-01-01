@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Local development, git hooks, and CI verification guide for **Panda's House** (`onlyghb/miaomiaowu`).
+Local development, git hooks, and CI verification guide for **Panda's House** (`onlyghb/pandahouse`).
 
 ## Required Toolchain
 

@@ -74,10 +74,10 @@ func TestMultiClientDeliveryFromDynamicSingboxNodes(t *testing.T) {
 	})
 
 	// Bind a sing-box template to verify sing-box uses the template while other clients still dynamically convert all nodes.
-	if err := os.MkdirAll("rule_templates", 0o755); err != nil {
+	if err := os.MkdirAll(storage.RuleTemplatesDir(), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile("rule_templates/custom.json", []byte(sbTestTemplate), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(storage.RuleTemplatesDir(), "custom.json"), []byte(sbTestTemplate), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -95,7 +95,7 @@ func TestMultiClientDeliveryFromDynamicSingboxNodes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	shortLink := NewShortLinkHandler(repo, NewSubscriptionHandlerConcrete(repo, "subscribes"))
+	shortLink := NewShortLinkHandler(repo, NewSubscriptionHandlerConcrete(repo, storage.SubscribesDir()))
 	fetch := func(query, ua string) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodGet, "/"+sf.FileShortCode+userCode+query, nil)

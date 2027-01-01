@@ -29,7 +29,7 @@ ARG TARGETARCH
 ARG APP_VERSION=""
 ARG APP_COMMIT=""
 ARG APP_BUILD_TIME=""
-ARG APP_UPDATE_REPO="onlyghb/miaomiaowu"
+ARG APP_UPDATE_REPO="onlyghb/pandahouse"
 ARG APP_UPDATE_CHANNEL=""
 
 WORKDIR /app
@@ -59,7 +59,7 @@ RUN --mount=type=cache,id=go-mod,target=/go/pkg/mod \
     set -e; \
     COMMIT="${APP_COMMIT:-$(git rev-parse HEAD 2>/dev/null || true)}"; \
     BUILD_TIME="${APP_BUILD_TIME:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"; \
-    UPDATE_REPO="${APP_UPDATE_REPO:-onlyghb/miaomiaowu}"; \
+    UPDATE_REPO="${APP_UPDATE_REPO:-onlyghb/pandahouse}"; \
     LDFLAGS="-s -w -X miaomiaowu/internal/version.BuildTime=${BUILD_TIME} -X miaomiaowu/internal/version.UpdateRepo=${UPDATE_REPO}"; \
     if [ -n "${APP_VERSION}" ]; then LDFLAGS="${LDFLAGS} -X miaomiaowu/internal/version.Version=${APP_VERSION}"; fi; \
     if [ -n "${COMMIT}" ]; then LDFLAGS="${LDFLAGS} -X miaomiaowu/internal/version.Commit=${COMMIT}"; fi; \
@@ -91,18 +91,15 @@ RUN groupadd -g 1000 appuser && \
 # Copy binary from builder
 COPY --from=backend-builder /app/server /app/server
 
-# Copy rule templates directory
-COPY --from=backend-builder /app/rule_templates /app/rule_templates
-
 # Copy entrypoint script
 COPY docker-entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 
 # Set proper ownership for app files
-RUN chown -R appuser:appuser /app/server /app/rule_templates
+RUN chown -R appuser:appuser /app/server
 
 # Volume for persistent data
-VOLUME ["/app/data", "/app/subscribes"]
+VOLUME ["/app/data"]
 
 # Expose port
 EXPOSE 8080

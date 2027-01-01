@@ -113,7 +113,7 @@ func applyNodeNameFilterToClashProxies(proxies []map[string]any, filterRegex *re
 	return filteredProxies, filteredCount
 }
 
-const defaultSingboxFetchUserAgent = "sing-box/1.14.0"
+const defaultSingboxFetchUserAgent = storage.DefaultExternalSubscriptionUserAgent
 
 func parseFetchedSubscriptionContent(body []byte) ([]map[string]any, string, error) {
 	proxies, kind, decoded, err := proxyparser.Preprocess(body)

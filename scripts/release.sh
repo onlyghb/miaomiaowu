@@ -20,7 +20,7 @@ resolve_github_repo() {
     echo "${BASH_REMATCH[1]}"
     return
   fi
-  echo "onlyghb/miaomiaowu"
+  echo "onlyghb/pandahouse"
 }
 
 GITHUB_REPO="$(resolve_github_repo)"
