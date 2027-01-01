@@ -14,7 +14,6 @@ import {
   ChevronDown,
   ExternalLink,
   Loader2,
-  RefreshCw,
   Search,
   X,
 } from 'lucide-react'
@@ -49,6 +48,7 @@ import {
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
+import { QueryErrorAlert } from '@/components/query-error-alert'
 import {
   type SubscriptionFormField,
   type SubscriptionFormFieldErrors,
@@ -745,28 +745,12 @@ function SubscriptionFormInner({
                     正在加载标签...
                   </p>
                 ) : isNodesError ? (
-                  <Alert variant='destructive' className='py-2.5'>
-                    <AlertCircle />
-                    <AlertDescription className='flex flex-wrap items-center justify-between gap-2 text-xs'>
-                      <span>无法加载节点标签，请重试后再保存。</span>
-                      <Button
-                        type='button'
-                        size='sm'
-                        variant='outline'
-                        className='h-7 px-2 text-xs'
-                        disabled={isNodesFetching}
-                        onClick={() => void refetchNodes()}
-                      >
-                        <RefreshCw
-                          className={cn(
-                            'mr-1.5 size-3.5',
-                            isNodesFetching && 'animate-spin'
-                          )}
-                        />
-                        重试
-                      </Button>
-                    </AlertDescription>
-                  </Alert>
+                  <QueryErrorAlert
+                    compact
+                    description='无法加载节点标签，请重试后再保存。'
+                    isRetrying={isNodesFetching}
+                    onRetry={() => void refetchNodes()}
+                  />
                 ) : availableTags.length === 0 ? (
                   <div className='flex flex-wrap items-center justify-between gap-2 py-2 text-xs'>
                     <p className='text-muted-foreground'>
@@ -869,28 +853,12 @@ function SubscriptionFormInner({
                     正在加载节点列表...
                   </p>
                 ) : isNodesError ? (
-                  <Alert variant='destructive' className='py-2.5'>
-                    <AlertCircle />
-                    <AlertDescription className='flex flex-wrap items-center justify-between gap-2 text-xs'>
-                      <span>无法加载节点列表，请重试后再保存。</span>
-                      <Button
-                        type='button'
-                        size='sm'
-                        variant='outline'
-                        className='h-7 px-2 text-xs'
-                        disabled={isNodesFetching}
-                        onClick={() => void refetchNodes()}
-                      >
-                        <RefreshCw
-                          className={cn(
-                            'mr-1.5 size-3.5',
-                            isNodesFetching && 'animate-spin'
-                          )}
-                        />
-                        重试
-                      </Button>
-                    </AlertDescription>
-                  </Alert>
+                  <QueryErrorAlert
+                    compact
+                    description='无法加载节点列表，请重试后再保存。'
+                    isRetrying={isNodesFetching}
+                    onRetry={() => void refetchNodes()}
+                  />
                 ) : filteredNodes.length === 0 ? (
                   <div className='flex flex-col items-center justify-center gap-2 py-3 text-center text-xs'>
                     <p className='text-muted-foreground'>
@@ -997,28 +965,12 @@ function SubscriptionFormInner({
               </Link>
             </div>
             {isTemplatesError ? (
-              <Alert variant='destructive' className='py-2.5'>
-                <AlertCircle />
-                <AlertDescription className='flex flex-wrap items-center justify-between gap-2 text-xs'>
-                  <span>无法加载 sing-box 模板列表，请重试后再保存。</span>
-                  <Button
-                    type='button'
-                    size='sm'
-                    variant='outline'
-                    className='h-7 px-2 text-xs'
-                    disabled={isTemplatesFetching}
-                    onClick={() => void refetchTemplates()}
-                  >
-                    <RefreshCw
-                      className={cn(
-                        'mr-1.5 size-3.5',
-                        isTemplatesFetching && 'animate-spin'
-                      )}
-                    />
-                    重试
-                  </Button>
-                </AlertDescription>
-              </Alert>
+              <QueryErrorAlert
+                compact
+                description='无法加载 sing-box 模板列表，请重试后再保存。'
+                isRetrying={isTemplatesFetching}
+                onRetry={() => void refetchTemplates()}
+              />
             ) : null}
             <Select
               value={templateFilename}

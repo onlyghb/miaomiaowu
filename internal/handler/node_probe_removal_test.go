@@ -55,7 +55,7 @@ func TestReconcileRemoval(t *testing.T) {
 
 	// 阈值 30 分钟:刚掉线不到 30 分钟 → 不摘。先放回再验证。
 	store.MarkRemoved(9, "N", false)
-	st, _ = store.Snapshot(9)
+	st, _ = nodeProbeSnapshot(store, 9)
 	s.reconcileRemoval(target, st, nodeProbeRemoveConfig{Enabled: true, Minutes: 30})
 	if len(store.RemovedNodes()) != 0 {
 		t.Fatal("掉线未满阈值不该被摘掉")
@@ -66,7 +66,7 @@ func TestReconcileRemoval(t *testing.T) {
 		store.data[9].Samples[i].At = time.Now().Add(-31 * time.Minute).Unix()
 	}
 	store.mu.Unlock()
-	st, _ = store.Snapshot(9)
+	st, _ = nodeProbeSnapshot(store, 9)
 	s.reconcileRemoval(target, st, nodeProbeRemoveConfig{Enabled: true, Minutes: 30})
 	if len(store.RemovedNodes()) != 1 {
 		t.Fatal("掉线满阈值应被摘掉")
@@ -83,7 +83,7 @@ func TestReconcileRemoval(t *testing.T) {
 	store.Record(9, 0, false, "master")
 	store.Record(9, 0, false, "master")
 	store.MarkRemoved(9, "N", true)
-	st, _ = store.Snapshot(9)
+	st, _ = nodeProbeSnapshot(store, 9)
 	s.reconcileRemoval(target, st, nodeProbeRemoveConfig{Enabled: false})
 	if len(store.RemovedNodes()) != 0 {
 		t.Fatal("功能关闭后应放回订阅")

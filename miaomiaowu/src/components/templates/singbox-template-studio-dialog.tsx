@@ -10,6 +10,7 @@ import {
 } from 'lucide-react'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
+import { useGuardedDialogClose } from '@/hooks/use-guarded-dialog-close'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -91,7 +92,6 @@ export function SingboxTemplateStudioDialog({
   const [isValidating, setIsValidating] = useState(false)
   const [baselineFilename, setBaselineFilename] = useState(filename)
   const [baselineContent, setBaselineContent] = useState(initialContent)
-  const [showUnsavedDialog, setShowUnsavedDialog] = useState(false)
 
   const validateSeqRef = useRef(0)
   const wasOpenRef = useRef(false)
@@ -100,7 +100,6 @@ export function SingboxTemplateStudioDialog({
   useEffect(() => {
     if (!open) {
       wasOpenRef.current = false
-      setShowUnsavedDialog(false)
       return
     }
     if (!wasOpenRef.current) {
@@ -115,7 +114,6 @@ export function SingboxTemplateStudioDialog({
       setMobilePane('editor')
       setActiveSection('outbounds')
       setValidation(null)
-      setShowUnsavedDialog(false)
     }
   }, [open, initialContent, filename, mode])
 
@@ -204,13 +202,18 @@ export function SingboxTemplateStudioDialog({
 
   const isDirty = rawText !== baselineContent || filename !== baselineFilename
 
-  const handleRequestClose = () => {
-    if (isDirty && !isSaving) {
-      setShowUnsavedDialog(true)
-      return
-    }
-    onOpenChange(false)
-  }
+  const {
+    confirmDiscardOpen,
+    requestClose,
+    handleOpenChange,
+    handleCancelDiscard,
+    handleConfirmDiscard,
+  } = useGuardedDialogClose({
+    open,
+    onOpenChange,
+    isDirty,
+    isPending: isSaving,
+  })
 
   const canSave =
     !isSaving &&
@@ -220,16 +223,7 @@ export function SingboxTemplateStudioDialog({
 
   return (
     <>
-      <Dialog
-        open={open}
-        onOpenChange={(nextOpen) => {
-          if (!nextOpen) {
-            handleRequestClose()
-          } else {
-            onOpenChange(true)
-          }
-        }}
-      >
+      <Dialog open={open} onOpenChange={handleOpenChange}>
         <DialogContent
           showCloseButton={false}
           className='flex h-[min(90vh,760px)] w-[min(96vw,1200px)] max-w-[1200px] flex-col gap-0 overflow-hidden p-0 sm:max-w-[1200px]'
@@ -309,7 +303,7 @@ export function SingboxTemplateStudioDialog({
                   type='button'
                   variant='outline'
                   size='sm'
-                  onClick={handleRequestClose}
+                  onClick={requestClose}
                 >
                   关闭
                 </Button>
@@ -560,12 +554,9 @@ export function SingboxTemplateStudioDialog({
       </Dialog>
 
       <UnsavedChangesAlertDialog
-        open={showUnsavedDialog}
-        onCancel={() => setShowUnsavedDialog(false)}
-        onDiscard={() => {
-          setShowUnsavedDialog(false)
-          onOpenChange(false)
-        }}
+        open={confirmDiscardOpen}
+        onCancel={handleCancelDiscard}
+        onDiscard={handleConfirmDiscard}
       />
     </>
   )

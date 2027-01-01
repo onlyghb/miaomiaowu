@@ -6,14 +6,7 @@ import {
 } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
-import {
-  AlertCircle,
-  ExternalLink,
-  Loader2,
-  RefreshCw,
-  Search,
-  Users,
-} from 'lucide-react'
+import { ExternalLink, Loader2, Search, Users } from 'lucide-react'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { handleServerError } from '@/lib/handle-server-error'
@@ -22,7 +15,6 @@ import {
   type DialogCloseGuardState,
   useGuardedDialogClose,
 } from '@/hooks/use-guarded-dialog-close'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -36,6 +28,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
+import { QueryErrorAlert } from '@/components/query-error-alert'
 import { areUsernameSetsEqual } from '@/components/subscription/subscription-discovery'
 import { UnsavedChangesAlertDialog } from '@/components/subscription/unsaved-changes-alert-dialog'
 
@@ -310,25 +303,12 @@ function SubscriptionUsersDialogInner({
           <Skeleton className='h-11 w-full rounded-lg' />
         </div>
       ) : isError ? (
-        <Alert variant='destructive'>
-          <AlertCircle />
-          <AlertTitle>加载用户分配信息失败</AlertTitle>
-          <AlertDescription className='mt-2 flex items-center justify-between gap-2'>
-            <span>无法获取用户列表或该订阅的分配信息。</span>
-            <Button
-              type='button'
-              size='sm'
-              variant='outline'
-              disabled={isFetching}
-              onClick={handleRetry}
-            >
-              <RefreshCw
-                className={cn('mr-1.5 size-3.5', isFetching && 'animate-spin')}
-              />
-              重试
-            </Button>
-          </AlertDescription>
-        </Alert>
+        <QueryErrorAlert
+          title='加载用户分配信息失败'
+          description='无法获取用户列表或该订阅的分配信息。'
+          isRetrying={isFetching}
+          onRetry={handleRetry}
+        />
       ) : mergedUsers.length === 0 ? (
         <div className='flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed py-8 text-center'>
           <Users className='text-muted-foreground size-8 opacity-60' />

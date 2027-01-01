@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  AlertCircle,
   AlertTriangle,
   Check,
   Copy,
@@ -24,7 +23,6 @@ import {
   type DialogCloseGuardState,
   useGuardedDialogClose,
 } from '@/hooks/use-guarded-dialog-close'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -37,6 +35,7 @@ import {
 } from '@/components/ui/dialog'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
+import { QueryErrorAlert } from '@/components/query-error-alert'
 import {
   type ConfigEditorDraft,
   type SubscriptionDeliveryMode,
@@ -307,30 +306,12 @@ export function SubscriptionConfigDialog({
                   </div>
                 ) : isError ? (
                   <div className='min-h-0 flex-1 overflow-y-auto'>
-                    <Alert variant='destructive' role='alert'>
-                      <AlertCircle />
-                      <AlertTitle>无法生成实时预览</AlertTitle>
-                      <AlertDescription className='mt-2 flex flex-wrap items-center justify-between gap-2'>
-                        <span className='break-words'>
-                          {dynamicErrorMessage}
-                        </span>
-                        <Button
-                          type='button'
-                          size='sm'
-                          variant='outline'
-                          disabled={isFetching}
-                          onClick={() => void refetch()}
-                        >
-                          <RefreshCw
-                            className={cn(
-                              'mr-1.5 size-3.5',
-                              isFetching && 'animate-spin'
-                            )}
-                          />
-                          重试
-                        </Button>
-                      </AlertDescription>
-                    </Alert>
+                    <QueryErrorAlert
+                      title='无法生成实时预览'
+                      description={dynamicErrorMessage}
+                      isRetrying={isFetching}
+                      onRetry={() => void refetch()}
+                    />
                   </div>
                 ) : (
                   <div className='bg-muted/35 min-h-0 flex-1 overflow-auto rounded-lg border p-4 select-text'>
@@ -392,28 +373,12 @@ export function SubscriptionConfigDialog({
           ) : isError && !data ? (
             <div className='flex min-h-0 flex-1 flex-col overflow-hidden'>
               <div className='min-h-0 flex-1 overflow-y-auto px-5 py-4 sm:px-6'>
-                <Alert variant='destructive' role='alert'>
-                  <AlertCircle />
-                  <AlertTitle>无法读取配置文件</AlertTitle>
-                  <AlertDescription className='mt-2 flex flex-wrap items-center justify-between gap-2'>
-                    <span className='break-words'>{readErrorMessage}</span>
-                    <Button
-                      type='button'
-                      size='sm'
-                      variant='outline'
-                      disabled={isFetching}
-                      onClick={() => void refetch()}
-                    >
-                      <RefreshCw
-                        className={cn(
-                          'mr-1.5 size-3.5',
-                          isFetching && 'animate-spin'
-                        )}
-                      />
-                      重试
-                    </Button>
-                  </AlertDescription>
-                </Alert>
+                <QueryErrorAlert
+                  title='无法读取配置文件'
+                  description={readErrorMessage}
+                  isRetrying={isFetching}
+                  onRetry={() => void refetch()}
+                />
               </div>
               <DialogFooter className='shrink-0 border-t px-5 py-3.5 sm:px-6'>
                 <Button

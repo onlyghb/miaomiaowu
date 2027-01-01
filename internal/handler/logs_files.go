@@ -68,7 +68,7 @@ func listLogFiles(w http.ResponseWriter) {
 func collectLogFiles() ([]logFileInfo, int64, error) {
 	entries, err := os.ReadDir(logsDir)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, os.ErrNotExist) {
 			return []logFileInfo{}, 0, nil
 		}
 		return nil, 0, err
@@ -146,7 +146,7 @@ func purgeLogFile(name string) error {
 		// 见文件头注释:活跃文件不能 unlink,只能截断。
 		return os.Truncate(path, 0)
 	}
-	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	return nil

@@ -57,7 +57,9 @@ function classifyRequest(url, method, mode, scopeOrigin) {
 }
 
 function isHTML(response) {
-  return (response.headers.get('content-type') || '').indexOf('text/html') !== -1
+  return (
+    (response.headers.get('content-type') || '').indexOf('text/html') !== -1
+  )
 }
 
 // 只缓存同源、200、真正的 HTML 首页 —— 重定向、错误页都不进缓存。
