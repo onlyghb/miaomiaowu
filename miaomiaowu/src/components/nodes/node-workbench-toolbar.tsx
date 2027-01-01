@@ -8,6 +8,7 @@ import {
   RefreshCw,
   Search,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -21,6 +22,13 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
+import {
+  type LatencyStatusFilter,
+  type OperationalFacetCounts,
+  type RelayStatusFilter,
+  type ResourceKindFilter,
+  type VisibilityFilter,
+} from './node-list-utils'
 
 interface NodeWorkbenchToolbarProps {
   totalNodes: number
@@ -33,6 +41,15 @@ interface NodeWorkbenchToolbarProps {
   availableTags: { tag: string; count: number }[]
   selectedTags: Set<string>
   onToggleTag: (tag: string) => void
+  selectedKinds: Set<ResourceKindFilter>
+  onToggleKind: (kind: ResourceKindFilter) => void
+  selectedStatuses: Set<LatencyStatusFilter>
+  onToggleStatus: (status: LatencyStatusFilter) => void
+  selectedRelays: Set<RelayStatusFilter>
+  onToggleRelay: (relay: RelayStatusFilter) => void
+  visibilityFilter: VisibilityFilter
+  onToggleVisibility: (target: 'include_hidden' | 'only_hidden') => void
+  facetCounts: OperationalFacetCounts
   hasActiveFilters: boolean
   onClearFilters: () => void
   hiddenCount: number
@@ -42,10 +59,35 @@ interface NodeWorkbenchToolbarProps {
   onOpenSpeedTest: () => void
   onOpenNodeProbe: () => void
   onSyncExternal: () => void
+  onOpenCreate: () => void
   onOpenImport: () => void
   onOpenClearAll: () => void
   canClearAll: boolean
 }
+
+const KIND_FACETS: { value: ResourceKindFilter; label: string }[] = [
+  { value: 'outbound', label: 'Outbound' },
+  { value: 'endpoint', label: 'Endpoint' },
+]
+
+const STATUS_FACETS: { value: LatencyStatusFilter; label: string }[] = [
+  { value: 'reachable', label: '可达' },
+  { value: 'timeout', label: '超时' },
+  { value: 'untested', label: '未测速' },
+]
+
+const RELAY_FACETS: { value: RelayStatusFilter; label: string }[] = [
+  { value: 'relay', label: '链式代理' },
+  { value: 'direct', label: '直连' },
+]
+
+const VISIBILITY_FACETS: {
+  value: 'include_hidden' | 'only_hidden'
+  label: string
+}[] = [
+  { value: 'include_hidden', label: '包含已隐藏' },
+  { value: 'only_hidden', label: '仅已隐藏' },
+]
 
 export function NodeWorkbenchToolbar({
   totalNodes,
@@ -58,6 +100,15 @@ export function NodeWorkbenchToolbar({
   availableTags,
   selectedTags,
   onToggleTag,
+  selectedKinds,
+  onToggleKind,
+  selectedStatuses,
+  onToggleStatus,
+  selectedRelays,
+  onToggleRelay,
+  visibilityFilter,
+  onToggleVisibility,
+  facetCounts,
   hasActiveFilters,
   onClearFilters,
   hiddenCount,
@@ -67,13 +118,14 @@ export function NodeWorkbenchToolbar({
   onOpenSpeedTest,
   onOpenNodeProbe,
   onSyncExternal,
+  onOpenCreate,
   onOpenImport,
   onOpenClearAll,
   canClearAll,
 }: NodeWorkbenchToolbarProps) {
   return (
     <div>
-      {/* Page Header: Title + Node Count + 3 Clean Primary Actions */}
+      {/* Page Header: Title + Node Count + Primary Actions */}
       <div className='flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between'>
         <div className='flex items-center gap-3'>
           <h1 className='text-3xl font-semibold tracking-tight'>节点管理</h1>
@@ -110,12 +162,22 @@ export function NodeWorkbenchToolbar({
           </Button>
           <Button
             type='button'
+            variant='outline'
             size='sm'
             onClick={onOpenImport}
             className='h-9 gap-1.5'
           >
-            <Plus className='size-4' />
+            <Upload className='size-4' />
             <span>导入 sing-box</span>
+          </Button>
+          <Button
+            type='button'
+            size='sm'
+            onClick={onOpenCreate}
+            className='h-9 gap-1.5'
+          >
+            <Plus className='size-4' />
+            <span>新建节点</span>
           </Button>
 
           <DropdownMenu>
@@ -177,7 +239,7 @@ export function NodeWorkbenchToolbar({
       </div>
 
       {/* Compact Search & Multi-Facet Filter Bar */}
-      <div className='bg-card border-border mt-8 flex flex-col gap-3 rounded-xl border px-3.5 py-3 shadow-xs'>
+      <div className='bg-card border-border mt-6 flex flex-col gap-3 rounded-xl border px-3.5 py-3 shadow-xs'>
         <div className='flex flex-wrap items-center gap-3'>
           <div className='relative min-w-[220px] flex-1 sm:max-w-sm'>
             <Search className='text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2' />
@@ -216,8 +278,143 @@ export function NodeWorkbenchToolbar({
           )}
         </div>
 
+        {/* Operational Facet Pills: 类型, 状态, 中转, 可见性 */}
+        <div className='flex flex-wrap items-center gap-x-3 gap-y-2'>
+          {/* 类型 (Outbound / Endpoint) */}
+          <div className='flex flex-wrap items-center gap-1.5'>
+            <span className='text-muted-foreground text-xs font-medium'>
+              类型:
+            </span>
+            {KIND_FACETS.map(({ value, label }) => {
+              const active = selectedKinds.has(value)
+              return (
+                <button
+                  key={value}
+                  type='button'
+                  onClick={() => onToggleKind(value)}
+                  aria-pressed={active}
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs transition-colors',
+                    active
+                      ? 'bg-primary/15 text-primary border-primary/40 font-semibold'
+                      : 'bg-muted/50 text-muted-foreground hover:bg-muted hover:text-foreground border-border'
+                  )}
+                >
+                  <span>{label}</span>
+                  <span className='font-mono tabular-nums opacity-70'>
+                    {facetCounts.kind[value]}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+
+          <span
+            aria-hidden='true'
+            className='bg-border hidden h-4 w-px sm:inline-block'
+          />
+
+          {/* 状态 (可达 / 超时 / 未测速) */}
+          <div className='flex flex-wrap items-center gap-1.5'>
+            <span className='text-muted-foreground text-xs font-medium'>
+              状态:
+            </span>
+            {STATUS_FACETS.map(({ value, label }) => {
+              const active = selectedStatuses.has(value)
+              return (
+                <button
+                  key={value}
+                  type='button'
+                  onClick={() => onToggleStatus(value)}
+                  aria-pressed={active}
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs transition-colors',
+                    active
+                      ? 'bg-primary/15 text-primary border-primary/40 font-semibold'
+                      : 'bg-muted/50 text-muted-foreground hover:bg-muted hover:text-foreground border-border'
+                  )}
+                >
+                  <span>{label}</span>
+                  <span className='font-mono tabular-nums opacity-70'>
+                    {facetCounts.status[value]}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+
+          <span
+            aria-hidden='true'
+            className='bg-border hidden h-4 w-px sm:inline-block'
+          />
+
+          {/* 中转 (链式代理 / 直连) */}
+          <div className='flex flex-wrap items-center gap-1.5'>
+            <span className='text-muted-foreground text-xs font-medium'>
+              中转:
+            </span>
+            {RELAY_FACETS.map(({ value, label }) => {
+              const active = selectedRelays.has(value)
+              return (
+                <button
+                  key={value}
+                  type='button'
+                  onClick={() => onToggleRelay(value)}
+                  aria-pressed={active}
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs transition-colors',
+                    active
+                      ? 'bg-primary/15 text-primary border-primary/40 font-semibold'
+                      : 'bg-muted/50 text-muted-foreground hover:bg-muted hover:text-foreground border-border'
+                  )}
+                >
+                  <span>{label}</span>
+                  <span className='font-mono tabular-nums opacity-70'>
+                    {facetCounts.relay[value]}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+
+          <span
+            aria-hidden='true'
+            className='bg-border hidden h-4 w-px sm:inline-block'
+          />
+
+          {/* 可见性 (包含已隐藏 / 仅已隐藏) */}
+          <div className='flex flex-wrap items-center gap-1.5'>
+            <span className='text-muted-foreground text-xs font-medium'>
+              可见性:
+            </span>
+            {VISIBILITY_FACETS.map(({ value, label }) => {
+              const active = visibilityFilter === value
+              return (
+                <button
+                  key={value}
+                  type='button'
+                  onClick={() => onToggleVisibility(value)}
+                  aria-pressed={active}
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs transition-colors',
+                    active
+                      ? 'bg-primary/15 text-primary border-primary/40 font-semibold'
+                      : 'bg-muted/50 text-muted-foreground hover:bg-muted hover:text-foreground border-border'
+                  )}
+                >
+                  <span>{label}</span>
+                  <span className='font-mono tabular-nums opacity-70'>
+                    {facetCounts.hiddenCount}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+
+        {/* Protocol & Tag Chips */}
         {(availableProtocols.length > 0 || availableTags.length > 0) && (
-          <div className='flex flex-wrap items-center gap-x-3 gap-y-2'>
+          <div className='border-border/60 flex flex-wrap items-center gap-x-3 gap-y-2 border-t pt-2.5'>
             {availableProtocols.length > 0 && (
               <div className='flex flex-wrap items-center gap-1.5'>
                 <span className='text-muted-foreground text-xs font-medium'>
@@ -239,7 +436,7 @@ export function NodeWorkbenchToolbar({
                       )}
                     >
                       <span className='uppercase'>{protocol}</span>
-                      <span className='opacity-70'>{count}</span>
+                      <span className='tabular-nums opacity-70'>{count}</span>
                     </button>
                   )
                 })}
@@ -274,7 +471,9 @@ export function NodeWorkbenchToolbar({
                       )}
                     >
                       <span>{tag}</span>
-                      <span className='font-mono opacity-70'>{count}</span>
+                      <span className='font-mono tabular-nums opacity-70'>
+                        {count}
+                      </span>
                     </button>
                   )
                 })}
