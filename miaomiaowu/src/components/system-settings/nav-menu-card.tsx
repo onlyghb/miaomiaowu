@@ -8,6 +8,7 @@ import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   DndContext,
+  KeyboardSensor,
   PointerSensor,
   closestCenter,
   useSensor,
@@ -17,6 +18,7 @@ import {
 import {
   SortableContext,
   arrayMove,
+  sortableKeyboardCoordinates,
   useSortable,
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
@@ -113,7 +115,7 @@ function SortableRow({
         type='button'
         // 手机上把手柄的点按区域放大(图标不变)
         className='text-muted-foreground cursor-grab touch-none active:cursor-grabbing max-md:-m-2 max-md:p-2'
-        aria-label='拖动排序'
+        aria-label={`拖动排序 ${link.title}`}
         {...attributes}
         {...listeners}
       >
@@ -127,17 +129,17 @@ function SortableRow({
       <Switch
         checked={!hidden}
         onCheckedChange={(v) => onToggle(link.to, v)}
-        aria-label='显示这个菜单'
+        aria-label={`显示 ${link.title}`}
       />
-      {/* 触屏上拖动常和页面滚动抢手势,补一对上移/下移按钮 */}
-      <div className='-mr-1 flex shrink-0 items-center md:hidden'>
+      {/* 触屏与桌面键盘用户均可使用上移/下移按钮排序 */}
+      <div className='-mr-1 flex shrink-0 items-center'>
         <Button
           type='button'
           variant='ghost'
           size='icon'
           className='size-8'
           disabled={isFirst}
-          aria-label='上移'
+          aria-label={`上移 ${link.title}`}
           onClick={() => onMove(-1)}
         >
           <ChevronUp className='size-4' />
@@ -148,7 +150,7 @@ function SortableRow({
           size='icon'
           className='size-8'
           disabled={isLast}
-          aria-label='下移'
+          aria-label={`下移 ${link.title}`}
           onClick={() => onMove(1)}
         >
           <ChevronDown className='size-4' />
@@ -190,7 +192,10 @@ export function NavMenuCard() {
 
   const sensors = useSensors(
     // 拖动 8px 才算开始:否则点开关和抓手柄会互相抢事件。
-    useSensor(PointerSensor, { activationConstraint: { distance: 8 } })
+    useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+    })
   )
 
   const updateGroupOrder = (group: NavGroup, nextGroupOrder: string[]) => {

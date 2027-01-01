@@ -334,6 +334,98 @@ describe('SubscriptionPage discovery, accessibility, and focus controls', () => 
     expect(html).toContain('data-slot="popover-trigger"')
     expect(html).toContain('role="radio" aria-checked="true" tabindex="0"')
     expect(html).toContain('role="radio" aria-checked="false" tabindex="-1"')
+    expect(html).toContain('aria-label="主力订阅 订阅格式"')
+    expect(html).toContain('更新于 ')
+    expect(html).toContain('role="button" tabindex="0"')
+    expect(html).not.toContain('sing-box 模板')
+  })
+
+  it('shows role-aware search placeholder and expired card renew CTA for admin vs non-admin', async () => {
+    const expiredDate = new Date(
+      Date.now() - 3 * 24 * 60 * 60 * 1000
+    ).toISOString()
+    const expiredSub: TestSubscription = {
+      ...activeSubWithShortCode,
+      id: 30,
+      name: '已过期测试订阅',
+      expire_at: expiredDate,
+    }
+
+    // Standard user assertions
+    const userClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    userClient.setQueryData(['profile'], {
+      username: 'alice',
+      is_admin: false,
+    })
+    userClient.setQueryData(['user-subscriptions'], {
+      subscriptions: [expiredSub],
+      user_short_code: 'usr01',
+    })
+
+    const userHtml = await renderSubscriptionPage(userClient)
+    expect(userHtml).toContain('placeholder="搜索订阅名称或描述..."')
+    expect(userHtml).not.toContain('搜索订阅名称、描述或模板...')
+    expect(userHtml).toContain('已过期')
+    expect(userHtml).toContain('到期:')
+    expect(userHtml).toContain('联系管理员续期')
+    expect(userHtml).not.toContain('立即续期')
+    expect(userHtml).not.toContain('opacity-75')
+
+    // Admin assertions
+    const adminClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    adminClient.setQueryData(['profile'], {
+      username: 'admin',
+      is_admin: true,
+    })
+    adminClient.setQueryData(['admin-subscribe-files'], {
+      files: [
+        {
+          ...expiredSub,
+          template_filename: 'base.json',
+          selected_tags: [],
+          selected_node_ids: [],
+          all_nodes: true,
+          custom_short_code: '',
+          raw_output: false,
+        },
+      ],
+    })
+    adminClient.setQueryData(['user-subscriptions'], {
+      subscriptions: [expiredSub],
+      user_short_code: 'usr01',
+    })
+
+    const adminHtml = await renderSubscriptionPage(adminClient)
+    expect(adminHtml).toContain('placeholder="搜索订阅名称、描述或模板..."')
+    expect(adminHtml).toContain('立即续期')
+    expect(adminHtml).toContain('到期:')
+    expect(adminHtml).not.toContain('联系管理员续期')
+  })
+
+  it('validates create prefill search params (template, tags, nodeIds) alongside action=create', () => {
+    const validateSearch = SubscriptionRoute.options.validateSearch
+    expect(typeof validateSearch).toBe('function')
+    if (typeof validateSearch !== 'function') {
+      throw new Error('validateSearch should be a function')
+    }
+    const parsed = validateSearch({
+      action: 'create',
+      template: 'prod.json',
+      tags: 'hk,jp',
+      nodeIds: '1,2,3',
+      focus: 42,
+    })
+    expect(parsed).toEqual({
+      focus: '42',
+      action: 'create',
+      template: 'prod.json',
+      tags: 'hk,jp',
+      nodeIds: '1,2,3',
+    })
   })
 })
 

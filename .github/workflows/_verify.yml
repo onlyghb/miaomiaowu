@@ -8,6 +8,11 @@ on:
         required: false
         type: boolean
         default: false
+      verify_cross_compile:
+        description: Verify static CGO_ENABLED=0 cross-compilation for all release targets
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -80,8 +85,16 @@ jobs:
       - name: Go test
         run: go test -race -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_tailscale" ./...
 
-      - name: Go build
-        run: go build -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_tailscale" ./cmd/server
+      - name: Go static cross-compile
+        if: inputs.verify_cross_compile
+        run: |
+          set -euo pipefail
+          tmp_dir="$(mktemp -d)"
+          trap 'rm -rf "$tmp_dir"' EXIT
+          SINGBOX_TAGS="with_gvisor,with_quic,with_wireguard,with_utls,with_tailscale"
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags "$SINGBOX_TAGS" -trimpath -o "$tmp_dir/mmw-linux-amd64" ./cmd/server
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags "$SINGBOX_TAGS" -trimpath -o "$tmp_dir/mmw-linux-arm64" ./cmd/server
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -tags "$SINGBOX_TAGS" -trimpath -o "$tmp_dir/mmw-windows-amd64.exe" ./cmd/server
 
       - name: Upload frontend dist artifact
         if: inputs.upload_frontend_dist

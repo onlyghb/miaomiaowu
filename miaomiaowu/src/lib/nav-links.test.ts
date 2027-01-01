@@ -1,12 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import {
+  ROUTE_METADATA,
   adminNavLinks,
   allNavLinksForConfig,
   applyNavMenuConfig,
   baseNavLinks,
   buildGroupedNavOrder,
   flattenGroupedNavOrder,
+  getActiveSecondaryRouteTitle,
+  getDocumentTitle,
+  getRouteMetadata,
   groupNavLinks,
+  isRoutePathActive,
   navGroupLabels,
   navGroupOrder,
   normalizeNavMenuConfig,
@@ -263,6 +268,51 @@ describe('nav-links helpers', () => {
         })
       )
       expect(allSubscriptionHidden.map((g) => g.group)).toEqual(['system'])
+    })
+  })
+
+  describe('route metadata & document title helpers', () => {
+    it('defines metadata for every core, account, auth, and error route', () => {
+      const paths = ROUTE_METADATA.map((entry) => entry.path)
+      expect(paths).toEqual(
+        expect.arrayContaining([
+          '/subscription',
+          '/nodes',
+          '/templates',
+          '/users',
+          '/system-settings',
+          '/logs',
+          '/settings',
+          '/login',
+          '/404',
+        ])
+      )
+    })
+
+    it('resolves exact and nested route metadata and formats document titles', () => {
+      expect(getRouteMetadata('/users')?.pageTitle).toBe('用户管理')
+      expect(getRouteMetadata('/nodes/')).toMatchObject({
+        path: '/nodes',
+        title: '节点管理',
+      })
+      expect(getDocumentTitle('/system-settings')).toBe(
+        "系统设置 - Panda's House"
+      )
+      expect(getDocumentTitle('/settings')).toBe("个人设置 - Panda's House")
+      expect(getDocumentTitle('/unknown-path')).toBe("Panda's House")
+    })
+
+    it('resolves active secondary route title for the topbar 更多 trigger', () => {
+      const secondary = adminNavLinks.filter((l) => l.group === 'system')
+      expect(isRoutePathActive('/users', '/users')).toBe(true)
+      expect(getActiveSecondaryRouteTitle('/users', secondary)).toBe('用户管理')
+      expect(getActiveSecondaryRouteTitle('/system-settings', secondary)).toBe(
+        '系统设置'
+      )
+      expect(getActiveSecondaryRouteTitle('/logs', secondary)).toBe('日志管理')
+      expect(
+        getActiveSecondaryRouteTitle('/subscription', secondary)
+      ).toBeNull()
     })
   })
 })

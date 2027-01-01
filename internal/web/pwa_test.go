@@ -100,6 +100,15 @@ func TestIndexInjectsPWAPlaceholder(t *testing.T) {
 	}
 }
 
+// swVersion 返回本次构建的 SW 指纹(覆盖 index.html 与 images/、fonts/ 下的静态资源)。
+func swVersion() string {
+	initOnce.Do(initialize)
+	apprMu.RLock()
+	version := currentSWVersion
+	apprMu.RUnlock()
+	return version
+}
+
 func withStaticFS(t *testing.T, files fstest.MapFS) {
 	t.Helper()
 	initOnce.Do(initialize)

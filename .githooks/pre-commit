@@ -9,6 +9,7 @@ cd "$REPO_ROOT"
 STAGED_GO_ALL_FILES=()
 STAGED_GO_MOD_FILES=()
 STAGED_FRONTEND_ALL_FILES=()
+STAGED_WORKFLOW_FILES=()
 HAS_STAGED_NON_DELETED=0
 
 while IFS= read -r -d '' file; do
@@ -19,6 +20,8 @@ while IFS= read -r -d '' file; do
   elif [[ "$file" == miaomiaowu/* ]]; then
     rel_path="${file#miaomiaowu/}"
     STAGED_FRONTEND_ALL_FILES+=("$rel_path")
+  elif [[ "$file" == .github/workflows/*.yml || "$file" == .github/workflows/*.yaml ]]; then
+    STAGED_WORKFLOW_FILES+=("$file")
   fi
 done < <(git diff --cached --name-only --no-renames --diff-filter=ACMRTD -z)
 
@@ -60,6 +63,12 @@ git checkout-index --all --prefix="$STAGE_DIR/"
 
 if [ "$HAS_STAGED_NON_DELETED" -eq 1 ] && [ -f "$REPO_ROOT/scripts/check-shell-scripts.sh" ]; then
   if ! bash "$REPO_ROOT/scripts/check-shell-scripts.sh" --staged --stage-dir "$STAGE_DIR" --allow-missing-shellcheck; then
+    STATUS=1
+  fi
+fi
+
+if [ ${#STAGED_WORKFLOW_FILES[@]} -gt 0 ] && [ "$HAS_STAGED_NON_DELETED" -eq 1 ] && [ -f "$REPO_ROOT/scripts/check-workflows.sh" ]; then
+  if ! bash "$REPO_ROOT/scripts/check-workflows.sh" --staged --stage-dir "$STAGE_DIR" --allow-missing-actionlint; then
     STATUS=1
   fi
 fi

@@ -1,6 +1,7 @@
 package logger
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -51,7 +52,7 @@ func TestLogManagerCreateGetSizeAndDeleteLogFile(t *testing.T) {
 	if err := mgr.DeleteLogFile(base); err != nil {
 		t.Fatalf("DeleteLogFile failed: %v", err)
 	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("expected deleted file to not exist, got err=%v", err)
 	}
 
@@ -109,7 +110,7 @@ func TestLogManagerCleanupOldLogs(t *testing.T) {
 			t.Fatalf("CleanupOldLogs failed: %v", err)
 		}
 
-		if _, err := os.Stat(expiredLog); !os.IsNotExist(err) {
+		if _, err := os.Stat(expiredLog); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("expected expired log to be removed, got err=%v", err)
 		}
 		for _, kept := range []string{recentLog, otherOldFile, logSubdir} {

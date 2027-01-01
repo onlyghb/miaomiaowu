@@ -3,12 +3,13 @@ package notify
 import (
 	"context"
 	"encoding/json"
-	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"miaomiaowu/internal/brand"
 )
 
 // fakeTelegram 起一个假 Bot API,记录收到的 text。
@@ -292,11 +293,50 @@ func TestDispatchEndToEndHTTP(t *testing.T) {
 }
 
 func TestTestChannel(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"code":200}`))
-	}))
+	cap := &capture{}
+	srv := httptest.NewServer(cap.handler(200, `{"code":200}`))
 	defer srv.Close()
 	if err := TestChannel(context.Background(), ChannelConfig{Type: ChannelBark, Name: "my_bark", Params: map[string]string{"server": srv.URL, "device_key": "k"}}); err != nil {
 		t.Fatal(err)
+	}
+	_, rawBody := cap.last(t)
+	var p struct {
+		Title string `json:"title"`
+		Body  string `json:"body"`
+	}
+	if err := json.Unmarshal([]byte(rawBody), &p); err != nil {
+		t.Fatalf("解析 Bark 请求体失败: %v (%s)", err, rawBody)
+	}
+	if !strings.Contains(p.Body, brand.Name) {
+		t.Fatalf("测试通知正文应包含品牌名 %q, 实际: %q", brand.Name, p.Body)
+	}
+	if !strings.Contains(p.Body, "my_bark") {
+		t.Fatalf("测试通知正文应包含渠道名, 实际: %q", p.Body)
+	}
+	if strings.Contains(p.Body, "喵") || strings.Contains(p.Body, "妙妙屋") {
+		t.Fatalf("测试通知正文不应包含旧品牌名, 实际: %q", p.Body)
+	}
+}
+
+func TestSendTest(t *testing.T) {
+	cap, done := fakeTelegram(t)
+	defer done()
+
+	n := New(Config{BotToken: "1:T", ChatID: "9"})
+	defer n.Close()
+
+	if err := n.SendTest(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if cap.count() != 1 {
+		t.Fatalf("应发 1 条测试消息, 实际 %d", cap.count())
+	}
+	r, _ := cap.last(t)
+	text := r.URL.Query().Get("text")
+	if !strings.Contains(text, brand.Name) {
+		t.Fatalf("Telegram 测试消息应包含品牌名 %q, 实际: %q", brand.Name, text)
+	}
+	if strings.Contains(text, "喵") || strings.Contains(text, "妙妙屋") {
+		t.Fatalf("Telegram 测试消息不应包含旧品牌名, 实际: %q", text)
 	}
 }

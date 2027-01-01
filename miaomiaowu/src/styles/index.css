@@ -350,6 +350,12 @@
       -1px -1px 0 rgba(255, 241, 232, 0.18);
   }
 
+  @media (max-width: 639px) {
+    .pixel-text {
+      letter-spacing: 0.02em;
+    }
+  }
+
   .pixel-badge {
     display: inline-flex;
     align-items: center;

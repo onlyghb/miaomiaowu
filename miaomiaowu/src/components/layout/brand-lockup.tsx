@@ -11,7 +11,7 @@ interface BrandLockupProps {
 
 const IMAGE_SIZE_CLASSES = {
   sm: 'h-8 w-8',
-  md: 'h-9 w-9',
+  md: 'h-8 w-8 sm:h-9 sm:w-9',
   lg: 'h-16 w-16',
 } as const
 
@@ -28,7 +28,7 @@ export function BrandLockup({
     <span
       className={cn(
         'inline-flex min-w-0 items-center',
-        isStacked ? 'flex-col justify-center gap-2' : 'gap-2 sm:gap-2.5',
+        isStacked ? 'flex-col justify-center gap-2' : 'gap-1.5 sm:gap-2.5',
         className
       )}
     >

@@ -106,9 +106,11 @@ jobs:
             APP_VERSION="${GITHUB_REF_NAME}-${GITHUB_SHA:0:7}"
             APP_UPDATE_CHANNEL="rolling"
           fi
-          printf 'APP_VERSION=%s\n' "${APP_VERSION}" >> "$GITHUB_ENV"
-          printf 'APP_UPDATE_CHANNEL=%s\n' "${APP_UPDATE_CHANNEL}" >> "$GITHUB_ENV"
-          printf 'APP_BUILD_TIME=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
+          {
+            printf 'APP_VERSION=%s\n' "${APP_VERSION}"
+            printf 'APP_UPDATE_CHANNEL=%s\n' "${APP_UPDATE_CHANNEL}"
+            printf 'APP_BUILD_TIME=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          } >> "$GITHUB_ENV"
 
       - name: Build and push
         id: push
@@ -147,9 +149,9 @@ jobs:
           {
             printf '%s\n' '## Docker image pushed'
             printf '\n'
-            printf '**Registry:** `%s`\n' "${IMAGE_NAME}"
+            printf "**Registry:** \`%s\`\n" "${IMAGE_NAME}"
             printf '\n'
-            printf '**Digest:** `%s`\n' "${IMAGE_DIGEST}"
+            printf "**Digest:** \`%s\`\n" "${IMAGE_DIGEST}"
             printf '\n'
             printf '%s\n' '**Tags:**'
             printf '%s\n' '```'

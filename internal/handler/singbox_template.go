@@ -309,9 +309,9 @@ func parseSingboxTemplate(content string) (*sbObject, error) {
 		var syn *json.SyntaxError
 		if errors.As(err, &syn) {
 			line, col := jsonOffsetToLineCol(cleaned, syn.Offset)
-			return nil, fmt.Errorf("JSON 语法错误(约第 %d 行第 %d 列): %v", line, col, err)
+			return nil, fmt.Errorf("JSON 语法错误(约第 %d 行第 %d 列): %w", line, col, err)
 		}
-		return nil, fmt.Errorf("JSON 解析失败: %v", err)
+		return nil, fmt.Errorf("JSON 解析失败: %w", err)
 	}
 	return root, nil
 }

@@ -42,6 +42,7 @@ func (r *TrafficRepository) SetNodesHidden(ctx context.Context, ids []int64, hid
 		ph[i] = "?"
 		args = append(args, id)
 	}
+	// #nosec G202 -- query concatenates only static "?" placeholders with bound parameters
 	res, err := r.db.ExecContext(ctx, `UPDATE nodes SET hidden = ? WHERE id IN (`+strings.Join(ph, ",")+`)`, args...)
 	if err != nil {
 		return 0, err

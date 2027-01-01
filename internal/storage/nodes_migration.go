@@ -39,25 +39,29 @@ func (r *TrafficRepository) migrateNodesClashToSingbox() error {
 		chainProxyNodeID *int64
 	}
 
-	rows, err := r.db.Query(`SELECT id, username, node_name, protocol, COALESCE(clash_config, ''), COALESCE(singbox_config, ''), COALESCE(resource_kind, 'outbound'), chain_proxy_node_id FROM nodes`)
-	if err != nil {
-		return fmt.Errorf("query legacy nodes: %w", err)
-	}
-
-	var items []legacyRow
-	for rows.Next() {
-		var item legacyRow
-		if scanErr := rows.Scan(&item.id, &item.username, &item.nodeName, &item.protocol, &item.clashConfig, &item.singboxConfig, &item.resourceKind, &item.chainProxyNodeID); scanErr != nil {
-			rows.Close()
-			return fmt.Errorf("scan legacy node: %w", scanErr)
+	items, err := func() ([]legacyRow, error) {
+		rows, err := r.db.Query(`SELECT id, username, node_name, protocol, COALESCE(clash_config, ''), COALESCE(singbox_config, ''), COALESCE(resource_kind, 'outbound'), chain_proxy_node_id FROM nodes`)
+		if err != nil {
+			return nil, fmt.Errorf("query legacy nodes: %w", err)
 		}
-		items = append(items, item)
+		defer rows.Close()
+
+		var out []legacyRow
+		for rows.Next() {
+			var item legacyRow
+			if scanErr := rows.Scan(&item.id, &item.username, &item.nodeName, &item.protocol, &item.clashConfig, &item.singboxConfig, &item.resourceKind, &item.chainProxyNodeID); scanErr != nil {
+				return nil, fmt.Errorf("scan legacy node: %w", scanErr)
+			}
+			out = append(out, item)
+		}
+		if err := rows.Err(); err != nil {
+			return nil, fmt.Errorf("iterate legacy nodes: %w", err)
+		}
+		return out, nil
+	}()
+	if err != nil {
+		return err
 	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return fmt.Errorf("iterate legacy nodes: %w", err)
-	}
-	rows.Close()
 
 	for _, item := range items {
 		// Skip rows already migrated to non-empty singbox_config

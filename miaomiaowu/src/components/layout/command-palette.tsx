@@ -3,7 +3,6 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import {
   Download,
-  FileStack,
   Link2,
   Moon,
   Palette,
@@ -199,7 +198,7 @@ export function CommandPalette() {
         ))}
 
         {groupedNavLinks.length > 0 && <CommandSeparator />}
-        <CommandGroup>
+        <CommandGroup heading='个人与账户'>
           <CommandItem
             value='页面导航 导航 个人设置 /settings'
             onSelect={() =>
@@ -281,16 +280,6 @@ export function CommandPalette() {
               >
                 <Plus className='size-4' />
                 <span>新建订阅</span>
-              </CommandItem>
-              <CommandItem
-                value='sing-box 模板管理 模板 templates /templates'
-                onSelect={() =>
-                  runCommand(() => void navigate({ to: '/templates' }))
-                }
-              >
-                <FileStack className='size-4' />
-                <span>管理 sing-box 模板</span>
-                <CommandShortcut>/templates</CommandShortcut>
               </CommandItem>
             </CommandGroup>
           </>

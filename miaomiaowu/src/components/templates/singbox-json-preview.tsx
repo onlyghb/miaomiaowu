@@ -9,6 +9,7 @@ import {
 } from 'lucide-react'
 import { api } from '@/lib/api'
 import { tokenizeJson, type JsonTokenType } from '@/lib/json-highlight'
+import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import type {
@@ -19,6 +20,7 @@ import type {
 } from './singbox-template-types'
 
 interface SingboxJsonPreviewProps {
+  className?: string
   jsonText: string
   validation: SingboxTemplateValidationResult | null
   isValidating: boolean
@@ -73,6 +75,7 @@ function tokenClassName(type: JsonTokenType): string {
 }
 
 export function SingboxJsonPreview({
+  className,
   jsonText,
   validation,
   isValidating,
@@ -172,7 +175,12 @@ export function SingboxJsonPreview({
   const isBusy = previewTab === 'rendered' ? isLoadingPreview : isValidating
 
   return (
-    <section className='bg-card flex min-h-0 flex-1 flex-col border-t lg:w-[48%] lg:flex-none lg:border-t-0 lg:border-l'>
+    <section
+      className={cn(
+        'bg-card flex min-h-0 flex-1 flex-col border-t lg:w-[48%] lg:flex-none lg:border-t-0 lg:border-l',
+        className
+      )}
+    >
       {/* Right Pane Header */}
       <div className='bg-muted/30 flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2 border-b px-4 py-1.5 sm:px-5'>
         <div className='flex min-w-0 flex-wrap items-center gap-2'>

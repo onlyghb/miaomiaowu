@@ -14,6 +14,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
+import { canConfirmSubscriptionDelete } from '@/components/subscription/subscription-dialog-guards'
 import { type AssignedSubscriptionUser } from '@/components/subscription/subscription-users-dialog'
 
 type SubscriptionDeleteDialogProps = {
@@ -71,6 +72,11 @@ export function SubscriptionDeleteDialog({
   const assignedUsers = usersData?.users ?? []
   const visibleUsers = assignedUsers.slice(0, MAX_DISPLAY_USERS)
   const hiddenCount = Math.max(0, assignedUsers.length - visibleUsers.length)
+  const canConfirmDelete = canConfirmSubscriptionDelete({
+    hasFile: Boolean(file),
+    isUsersPending,
+    isDeletePending: deleteMutation.isPending,
+  })
 
   return (
     <AlertDialog
@@ -142,11 +148,11 @@ export function SubscriptionDeleteDialog({
             取消
           </AlertDialogCancel>
           <AlertDialogAction
-            disabled={deleteMutation.isPending}
+            disabled={!canConfirmDelete}
             className='bg-destructive text-destructive-foreground hover:bg-destructive/90'
             onClick={(event) => {
               event.preventDefault()
-              if (!file) return
+              if (!file || !canConfirmDelete) return
               deleteMutation.mutate(file.id)
             }}
           >

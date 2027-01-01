@@ -41,3 +41,24 @@ jobs:
 
       - name: Check shell script syntax and ShellCheck
         run: bash scripts/check-shell-scripts.sh
+
+      - name: Check repository slug consistency
+        run: bash scripts/check-repo-slug.sh
+
+      - name: Install pinned actionlint
+        run: |
+          set -euo pipefail
+          ACTIONLINT_VERSION="1.7.12"
+          ACTIONLINT_ARCHIVE="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          ACTIONLINT_SHA256="8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+          tmp_dir="$(mktemp -d)"
+          curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${ACTIONLINT_ARCHIVE}" -o "${tmp_dir}/${ACTIONLINT_ARCHIVE}"
+          printf '%s  %s\n' "${ACTIONLINT_SHA256}" "${tmp_dir}/${ACTIONLINT_ARCHIVE}" | sha256sum -c -
+          install_dir="${RUNNER_TEMP}/actionlint-bin"
+          mkdir -p "${install_dir}"
+          tar -xzf "${tmp_dir}/${ACTIONLINT_ARCHIVE}" -C "${install_dir}" actionlint
+          rm -rf "${tmp_dir}"
+          echo "${install_dir}" >> "$GITHUB_PATH"
+
+      - name: Check GitHub Actions workflows with actionlint
+        run: bash scripts/check-workflows.sh

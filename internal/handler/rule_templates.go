@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"miaomiaowu/internal/auth"
@@ -147,6 +148,20 @@ func (h *RuleTemplatesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		}
 		h.handleRenameTemplate(w, r)
 	default:
+		if strings.HasSuffix(path, "/references") {
+			if r.Method != http.MethodGet {
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			if !h.isAdmin(r) {
+				http.Error(w, "仅管理员可查看模板引用", http.StatusForbidden)
+				return
+			}
+			templateName := strings.TrimPrefix(strings.TrimSuffix(path, "/references"), "/")
+			h.handleGetTemplateReferences(w, r, templateName)
+			return
+		}
+
 		templateName := strings.TrimPrefix(path, "/")
 
 		switch r.Method {
@@ -210,11 +225,42 @@ func (h *RuleTemplatesHandler) handleListTemplates(w http.ResponseWriter, r *htt
 		}
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	resp := map[string]any{
 		"templates": templates,
 		"summaries": summaries,
-	})
+	}
+	if h.repo != nil && h.isAdmin(r) {
+		if usage, err := h.repo.GetAllTemplateUsage(r.Context()); err == nil {
+			resp["usage"] = usage
+		}
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
+func (h *RuleTemplatesHandler) handleGetTemplateReferences(w http.ResponseWriter, r *http.Request, templateName string) {
+	if strings.Contains(templateName, "..") || strings.Contains(templateName, "/") || strings.Contains(templateName, "\\") || !isSingboxTemplateFile(templateName) {
+		http.Error(w, "Invalid template name", http.StatusBadRequest)
+		return
+	}
+
+	if h.repo == nil {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(storage.TemplateReferences{
+			Subscriptions: make([]storage.TemplateSubscriptionRef, 0),
+		})
+		return
+	}
+
+	refs, err := h.repo.GetTemplateReferences(r.Context(), templateName)
+	if err != nil {
+		http.Error(w, "Failed to query template references", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(refs)
 }
 
 func (h *RuleTemplatesHandler) handleGetTemplate(w http.ResponseWriter, r *http.Request, templateName string) {
@@ -224,7 +270,7 @@ func (h *RuleTemplatesHandler) handleGetTemplate(w http.ResponseWriter, r *http.
 	}
 
 	templatePath := filepath.Join("rule_templates", templateName)
-	if _, err := os.Stat(templatePath); os.IsNotExist(err) {
+	if _, err := os.Stat(templatePath); errors.Is(err, os.ErrNotExist) {
 		http.Error(w, "Template not found", http.StatusNotFound)
 		return
 	}
@@ -298,7 +344,7 @@ func (h *RuleTemplatesHandler) handleDeleteTemplate(w http.ResponseWriter, r *ht
 	}
 
 	templatePath := filepath.Join("rule_templates", templateName)
-	if _, err := os.Stat(templatePath); os.IsNotExist(err) {
+	if _, err := os.Stat(templatePath); errors.Is(err, os.ErrNotExist) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusNotFound)
 		_ = json.NewEncoder(w).Encode(map[string]any{
@@ -307,15 +353,37 @@ func (h *RuleTemplatesHandler) handleDeleteTemplate(w http.ResponseWriter, r *ht
 		return
 	}
 
+	clearBindingsParam := strings.TrimSpace(r.URL.Query().Get("clear_bindings"))
+	clearBindings := strings.EqualFold(clearBindingsParam, "true") || clearBindingsParam == "1"
+
+	var subsCleared, usersCleared int64
+	if clearBindings && h.repo != nil {
+		var err error
+		subsCleared, usersCleared, err = h.repo.ClearTemplateReferences(r.Context(), templateName)
+		if err != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusInternalServerError)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"error": "清除模板绑定失败，未删除模板文件",
+			})
+			return
+		}
+	}
+
 	if err := os.Remove(templatePath); err != nil {
 		http.Error(w, "Failed to delete template", http.StatusInternalServerError)
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	resp := map[string]any{
 		"message": "模板删除成功",
-	})
+	}
+	if clearBindings {
+		resp["cleared_subscriptions"] = subsCleared
+		resp["cleared_user_defaults"] = usersCleared
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(resp)
 }
 
 func (h *RuleTemplatesHandler) handleRenameTemplate(w http.ResponseWriter, r *http.Request) {
@@ -353,7 +421,7 @@ func (h *RuleTemplatesHandler) handleRenameTemplate(w http.ResponseWriter, r *ht
 	oldPath := filepath.Join(templatesDir, oldName)
 	newPath := filepath.Join(templatesDir, newName)
 
-	if _, err := os.Stat(oldPath); os.IsNotExist(err) {
+	if _, err := os.Stat(oldPath); errors.Is(err, os.ErrNotExist) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusNotFound)
 		_ = json.NewEncoder(w).Encode(map[string]any{
@@ -376,10 +444,27 @@ func (h *RuleTemplatesHandler) handleRenameTemplate(w http.ResponseWriter, r *ht
 		return
 	}
 
+	var subsUpdated, usersUpdated int64
+	if h.repo != nil {
+		var err error
+		subsUpdated, usersUpdated, err = h.repo.RenameTemplateReferences(r.Context(), oldName, newName)
+		if err != nil {
+			_ = os.Rename(newPath, oldPath)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusInternalServerError)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"error": "更新模板引用失败，已回滚重命名操作",
+			})
+			return
+		}
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"message":  "模板重命名成功",
-		"filename": newName,
+		"message":               "模板重命名成功",
+		"filename":              newName,
+		"updated_subscriptions": subsUpdated,
+		"updated_user_defaults": usersUpdated,
 	})
 }
 
