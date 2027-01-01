@@ -7,7 +7,7 @@ import {
   useState,
 } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { createFileRoute, useSearch } from '@tanstack/react-router'
+import { createFileRoute, useNavigate, useSearch } from '@tanstack/react-router'
 import { type DragEndEvent, type DragStartEvent } from '@dnd-kit/core'
 import { Gauge } from 'lucide-react'
 import { toast } from 'sonner'
@@ -22,6 +22,7 @@ import { getApiErrorMessage } from '@/lib/handle-server-error'
 import { useProfileQuery } from '@/lib/profile'
 import { type ProxyNode, type SingboxProxy } from '@/lib/proxy-types'
 import { requireAuth } from '@/lib/route-guards'
+import { stripSearchParam, useOneShotUrlAction } from '@/lib/url-actions'
 import { useExternalSyncSelection } from '@/hooks/use-external-sync-selection'
 import {
   Card,
@@ -250,6 +251,7 @@ function buildTempNodeFromSaved(node: ParsedNode): TempNode {
 function NodesPage() {
   const queryClient = useQueryClient()
   const { auth } = useAuthStore()
+  const navigate = useNavigate({ from: '/nodes/' })
   const searchParams = useSearch({ from: '/nodes/' })
   const externalSyncSelection = useExternalSyncSelection()
 
@@ -413,18 +415,41 @@ function NodesPage() {
     [hiddenNodesQ.data]
   )
 
-  // Handle URL search params from Command Palette (?action=import or ?inspect=<id>)
-  useEffect(() => {
-    if (searchParams.action === 'import') {
+  const clearNodeSearchParam = useCallback(
+    (key: 'action' | 'inspect') => {
+      void navigate({
+        search: (prev) => stripSearchParam(prev, key),
+        replace: true,
+      })
+    },
+    [navigate]
+  )
+
+  // Handle one-shot URL search params from Command Palette (?action=import or ?inspect=<id>)
+  useOneShotUrlAction({
+    value: searchParams.action === 'import' ? 'import' : undefined,
+    onConsume: () => {
       setImportDialogOpen(true)
-    }
-    if (searchParams.inspect) {
-      const targetId = `saved-${searchParams.inspect}`
-      if (savedNodes.some((n) => `saved-${n.id}` === targetId)) {
-        setInspectNodeId(targetId)
-      }
-    }
-  }, [searchParams.action, searchParams.inspect, savedNodes])
+    },
+    onClear: () => clearNodeSearchParam('action'),
+  })
+
+  const inspectTargetId = searchParams.inspect
+    ? `saved-${searchParams.inspect}`
+    : undefined
+  const hasInspectTarget = Boolean(
+    inspectTargetId &&
+      savedNodes.some((n) => `saved-${n.id}` === inspectTargetId)
+  )
+
+  useOneShotUrlAction({
+    value: inspectTargetId,
+    ready: hasInspectTarget,
+    onConsume: (targetId) => {
+      setInspectNodeId(targetId)
+    },
+    onClear: () => clearNodeSearchParam('inspect'),
+  })
 
   // Prune stale selected IDs when nodes change
   useEffect(() => {
@@ -1668,6 +1693,17 @@ function NodesPage() {
             setCreateInspectorOpen(true)
           }}
           onOpenImport={() => setImportDialogOpen(true)}
+          onCreateSubscriptionFromTags={() => {
+            const tags = Array.from(selectedTags)
+            if (tags.length === 0) return
+            void navigate({
+              to: '/subscription',
+              search: {
+                action: 'create',
+                tags: tags.join(','),
+              },
+            })
+          }}
           onOpenClearAll={() => setClearAllOpen(true)}
           canClearAll={savedNodes.length > 0}
         />
@@ -1815,6 +1851,17 @@ function NodesPage() {
           setTempSubUrl('')
           setTempSubOpen(true)
         }}
+        onCreateSubscription={() => {
+          const ids = Array.from(selectedNodeIds)
+          if (ids.length === 0) return
+          void navigate({
+            to: '/subscription',
+            search: {
+              action: 'create',
+              nodeIds: ids.join(','),
+            },
+          })
+        }}
         onBatchDisableSkipCert={() =>
           batchDisableSkipCertMutation.mutate(Array.from(selectedNodeIds))
         }
@@ -1838,6 +1885,9 @@ function NodesPage() {
           if (!open) {
             setCreateInspectorOpen(false)
             setInspectNodeId(null)
+            if (searchParams.inspect) {
+              clearNodeSearchParam('inspect')
+            }
           }
         }}
         isSaving={
@@ -1873,7 +1923,12 @@ function NodesPage() {
       {/* sing-box JSON / URI / Subscription Import Modal */}
       <SingboxImportDialog
         open={importDialogOpen}
-        onOpenChange={setImportDialogOpen}
+        onOpenChange={(open) => {
+          setImportDialogOpen(open)
+          if (!open && searchParams.action === 'import') {
+            clearNodeSearchParam('action')
+          }
+        }}
         existingTags={allUniqueTags}
         isSaving={batchCreateMutation.isPending}
         isFetchingSubscription={fetchSubscriptionMutation.isPending}

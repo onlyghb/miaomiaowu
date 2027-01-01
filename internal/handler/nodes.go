@@ -220,10 +220,107 @@ func (h *nodesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (h *nodesHandler) handleList(w http.ResponseWriter, r *http.Request) {
+func (h *nodesHandler) requireUsername(w http.ResponseWriter, r *http.Request) (string, bool) {
 	username := auth.UsernameFromContext(r.Context())
 	if username == "" {
 		writeError(w, http.StatusUnauthorized, errors.New("用户未认证"))
+		return "", false
+	}
+	return username, true
+}
+
+func (h *nodesHandler) parseNodeID(w http.ResponseWriter, idSegment string) (int64, bool) {
+	id, err := strconv.ParseInt(idSegment, 10, 64)
+	if err != nil || id <= 0 {
+		writeBadRequest(w, "无效的节点标识")
+		return 0, false
+	}
+	return id, true
+}
+
+func nodeErrorStatus(err error, fallbackStatus int) int {
+	if errors.Is(err, storage.ErrNodeNotFound) {
+		return http.StatusNotFound
+	}
+	return fallbackStatus
+}
+
+func (h *nodesHandler) loadNode(w http.ResponseWriter, r *http.Request, id int64, username string) (storage.Node, bool) {
+	node, err := h.repo.GetNode(r.Context(), id, username)
+	if err != nil {
+		writeError(w, nodeErrorStatus(err, http.StatusInternalServerError), err)
+		return storage.Node{}, false
+	}
+	return node, true
+}
+
+func (h *nodesHandler) persistUpdatedNode(
+	w http.ResponseWriter,
+	r *http.Request,
+	node storage.Node,
+	fallbackStatus int,
+	mapNotFound bool,
+	logResult bool,
+) {
+	updated, err := h.repo.UpdateNode(r.Context(), node)
+	if err != nil {
+		if logResult {
+			logger.Info("[节点更新] 数据库更新失败", "error", err)
+		}
+		status := fallbackStatus
+		if mapNotFound {
+			status = nodeErrorStatus(err, fallbackStatus)
+		}
+		writeError(w, status, err)
+		return
+	}
+
+	if logResult {
+		logger.Info("[节点更新] 数据库更新成功 - 节点ID, 节点名称", "id", updated.ID, "node_name", updated.NodeName)
+	}
+
+	respondJSON(w, http.StatusOK, map[string]any{
+		"node": convertNode(updated),
+	})
+}
+
+func (h *nodesHandler) runBatchNodeMutation(
+	w http.ResponseWriter,
+	r *http.Request,
+	username string,
+	nodeIDs []int64,
+	status string,
+	mutate func(node *storage.Node) bool,
+) {
+	var successCount, failCount, skippedCount int
+	var updatedNodes []nodeDTO
+	for _, nodeID := range nodeIDs {
+		node, err := h.repo.GetNode(r.Context(), nodeID, username)
+		if err != nil {
+			failCount++
+			continue
+		}
+		if !mutate(&node) {
+			skippedCount++
+			continue
+		}
+		updated, err := h.repo.UpdateNode(r.Context(), node)
+		if err != nil {
+			failCount++
+			continue
+		}
+		successCount++
+		updatedNodes = append(updatedNodes, convertNode(updated))
+	}
+	respondJSON(w, http.StatusOK, map[string]any{
+		"status": status, "success": successCount, "failed": failCount,
+		"skipped": skippedCount, "total": len(nodeIDs), "nodes": updatedNodes,
+	})
+}
+
+func (h *nodesHandler) handleList(w http.ResponseWriter, r *http.Request) {
+	username, ok := h.requireUsername(w, r)
+	if !ok {
 		return
 	}
 
@@ -239,9 +336,8 @@ func (h *nodesHandler) handleList(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *nodesHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
-	username := auth.UsernameFromContext(r.Context())
-	if username == "" {
-		writeError(w, http.StatusUnauthorized, errors.New("用户未认证"))
+	username, ok := h.requireUsername(w, r)
+	if !ok {
 		return
 	}
 
@@ -357,9 +453,8 @@ func (h *nodesHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *nodesHandler) handleBatchCreate(w http.ResponseWriter, r *http.Request) {
-	username := auth.UsernameFromContext(r.Context())
-	if username == "" {
-		writeError(w, http.StatusUnauthorized, errors.New("用户未认证"))
+	username, ok := h.requireUsername(w, r)
+	if !ok {
 		return
 	}
 
@@ -427,25 +522,18 @@ func (h *nodesHandler) handleBatchCreate(w http.ResponseWriter, r *http.Request)
 }
 
 func (h *nodesHandler) handleUpdate(w http.ResponseWriter, r *http.Request, idSegment string) {
-	username := auth.UsernameFromContext(r.Context())
-	if username == "" {
-		writeError(w, http.StatusUnauthorized, errors.New("用户未认证"))
+	username, ok := h.requireUsername(w, r)
+	if !ok {
 		return
 	}
 
-	id, err := strconv.ParseInt(idSegment, 10, 64)
-	if err != nil || id <= 0 {
-		writeBadRequest(w, "无效的节点标识")
+	id, ok := h.parseNodeID(w, idSegment)
+	if !ok {
 		return
 	}
 
-	existing, err := h.repo.GetNode(r.Context(), id, username)
-	if err != nil {
-		status := http.StatusInternalServerError
-		if errors.Is(err, storage.ErrNodeNotFound) {
-			status = http.StatusNotFound
-		}
-		writeError(w, status, err)
+	existing, ok := h.loadNode(w, r, id, username)
+	if !ok {
 		return
 	}
 
@@ -576,44 +664,22 @@ func (h *nodesHandler) handleUpdate(w http.ResponseWriter, r *http.Request, idSe
 		existing.RelayGroupName = req.RelayGroupName
 	}
 
-	updated, err := h.repo.UpdateNode(r.Context(), existing)
-	if err != nil {
-		logger.Info("[节点更新] 数据库更新失败", "error", err)
-		status := http.StatusBadRequest
-		if errors.Is(err, storage.ErrNodeNotFound) {
-			status = http.StatusNotFound
-		}
-		writeError(w, status, err)
-		return
-	}
-
-	logger.Info("[节点更新] 数据库更新成功 - 节点ID, 节点名称", "id", updated.ID, "node_name", updated.NodeName)
-
-	respondJSON(w, http.StatusOK, map[string]any{
-		"node": convertNode(updated),
-	})
+	h.persistUpdatedNode(w, r, existing, http.StatusBadRequest, true, true)
 }
 
 func (h *nodesHandler) handleUpdateServer(w http.ResponseWriter, r *http.Request, idSegment string) {
-	username := auth.UsernameFromContext(r.Context())
-	if username == "" {
-		writeError(w, http.StatusUnauthorized, errors.New("用户未认证"))
+	username, ok := h.requireUsername(w, r)
+	if !ok {
 		return
 	}
 
-	id, err := strconv.ParseInt(idSegment, 10, 64)
-	if err != nil || id <= 0 {
-		writeBadRequest(w, "无效的节点标识")
+	id, ok := h.parseNodeID(w, idSegment)
+	if !ok {
 		return
 	}
 
-	existing, err := h.repo.GetNode(r.Context(), id, username)
-	if err != nil {
-		status := http.StatusInternalServerError
-		if errors.Is(err, storage.ErrNodeNotFound) {
-			status = http.StatusNotFound
-		}
-		writeError(w, status, err)
+	existing, ok := h.loadNode(w, r, id, username)
+	if !ok {
 		return
 	}
 
@@ -649,41 +715,22 @@ func (h *nodesHandler) handleUpdateServer(w http.ResponseWriter, r *http.Request
 		existing.SingboxConfig = updatedSB
 	}
 
-	updated, err := h.repo.UpdateNode(r.Context(), existing)
-	if err != nil {
-		status := http.StatusBadRequest
-		if errors.Is(err, storage.ErrNodeNotFound) {
-			status = http.StatusNotFound
-		}
-		writeError(w, status, err)
-		return
-	}
-
-	respondJSON(w, http.StatusOK, map[string]any{
-		"node": convertNode(updated),
-	})
+	h.persistUpdatedNode(w, r, existing, http.StatusBadRequest, true, false)
 }
 
 func (h *nodesHandler) handleRestoreServer(w http.ResponseWriter, r *http.Request, idSegment string) {
-	username := auth.UsernameFromContext(r.Context())
-	if username == "" {
-		writeError(w, http.StatusUnauthorized, errors.New("用户未认证"))
+	username, ok := h.requireUsername(w, r)
+	if !ok {
 		return
 	}
 
-	id, err := strconv.ParseInt(idSegment, 10, 64)
-	if err != nil || id <= 0 {
-		writeBadRequest(w, "无效的节点标识")
+	id, ok := h.parseNodeID(w, idSegment)
+	if !ok {
 		return
 	}
 
-	existing, err := h.repo.GetNode(r.Context(), id, username)
-	if err != nil {
-		status := http.StatusInternalServerError
-		if errors.Is(err, storage.ErrNodeNotFound) {
-			status = http.StatusNotFound
-		}
-		writeError(w, status, err)
+	existing, ok := h.loadNode(w, r, id, username)
+	if !ok {
 		return
 	}
 
@@ -707,31 +754,17 @@ func (h *nodesHandler) handleRestoreServer(w http.ResponseWriter, r *http.Reques
 	// Clear original_server after restoring
 	existing.OriginalServer = ""
 
-	updated, err := h.repo.UpdateNode(r.Context(), existing)
-	if err != nil {
-		status := http.StatusBadRequest
-		if errors.Is(err, storage.ErrNodeNotFound) {
-			status = http.StatusNotFound
-		}
-		writeError(w, status, err)
-		return
-	}
-
-	respondJSON(w, http.StatusOK, map[string]any{
-		"node": convertNode(updated),
-	})
+	h.persistUpdatedNode(w, r, existing, http.StatusBadRequest, true, false)
 }
 
 func (h *nodesHandler) handleUpdateConfig(w http.ResponseWriter, r *http.Request, idSegment string) {
-	username := auth.UsernameFromContext(r.Context())
-	if username == "" {
-		writeError(w, http.StatusUnauthorized, errors.New("用户未认证"))
+	username, ok := h.requireUsername(w, r)
+	if !ok {
 		return
 	}
 
-	id, err := strconv.ParseInt(idSegment, 10, 64)
-	if err != nil || id <= 0 {
-		writeBadRequest(w, "无效的节点标识")
+	id, ok := h.parseNodeID(w, idSegment)
+	if !ok {
 		return
 	}
 
@@ -758,13 +791,8 @@ func (h *nodesHandler) handleUpdateConfig(w http.ResponseWriter, r *http.Request
 	}
 
 	// Get existing node
-	node, err := h.repo.GetNode(r.Context(), id, username)
-	if err != nil {
-		status := http.StatusInternalServerError
-		if errors.Is(err, storage.ErrNodeNotFound) {
-			status = http.StatusNotFound
-		}
-		writeError(w, status, err)
+	node, ok := h.loadNode(w, r, id, username)
+	if !ok {
 		return
 	}
 
@@ -784,36 +812,22 @@ func (h *nodesHandler) handleUpdateConfig(w http.ResponseWriter, r *http.Request
 	}
 
 	// Update node in database
-	updated, err := h.repo.UpdateNode(r.Context(), node)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
-	}
-
-	respondJSON(w, http.StatusOK, map[string]any{
-		"node": convertNode(updated),
-	})
+	h.persistUpdatedNode(w, r, node, http.StatusInternalServerError, false, false)
 }
 
 func (h *nodesHandler) handleDelete(w http.ResponseWriter, r *http.Request, idSegment string) {
-	username := auth.UsernameFromContext(r.Context())
-	if username == "" {
-		writeError(w, http.StatusUnauthorized, errors.New("用户未认证"))
+	username, ok := h.requireUsername(w, r)
+	if !ok {
 		return
 	}
 
-	id, err := strconv.ParseInt(idSegment, 10, 64)
-	if err != nil || id <= 0 {
-		writeBadRequest(w, "无效的节点标识")
+	id, ok := h.parseNodeID(w, idSegment)
+	if !ok {
 		return
 	}
 
 	if err := h.repo.DeleteNode(r.Context(), id, username); err != nil {
-		status := http.StatusInternalServerError
-		if errors.Is(err, storage.ErrNodeNotFound) {
-			status = http.StatusNotFound
-		}
-		writeError(w, status, err)
+		writeError(w, nodeErrorStatus(err, http.StatusInternalServerError), err)
 		return
 	}
 
@@ -821,9 +835,8 @@ func (h *nodesHandler) handleDelete(w http.ResponseWriter, r *http.Request, idSe
 }
 
 func (h *nodesHandler) handleClearAll(w http.ResponseWriter, r *http.Request) {
-	username := auth.UsernameFromContext(r.Context())
-	if username == "" {
-		writeError(w, http.StatusUnauthorized, errors.New("用户未认证"))
+	username, ok := h.requireUsername(w, r)
+	if !ok {
 		return
 	}
 
@@ -836,9 +849,8 @@ func (h *nodesHandler) handleClearAll(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *nodesHandler) handleBatchDelete(w http.ResponseWriter, r *http.Request) {
-	username := auth.UsernameFromContext(r.Context())
-	if username == "" {
-		writeError(w, http.StatusUnauthorized, errors.New("用户未认证"))
+	username, ok := h.requireUsername(w, r)
+	if !ok {
 		return
 	}
 
@@ -874,9 +886,8 @@ func (h *nodesHandler) handleBatchDelete(w http.ResponseWriter, r *http.Request)
 }
 
 func (h *nodesHandler) handleBatchRename(w http.ResponseWriter, r *http.Request) {
-	username := auth.UsernameFromContext(r.Context())
-	if username == "" {
-		writeError(w, http.StatusUnauthorized, errors.New("用户未认证"))
+	username, ok := h.requireUsername(w, r)
+	if !ok {
 		return
 	}
 
@@ -940,9 +951,8 @@ func (h *nodesHandler) handleBatchRename(w http.ResponseWriter, r *http.Request)
 }
 
 func (h *nodesHandler) handleBatchDisableSkipCert(w http.ResponseWriter, r *http.Request) {
-	username := auth.UsernameFromContext(r.Context())
-	if username == "" {
-		writeError(w, http.StatusUnauthorized, errors.New("用户未认证"))
+	username, ok := h.requireUsername(w, r)
+	if !ok {
 		return
 	}
 	var req struct {
@@ -952,31 +962,10 @@ func (h *nodesHandler) handleBatchDisableSkipCert(w http.ResponseWriter, r *http
 		writeBadRequest(w, "节点列表不能为空")
 		return
 	}
-	var successCount, failCount, skippedCount int
-	var updatedNodes []nodeDTO
-	for _, nodeID := range req.NodeIDs {
-		node, err := h.repo.GetNode(r.Context(), nodeID, username)
-		if err != nil {
-			failCount++
-			continue
-		}
+	h.runBatchNodeMutation(w, r, username, req.NodeIDs, "disabled", func(node *storage.Node) bool {
 		sbChanged := disableSkipCertVerifyInJSON(&node.SingboxConfig)
 		parsedChanged := disableSkipCertVerifyInJSON(&node.ParsedConfig)
-		if !sbChanged && !parsedChanged {
-			skippedCount++
-			continue
-		}
-		updated, err := h.repo.UpdateNode(r.Context(), node)
-		if err != nil {
-			failCount++
-			continue
-		}
-		successCount++
-		updatedNodes = append(updatedNodes, convertNode(updated))
-	}
-	respondJSON(w, http.StatusOK, map[string]any{
-		"status": "disabled", "success": successCount, "failed": failCount,
-		"skipped": skippedCount, "total": len(req.NodeIDs), "nodes": updatedNodes,
+		return sbChanged || parsedChanged
 	})
 }
 
@@ -984,9 +973,8 @@ func (h *nodesHandler) handleBatchDisableSkipCert(w http.ResponseWriter, r *http
 // 优先修改规范 sing-box 配置里的 tls.curve_preferences（追加/移除 X25519MLKEM768）；
 // 兼容旧 Clash ParsedConfig 里的 reality-opts.support-x25519mlkem768。
 func (h *nodesHandler) handleBatchRealityOptions(w http.ResponseWriter, r *http.Request) {
-	username := auth.UsernameFromContext(r.Context())
-	if username == "" {
-		writeError(w, http.StatusUnauthorized, errors.New("用户未认证"))
+	username, ok := h.requireUsername(w, r)
+	if !ok {
 		return
 	}
 	var req struct {
@@ -1005,32 +993,9 @@ func (h *nodesHandler) handleBatchRealityOptions(w http.ResponseWriter, r *http.
 		writeBadRequest(w, "至少选择一个需要修改的参数")
 		return
 	}
-	var successCount, failCount, skippedCount int
-	var updatedNodes []nodeDTO
-	for _, nodeID := range req.NodeIDs {
-		node, err := h.repo.GetNode(r.Context(), nodeID, username)
-		if err != nil {
-			failCount++
-			continue
-		}
+	h.runBatchNodeMutation(w, r, username, req.NodeIDs, "updated", func(node *storage.Node) bool {
 		changed := updateRealityMLKEMInJSON(&node.SingboxConfig, *req.SupportX25519MLKEM768)
-		changed = updateRealityMLKEMInJSON(&node.ParsedConfig, *req.SupportX25519MLKEM768) || changed
-		if !changed {
-			// 非 VLESS REALITY 节点,或已经是目标值
-			skippedCount++
-			continue
-		}
-		updated, err := h.repo.UpdateNode(r.Context(), node)
-		if err != nil {
-			failCount++
-			continue
-		}
-		successCount++
-		updatedNodes = append(updatedNodes, convertNode(updated))
-	}
-	respondJSON(w, http.StatusOK, map[string]any{
-		"status": "updated", "success": successCount, "failed": failCount,
-		"skipped": skippedCount, "total": len(req.NodeIDs), "nodes": updatedNodes,
+		return updateRealityMLKEMInJSON(&node.ParsedConfig, *req.SupportX25519MLKEM768) || changed
 	})
 }
 
@@ -1303,9 +1268,8 @@ func convertNodes(nodes []storage.Node) []nodeDTO {
 }
 
 func (h *nodesHandler) handleFetchSubscription(w http.ResponseWriter, r *http.Request) {
-	username := auth.UsernameFromContext(r.Context())
-	if username == "" {
-		writeError(w, http.StatusUnauthorized, errors.New("用户未认证"))
+	username, ok := h.requireUsername(w, r)
+	if !ok {
 		return
 	}
 
@@ -1364,6 +1328,7 @@ func (h *nodesHandler) handleFetchSubscription(w http.ResponseWriter, r *http.Re
 	// 如果需要跳过证书验证（仅影响拉取订阅的 HTTP client，不影响节点配置）
 	if fetchSkip {
 		client.Transport = &http.Transport{
+			// #nosec G402 -- admin explicitly opts in via fetch_skip_cert_verify for self-hosted/LAN subscription sources
 			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
 		}
 	}
@@ -1548,9 +1513,8 @@ func (h *nodesHandler) handleFetchSubscription(w http.ResponseWriter, r *http.Re
 // 前端把含 :// 的行发到这里（Surge INI 行仍由前端本地 parseSurgeLine 兜底）。
 // POST /api/admin/nodes/parse-uris  body: {content, force_node_skip_cert}
 func (h *nodesHandler) handleParseURIs(w http.ResponseWriter, r *http.Request) {
-	username := auth.UsernameFromContext(r.Context())
-	if username == "" {
-		writeError(w, http.StatusUnauthorized, errors.New("用户未认证"))
+	_, ok := h.requireUsername(w, r)
+	if !ok {
 		return
 	}
 	var req struct {
@@ -1612,9 +1576,7 @@ func decodeRawSingboxJSON(raw json.RawMessage) (string, error) {
 // using singbox.ConvertSingboxToClashProxy and substore.NewURIProducer().ProduceOne.
 // POST /api/admin/nodes/export-uri  body: {singbox_config, node_name?}
 func (h *nodesHandler) handleExportURI(w http.ResponseWriter, r *http.Request) {
-	username := auth.UsernameFromContext(r.Context())
-	if username == "" {
-		writeError(w, http.StatusUnauthorized, errors.New("用户未认证"))
+	if _, ok := h.requireUsername(w, r); !ok {
 		return
 	}
 
@@ -1681,9 +1643,7 @@ func (h *nodesHandler) handleExportURI(w http.ResponseWriter, r *http.Request) {
 // handleValidateNode performs stateless sing-box 1.14 schema validation via singbox.ValidateNodeJSON.
 // POST /api/admin/nodes/validate  body: {singbox_config, resource_kind?}
 func (h *nodesHandler) handleValidateNode(w http.ResponseWriter, r *http.Request) {
-	username := auth.UsernameFromContext(r.Context())
-	if username == "" {
-		writeError(w, http.StatusUnauthorized, errors.New("用户未认证"))
+	if _, ok := h.requireUsername(w, r); !ok {
 		return
 	}
 

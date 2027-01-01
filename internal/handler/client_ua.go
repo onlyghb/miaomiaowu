@@ -45,14 +45,9 @@ func detectClientTypeFromUA(ua string) string {
 	return ""
 }
 
-// resolveClientType translates ?t=auto (or omitted ?t=) to the format implied by User-Agent.
-// Unknown clients default to sing-box JSON output.
-func resolveClientType(r *http.Request) string {
-	clientType := strings.TrimSpace(r.URL.Query().Get("t"))
+func normalizeClientType(raw string) string {
+	clientType := strings.TrimSpace(raw)
 	if clientType == "" || strings.EqualFold(clientType, "auto") {
-		if detected := detectClientTypeFromUA(r.Header.Get("User-Agent")); detected != "" {
-			return detected
-		}
 		return "sing-box"
 	}
 	switch strings.ToLower(clientType) {
@@ -69,4 +64,17 @@ func resolveClientType(r *http.Request) string {
 	default:
 		return strings.ToLower(clientType)
 	}
+}
+
+// resolveClientType translates ?t=auto (or omitted ?t=) to the format implied by User-Agent.
+// Unknown clients default to sing-box JSON output.
+func resolveClientType(r *http.Request) string {
+	clientType := strings.TrimSpace(r.URL.Query().Get("t"))
+	if clientType == "" || strings.EqualFold(clientType, "auto") {
+		if detected := detectClientTypeFromUA(r.Header.Get("User-Agent")); detected != "" {
+			return detected
+		}
+		return "sing-box"
+	}
+	return normalizeClientType(clientType)
 }

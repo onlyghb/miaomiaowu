@@ -3,8 +3,10 @@
 
 set -e
 
-VERSION="v0.10.1"
-GITHUB_REPO="${GITHUB_REPO:-onlyghb/miaomiaowu}"
+DEFAULT_VERSION="v0.10.1"
+VERSION="${VERSION:-}"
+UPDATE_CHANNEL="${UPDATE_CHANNEL:-stable}"
+GITHUB_REPO="${GITHUB_REPO:-onlyghb/pandahouse}"
 VERSION_FILE=".version"
 PORT_FILE=".port"
 
@@ -24,8 +26,8 @@ case "$ARCH" in
         ;;
 esac
 
-DOWNLOAD_URL="https://github.com/${GITHUB_REPO}/releases/download/${VERSION}/${BINARY_NAME}"
-CHECKSUM_URL="https://github.com/${GITHUB_REPO}/releases/download/${VERSION}/checksums.txt"
+DOWNLOAD_URL=""
+CHECKSUM_URL=""
 DOWNLOAD_TMP_DIR=""
 
 cleanup_download_tmp() {
@@ -34,6 +36,88 @@ cleanup_download_tmp() {
     fi
 }
 trap cleanup_download_tmp EXIT
+
+# 校验端口号必须为 1-65535 的纯数字
+validate_port() {
+    local port="$1"
+    if [[ ! "$port" =~ ^[0-9]+$ ]] || [ "$((10#$port))" -lt 1 ] || [ "$((10#$port))" -gt 65535 ]; then
+        echo "❌ 无效端口号: ${port}（必须为 1-65535 之间的整数）" >&2
+        exit 1
+    fi
+}
+
+# 通过 HTTP 重定向探测最新稳定版 tag（避免触发未认证 GitHub API 限流）
+probe_latest_stable_tag() {
+    local latest_url="https://github.com/${GITHUB_REPO}/releases/latest"
+    local location=""
+
+    if command -v curl >/dev/null 2>&1; then
+        location=$(curl -sI --connect-timeout 10 --max-time 20 "$latest_url" 2>/dev/null \
+            | awk 'BEGIN{IGNORECASE=1} /^location:/ {sub(/\r$/, "", $2); print $2; exit}')
+    elif command -v wget >/dev/null 2>&1; then
+        location=$(wget --spider --max-redirect=0 --timeout=20 -S "$latest_url" 2>&1 \
+            | awk 'BEGIN{IGNORECASE=1} /^[[:space:]]*location:/ {sub(/\r$/, "", $2); print $2; exit}')
+    fi
+
+    if [[ "$location" =~ /releases/tag/([^/?#]+)$ ]]; then
+        printf '%s\n' "${BASH_REMATCH[1]}"
+        return 0
+    fi
+    return 1
+}
+
+# 检查指定 tag 的 checksums.txt 是否可访问
+release_tag_exists() {
+    local tag="$1"
+    local check_url="https://github.com/${GITHUB_REPO}/releases/download/${tag}/checksums.txt"
+
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsIL --connect-timeout 10 --max-time 20 "$check_url" >/dev/null 2>&1
+    elif command -v wget >/dev/null 2>&1; then
+        wget --spider --timeout=20 -q "$check_url" >/dev/null 2>&1
+    else
+        return 1
+    fi
+}
+
+# 根据 VERSION / UPDATE_CHANNEL 解析目标发布标签
+resolve_version() {
+    if [ -n "$VERSION" ]; then
+        echo "使用指定版本: $VERSION"
+        return 0
+    fi
+
+    local channel
+    channel=$(printf '%s' "$UPDATE_CHANNEL" | tr '[:upper:]' '[:lower:]')
+    case "$channel" in
+        rolling)
+            VERSION="latest-main"
+            echo "使用滚动通道 (rolling): $VERSION"
+            return 0
+            ;;
+        stable|"")
+            ;;
+        *)
+            echo "⚠️  未知更新通道 '${UPDATE_CHANNEL}'，将回退到 stable 通道" >&2
+            ;;
+    esac
+
+    local resolved=""
+    if resolved=$(probe_latest_stable_tag); then
+        VERSION="$resolved"
+        echo "已解析最新稳定版本: $VERSION"
+        return 0
+    fi
+
+    if [ -n "$DEFAULT_VERSION" ] && release_tag_exists "$DEFAULT_VERSION"; then
+        VERSION="$DEFAULT_VERSION"
+        echo "使用默认稳定版本: $VERSION"
+        return 0
+    fi
+
+    VERSION="latest-main"
+    echo "⚠️  仓库 ${GITHUB_REPO} 尚未发布正式稳定版（v*），已自动回退到滚动预发布版本: ${VERSION}" >&2
+}
 
 verify_checksum() {
     local binary_file="$1"
@@ -84,6 +168,9 @@ verify_checksum() {
 }
 
 download_and_verify_binary() {
+    DOWNLOAD_URL="https://github.com/${GITHUB_REPO}/releases/download/${VERSION}/${BINARY_NAME}"
+    CHECKSUM_URL="https://github.com/${GITHUB_REPO}/releases/download/${VERSION}/checksums.txt"
+
     cleanup_download_tmp
     DOWNLOAD_TMP_DIR=$(mktemp -d)
 
@@ -99,7 +186,9 @@ download_and_verify_binary() {
     fi
 
     verify_checksum "${DOWNLOAD_TMP_DIR}/${BINARY_NAME}" "${DOWNLOAD_TMP_DIR}/checksums.txt" "$BINARY_NAME"
+}
 
+install_binary() {
     chmod +x "${DOWNLOAD_TMP_DIR}/${BINARY_NAME}"
     mv "${DOWNLOAD_TMP_DIR}/${BINARY_NAME}" mmw
     cleanup_download_tmp
@@ -108,18 +197,10 @@ download_and_verify_binary() {
 
 # 安装函数
 install() {
+    resolve_version
     echo "正在下载并安装 Panda's House $VERSION ($ARCH)..."
 
-    # 下载并校验 SHA-256 后再替换和赋予执行权限
-    download_and_verify_binary
-
-    # 创建数据目录
-    mkdir -p data
-
-    # 保存版本信息
-    echo "$VERSION" > "$VERSION_FILE"
-
-    # 询问端口号（支持非交互式环境）
+    # 询问并校验端口号（支持非交互式环境）
     echo ""
     if [ -t 0 ]; then
         # 交互式环境
@@ -134,6 +215,17 @@ install() {
         PORT="${PORT:-8080}"
         echo "使用端口: $PORT"
     fi
+    validate_port "$PORT"
+
+    # 下载并校验 SHA-256 后再替换和赋予执行权限
+    download_and_verify_binary
+    install_binary
+
+    # 创建数据目录
+    mkdir -p data
+
+    # 保存版本信息
+    echo "$VERSION" > "$VERSION_FILE"
 
     # 保存端口配置
     echo "$PORT" > "$PORT_FILE"
@@ -172,32 +264,7 @@ update() {
         CURRENT_VERSION=$(cat "$VERSION_FILE")
         echo "当前版本: $CURRENT_VERSION"
     fi
-    echo "目标版本: $VERSION ($ARCH)"
-    echo ""
-
-    # 查找并停止运行中的进程
-    if pgrep -f "./mmw" > /dev/null; then
-        echo "停止运行中的服务..."
-        pkill -f "./mmw" || true
-        sleep 2
-    fi
-
-    # 备份当前版本
-    if [ -f "mmw" ]; then
-        echo "备份当前版本..."
-        cp mmw mmw.bak
-    fi
-
-    # 下载并校验新版本（校验失败时不覆盖现有 mmw）
-    echo "下载新版本..."
-    download_and_verify_binary
-
-    # 保存版本信息
-    echo "$VERSION" > "$VERSION_FILE"
-
-    # 询问端口号（支持非交互式环境）
-    echo ""
-    # 尝试读取之前保存的端口号
+    # 询问并校验端口号（在停止现有进程前完成校验）
     SAVED_PORT=""
     if [ -f "$PORT_FILE" ]; then
         SAVED_PORT=$(cat "$PORT_FILE")
@@ -225,8 +292,31 @@ update() {
         PORT="${PORT:-${SAVED_PORT:-8080}}"
         echo "使用端口: $PORT"
     fi
+    validate_port "$PORT"
 
-    # 保存端口配置
+    # 解析目标版本并在临时目录中下载与校验（现有进程继续运行）
+    resolve_version
+    echo "目标版本: $VERSION ($ARCH)"
+    echo ""
+    echo "下载新版本..."
+    download_and_verify_binary
+
+    # 仅在下载和 SHA-256 校验通过后再停止进程、备份并替换
+    if pgrep -f "./mmw" > /dev/null; then
+        echo "停止运行中的服务..."
+        pkill -f "./mmw" || true
+        sleep 2
+    fi
+
+    if [ -f "mmw" ]; then
+        echo "备份当前版本..."
+        cp mmw mmw.bak
+    fi
+
+    install_binary
+
+    # 保存版本与端口信息
+    echo "$VERSION" > "$VERSION_FILE"
     echo "$PORT" > "$PORT_FILE"
 
     # 设置环境变量并运行

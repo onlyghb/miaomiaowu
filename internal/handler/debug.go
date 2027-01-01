@@ -306,7 +306,7 @@ func (h *debugHandler) handleDownload(w http.ResponseWriter, r *http.Request, us
 	// 检查文件是否存在
 	fileInfo, err := os.Stat(filePath)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, os.ErrNotExist) {
 			writeError(w, http.StatusNotFound, errors.New("文件不存在"))
 			return
 		}

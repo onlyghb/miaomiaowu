@@ -245,3 +245,101 @@ func TestSubscribeFileReadMethodsHydrationAndNotFound(t *testing.T) {
 		})
 	}
 }
+
+func TestGetUserSubscriptionsHydration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "user_subs_hydration.db")
+	repo, err := NewTrafficRepository(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+
+	ctx := context.Background()
+
+	if err := repo.CreateUser(ctx, "alice", "alice@example.com", "Alice", "hash", RoleUser, ""); err != nil {
+		t.Fatalf("create user alice: %v", err)
+	}
+
+	expireAt := time.Date(2027, 8, 20, 15, 0, 0, 0, time.UTC)
+	limitGB := 500.0
+	cappedRaw, err := repo.CreateSubscribeFile(ctx, SubscribeFile{
+		Name:             "capped-raw",
+		Description:      "raw output with cap",
+		Type:             SubscribeTypeCreate,
+		Filename:         "capped-raw.json",
+		TemplateFilename: "base.json",
+		SelectedTags:     []string{"hk"},
+		SelectedNodeIDs:  []int64{1, 2},
+		ExpireAt:         &expireAt,
+		RawOutput:        true,
+		TrafficLimit:     &limitGB,
+		AllNodes:         false,
+	})
+	if err != nil {
+		t.Fatalf("create capped-raw subscribe file: %v", err)
+	}
+
+	unlimited, err := repo.CreateSubscribeFile(ctx, SubscribeFile{
+		Name:     "unlimited-sub",
+		Type:     SubscribeTypeCreate,
+		Filename: "unlimited.json",
+		AllNodes: true,
+	})
+	if err != nil {
+		t.Fatalf("create unlimited subscribe file: %v", err)
+	}
+
+	if err := repo.SetUserSubscriptions(ctx, "alice", []int64{cappedRaw.ID, unlimited.ID}); err != nil {
+		t.Fatalf("assign subscriptions to alice: %v", err)
+	}
+
+	subs, err := repo.GetUserSubscriptions(ctx, "alice")
+	if err != nil {
+		t.Fatalf("GetUserSubscriptions: %v", err)
+	}
+	if len(subs) != 2 {
+		t.Fatalf("got %d user subscriptions, want 2", len(subs))
+	}
+
+	byID := make(map[int64]SubscribeFile, len(subs))
+	for _, s := range subs {
+		byID[s.ID] = s
+	}
+
+	gotCapped, ok := byID[cappedRaw.ID]
+	if !ok {
+		t.Fatalf("cappedRaw subscription not returned")
+	}
+	if !gotCapped.RawOutput {
+		t.Fatalf("expected RawOutput=true, got false")
+	}
+	if gotCapped.TrafficLimit == nil || *gotCapped.TrafficLimit != limitGB {
+		t.Fatalf("expected TrafficLimit=%v, got %v", limitGB, gotCapped.TrafficLimit)
+	}
+	if gotCapped.ExpireAt == nil || !gotCapped.ExpireAt.UTC().Equal(expireAt) {
+		t.Fatalf("expected ExpireAt=%v, got %v", expireAt, gotCapped.ExpireAt)
+	}
+	if !reflect.DeepEqual(gotCapped.SelectedTags, []string{"hk"}) {
+		t.Fatalf("SelectedTags mismatch: %v", gotCapped.SelectedTags)
+	}
+	if !reflect.DeepEqual(gotCapped.SelectedNodeIDs, []int64{1, 2}) {
+		t.Fatalf("SelectedNodeIDs mismatch: %v", gotCapped.SelectedNodeIDs)
+	}
+
+	gotUnlimited, ok := byID[unlimited.ID]
+	if !ok {
+		t.Fatalf("unlimited subscription not returned")
+	}
+	if gotUnlimited.RawOutput {
+		t.Fatalf("expected RawOutput=false, got true")
+	}
+	if gotUnlimited.TrafficLimit != nil {
+		t.Fatalf("expected nil TrafficLimit for unlimited sub, got %v", *gotUnlimited.TrafficLimit)
+	}
+	if gotUnlimited.ExpireAt != nil {
+		t.Fatalf("expected nil ExpireAt for unlimited sub, got %v", gotUnlimited.ExpireAt)
+	}
+	if !gotUnlimited.AllNodes {
+		t.Fatalf("expected AllNodes=true, got false")
+	}
+}

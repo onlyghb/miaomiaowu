@@ -9,6 +9,8 @@ import {
   SlidersHorizontal,
 } from 'lucide-react'
 import { api } from '@/lib/api'
+import { cn } from '@/lib/utils'
+import { useGuardedDialogClose } from '@/hooks/use-guarded-dialog-close'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -76,6 +78,7 @@ export function SingboxTemplateStudioDialog({
   onSave,
 }: SingboxTemplateStudioDialogProps) {
   const [editorMode, setEditorMode] = useState<'visual' | 'json'>('visual')
+  const [mobilePane, setMobilePane] = useState<'editor' | 'preview'>('editor')
   const [activeSection, setActiveSection] = useState<StudioSection>('outbounds')
   const [rawText, setRawText] = useState(initialContent)
   const [doc, setDoc] = useState<SingboxTemplateDoc | null>(() => {
@@ -89,7 +92,6 @@ export function SingboxTemplateStudioDialog({
   const [isValidating, setIsValidating] = useState(false)
   const [baselineFilename, setBaselineFilename] = useState(filename)
   const [baselineContent, setBaselineContent] = useState(initialContent)
-  const [showUnsavedDialog, setShowUnsavedDialog] = useState(false)
 
   const validateSeqRef = useRef(0)
   const wasOpenRef = useRef(false)
@@ -98,7 +100,6 @@ export function SingboxTemplateStudioDialog({
   useEffect(() => {
     if (!open) {
       wasOpenRef.current = false
-      setShowUnsavedDialog(false)
       return
     }
     if (!wasOpenRef.current) {
@@ -110,9 +111,9 @@ export function SingboxTemplateStudioDialog({
       setDoc(parsed.doc)
       setLocalParseError(parsed.error)
       setEditorMode(parsed.doc ? 'visual' : 'json')
+      setMobilePane('editor')
       setActiveSection('outbounds')
       setValidation(null)
-      setShowUnsavedDialog(false)
     }
   }, [open, initialContent, filename, mode])
 
@@ -201,13 +202,18 @@ export function SingboxTemplateStudioDialog({
 
   const isDirty = rawText !== baselineContent || filename !== baselineFilename
 
-  const handleRequestClose = () => {
-    if (isDirty && !isSaving) {
-      setShowUnsavedDialog(true)
-      return
-    }
-    onOpenChange(false)
-  }
+  const {
+    confirmDiscardOpen,
+    requestClose,
+    handleOpenChange,
+    handleCancelDiscard,
+    handleConfirmDiscard,
+  } = useGuardedDialogClose({
+    open,
+    onOpenChange,
+    isDirty,
+    isPending: isSaving,
+  })
 
   const canSave =
     !isSaving &&
@@ -217,28 +223,19 @@ export function SingboxTemplateStudioDialog({
 
   return (
     <>
-      <Dialog
-        open={open}
-        onOpenChange={(nextOpen) => {
-          if (!nextOpen) {
-            handleRequestClose()
-          } else {
-            onOpenChange(true)
-          }
-        }}
-      >
+      <Dialog open={open} onOpenChange={handleOpenChange}>
         <DialogContent
           showCloseButton={false}
           className='flex h-[min(90vh,760px)] w-[min(96vw,1200px)] max-w-[1200px] flex-col gap-0 overflow-hidden p-0 sm:max-w-[1200px]'
         >
           {/* Top Dialog Header Bar */}
-          <header className='bg-card flex h-16 shrink-0 items-center justify-between gap-3 border-b px-5 sm:px-6'>
-            <div className='flex min-w-0 items-center gap-3'>
+          <header className='bg-card flex shrink-0 flex-col gap-2.5 border-b px-4 py-3 sm:px-6 lg:h-16 lg:flex-row lg:items-center lg:justify-between lg:gap-3 lg:py-0'>
+            <div className='flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3'>
               <div className='bg-primary/15 text-primary flex size-9 shrink-0 items-center justify-center rounded-lg'>
                 <Code2 className='size-5' />
               </div>
-              <div className='min-w-0'>
-                <div className='flex items-center gap-2'>
+              <div className='min-w-0 flex-1'>
+                <div className='flex min-w-0 items-center gap-2'>
                   {mode === 'create' ? (
                     <>
                       <DialogTitle className='sr-only'>
@@ -249,7 +246,7 @@ export function SingboxTemplateStudioDialog({
                         value={filename}
                         onChange={(e) => onFilenameChange?.(e.target.value)}
                         placeholder='singbox_v114_custom.json'
-                        className='h-7 w-64 font-mono text-sm font-semibold'
+                        className='h-8 min-w-0 flex-1 font-mono text-sm font-semibold lg:h-7 lg:w-64 lg:flex-none'
                       />
                     </>
                   ) : (
@@ -263,59 +260,109 @@ export function SingboxTemplateStudioDialog({
                     </span>
                   )}
                 </div>
-                <DialogDescription className='text-muted-foreground text-xs'>
+                <DialogDescription className='text-muted-foreground truncate text-xs'>
                   编辑模板配置 · sing-box 1.14 架构
                 </DialogDescription>
               </div>
             </div>
 
-            <div className='flex shrink-0 items-center gap-2.5'>
+            <div className='flex shrink-0 items-center justify-between gap-2 lg:justify-end lg:gap-2.5'>
               {/* Header Validation Status Badge */}
               {isValidating ? (
-                <span className='bg-muted text-muted-foreground hidden items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium sm:inline-flex'>
+                <span className='bg-muted text-muted-foreground inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium'>
                   <Loader2 className='size-3.5 animate-spin' />
                   正在校验 1.14 Schema
                 </span>
               ) : isValid ? (
-                <span className='bg-secondary text-secondary-foreground hidden items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium sm:inline-flex'>
+                <span className='bg-secondary text-secondary-foreground inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium'>
                   <ShieldCheck className='size-3.5 text-teal-600 dark:text-teal-400' />
                   已通过 1.14 校验
                 </span>
               ) : (
-                <span className='bg-destructive/10 text-destructive border-destructive/30 hidden items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium sm:inline-flex'>
+                <span className='bg-destructive/10 text-destructive border-destructive/30 inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium'>
                   <AlertTriangle className='size-3.5' />
                   发现 {totalErrors} 处问题
                 </span>
               )}
 
-              <Button
-                type='button'
-                size='sm'
-                disabled={!canSave}
-                onClick={() => onSave(filename.trim(), rawText)}
-              >
-                {isSaving ? (
-                  <Loader2 className='mr-1.5 size-4 animate-spin' />
-                ) : (
-                  <Save className='mr-1.5 size-4' />
-                )}
-                {mode === 'create' ? '创建' : '保存'}
-              </Button>
-              <Button
-                type='button'
-                variant='outline'
-                size='sm'
-                onClick={handleRequestClose}
-              >
-                关闭
-              </Button>
+              <div className='flex shrink-0 items-center gap-2'>
+                <Button
+                  type='button'
+                  size='sm'
+                  disabled={!canSave}
+                  onClick={() => onSave(filename.trim(), rawText)}
+                >
+                  {isSaving ? (
+                    <Loader2 className='mr-1.5 size-4 animate-spin' />
+                  ) : (
+                    <Save className='mr-1.5 size-4' />
+                  )}
+                  {mode === 'create' ? '创建' : '保存'}
+                </Button>
+                <Button
+                  type='button'
+                  variant='outline'
+                  size='sm'
+                  onClick={requestClose}
+                >
+                  关闭
+                </Button>
+              </div>
             </div>
           </header>
+
+          {/* Mobile Pane Switcher (below lg) */}
+          <div className='bg-muted/30 flex shrink-0 items-center border-b px-4 py-2 lg:hidden'>
+            <div
+              role='tablist'
+              aria-label='模板编辑与预览切换'
+              className='bg-muted grid w-full grid-cols-2 rounded-lg border p-0.5'
+            >
+              <button
+                type='button'
+                role='tab'
+                aria-selected={mobilePane === 'editor'}
+                onClick={() => setMobilePane('editor')}
+                className={cn(
+                  'rounded-md px-3 py-1.5 text-xs font-medium transition-all',
+                  mobilePane === 'editor'
+                    ? 'bg-background text-foreground shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground'
+                )}
+              >
+                编辑配置
+              </button>
+              <button
+                type='button'
+                role='tab'
+                aria-selected={mobilePane === 'preview'}
+                onClick={() => setMobilePane('preview')}
+                className={cn(
+                  'inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-all',
+                  mobilePane === 'preview'
+                    ? 'bg-background text-foreground shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground'
+                )}
+              >
+                <span>JSON 预览</span>
+                {totalErrors > 0 ? (
+                  <span className='bg-destructive text-destructive-foreground inline-flex size-4 items-center justify-center rounded-full text-[10px] font-semibold'>
+                    {totalErrors}
+                  </span>
+                ) : null}
+              </button>
+            </div>
+          </div>
 
           {/* Main Two-Column Split Body */}
           <div className='flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row'>
             {/* Left Pane (52% width): Visual Template Studio */}
-            <section className='bg-background flex min-h-0 flex-1 flex-col lg:w-[52%] lg:flex-none'>
+            <section
+              className={cn(
+                'bg-background flex min-h-0 flex-1 flex-col lg:flex lg:w-[52%] lg:flex-none',
+                mobilePane !== 'editor' && 'hidden'
+              )}
+            >
               {/* Segmented Mode Switch + Preset Dropdown */}
               <div className='flex shrink-0 flex-wrap items-center justify-between gap-3 px-5 pt-4 pb-3 sm:px-6'>
                 <div className='bg-muted inline-flex rounded-lg border p-1'>
@@ -485,6 +532,10 @@ export function SingboxTemplateStudioDialog({
 
             {/* Right Pane (48% width): Live Schema-Validated JSON Preview */}
             <SingboxJsonPreview
+              className={cn(
+                'border-t-0 lg:border-l',
+                mobilePane !== 'preview' && 'hidden lg:flex'
+              )}
               jsonText={rawText}
               validation={validation}
               isValidating={isValidating}
@@ -494,6 +545,7 @@ export function SingboxTemplateStudioDialog({
                 if (!localParseError && doc) {
                   setEditorMode('visual')
                   setActiveSection(section)
+                  setMobilePane('editor')
                 }
               }}
             />
@@ -502,12 +554,9 @@ export function SingboxTemplateStudioDialog({
       </Dialog>
 
       <UnsavedChangesAlertDialog
-        open={showUnsavedDialog}
-        onCancel={() => setShowUnsavedDialog(false)}
-        onDiscard={() => {
-          setShowUnsavedDialog(false)
-          onOpenChange(false)
-        }}
+        open={confirmDiscardOpen}
+        onCancel={handleCancelDiscard}
+        onDiscard={handleConfirmDiscard}
       />
     </>
   )

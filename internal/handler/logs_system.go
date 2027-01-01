@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -56,7 +57,7 @@ func (h *SystemLogHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	rawTail, err := tailFile(logger.SystemLogPath, scanLines)
 	if err != nil {
 		abs, _ := filepath.Abs(logger.SystemLogPath)
-		if os.IsNotExist(err) {
+		if errors.Is(err, os.ErrNotExist) {
 			// 文件不存在（全新部署还没写日志）不算错误，返回空列表 —— 但带上绝对路径,
 			// 便于排查"服务器有日志但页面空"(通常是 systemd WorkingDirectory
 			// 与代码相对路径 data/logs 不一致,导致接口读的根本不是 logger 写的那个文件)。

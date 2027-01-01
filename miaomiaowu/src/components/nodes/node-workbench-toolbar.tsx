@@ -1,8 +1,11 @@
+import { Link } from '@tanstack/react-router'
 import {
   Activity,
   Eye,
   EyeOff,
+  FilePlus2,
   Gauge,
+  Link2,
   MoreHorizontal,
   Plus,
   RefreshCw,
@@ -61,6 +64,7 @@ interface NodeWorkbenchToolbarProps {
   onSyncExternal: () => void
   onOpenCreate: () => void
   onOpenImport: () => void
+  onCreateSubscriptionFromTags?: () => void
   onOpenClearAll: () => void
   canClearAll: boolean
 }
@@ -120,6 +124,7 @@ export function NodeWorkbenchToolbar({
   onSyncExternal,
   onOpenCreate,
   onOpenImport,
+  onCreateSubscriptionFromTags,
   onOpenClearAll,
   canClearAll,
 }: NodeWorkbenchToolbarProps) {
@@ -140,6 +145,18 @@ export function NodeWorkbenchToolbar({
         </div>
 
         <div className='flex flex-wrap items-center gap-2'>
+          <Button
+            type='button'
+            variant='outline'
+            size='sm'
+            asChild
+            className='h-9 gap-1.5'
+          >
+            <Link to='/subscription'>
+              <Link2 className='size-4' />
+              <span>订阅中心</span>
+            </Link>
+          </Button>
           <Button
             type='button'
             variant='outline'
@@ -263,6 +280,19 @@ export function NodeWorkbenchToolbar({
               </button>
             )}
           </div>
+
+          {selectedTags.size > 0 && onCreateSubscriptionFromTags ? (
+            <Button
+              type='button'
+              variant='outline'
+              size='sm'
+              onClick={onCreateSubscriptionFromTags}
+              className='h-8 gap-1.5 px-2.5 text-xs'
+            >
+              <FilePlus2 className='size-3.5' />
+              <span>创建订阅 ({selectedTags.size} 个标签)</span>
+            </Button>
+          ) : null}
 
           {hasActiveFilters && (
             <Button

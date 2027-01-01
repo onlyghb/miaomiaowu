@@ -130,14 +130,14 @@ export function UserMenu() {
             variant='outline'
             size='sm'
             aria-label={`用户菜单: ${displayName}`}
-            className='user-menu-trigger pixel-button h-9 min-w-0 justify-center gap-2 overflow-hidden px-2 py-2 sm:min-w-[120px] sm:gap-2 sm:px-3'
+            className='user-menu-trigger pixel-button h-9 min-w-0 justify-center gap-1.5 overflow-hidden px-1.5 py-2 sm:px-2 md:min-w-[104px] md:gap-2 md:px-2.5 xl:min-w-[120px] xl:px-3'
           >
             <span className='sr-only'>{`用户菜单: ${displayName}`}</span>
             <Avatar className='um-avatar size-7 border-[1.5px] border-[color:rgba(241,140,110,0.45)] shadow-[2px_2px_0_rgba(0,0,0,0.2)]'>
               <AvatarImage src={avatarSrc} alt={displayName} />
               <AvatarFallback>{fallbackText || '用户'}</AvatarFallback>
             </Avatar>
-            <div className='hidden sm:flex sm:flex-col sm:items-center sm:leading-tight'>
+            <div className='hidden md:flex md:flex-col md:items-center md:leading-tight'>
               <span className='um-name max-w-[70px] truncate text-sm font-semibold'>
                 {displayName}
               </span>

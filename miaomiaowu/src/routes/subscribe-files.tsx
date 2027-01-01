@@ -1,12 +1,13 @@
 import { createFileRoute, redirect } from '@tanstack/react-router'
-import { toast } from 'sonner'
+import { enqueueRedirectNotice } from '@/lib/redirect-notice'
 import { requireAuth } from '@/lib/route-guards'
 
 export const Route = createFileRoute('/subscribe-files')({
   beforeLoad: () => {
     requireAuth({ redirectTo: '/', replace: true })
-    toast.info('该页面已整合至订阅中心', {
+    enqueueRedirectNotice({
       id: 'legacy-subscription-redirect',
+      message: '该页面已整合至订阅中心',
     })
     throw redirect({ to: '/subscription', replace: true })
   },
