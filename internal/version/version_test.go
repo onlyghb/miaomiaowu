@@ -59,3 +59,38 @@ func TestEffectiveUpdateChannel(t *testing.T) {
 		t.Fatalf("expected build-time channel %q when env is empty, got %q", UpdateChannelRolling, got)
 	}
 }
+
+func TestEffectiveUpdateRepo(t *testing.T) {
+	origRepo := UpdateRepo
+	t.Cleanup(func() {
+		UpdateRepo = origRepo
+	})
+
+	UpdateRepo = DefaultUpdateRepo
+	t.Setenv("MMW_UPDATE_REPO", "")
+	if got := EffectiveUpdateRepo(); got != "onlyghb/pandahouse" {
+		t.Fatalf("expected default repo %q, got %q", "onlyghb/pandahouse", got)
+	}
+
+	t.Setenv("MMW_UPDATE_REPO", "example/custom-repo")
+	if got := EffectiveUpdateRepo(); got != "example/custom-repo" {
+		t.Fatalf("expected env repo %q, got %q", "example/custom-repo", got)
+	}
+
+	t.Setenv("MMW_UPDATE_REPO", "  /example/custom-repo/  ")
+	if got := EffectiveUpdateRepo(); got != "example/custom-repo" {
+		t.Fatalf("expected trimmed env repo %q, got %q", "example/custom-repo", got)
+	}
+
+	t.Setenv("MMW_UPDATE_REPO", " / ")
+	UpdateRepo = "  /fork-owner/pandahouse/ "
+	if got := EffectiveUpdateRepo(); got != "fork-owner/pandahouse" {
+		t.Fatalf("expected build-time repo %q when env trims to empty, got %q", "fork-owner/pandahouse", got)
+	}
+
+	t.Setenv("MMW_UPDATE_REPO", "")
+	UpdateRepo = "   "
+	if got := EffectiveUpdateRepo(); got != "onlyghb/pandahouse" {
+		t.Fatalf("expected fallback to default repo %q when UpdateRepo is blank, got %q", "onlyghb/pandahouse", got)
+	}
+}
