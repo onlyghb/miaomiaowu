@@ -29,6 +29,12 @@ import { Textarea } from '@/components/ui/textarea'
 import { UnsavedChangesAlertDialog } from '@/components/subscription/unsaved-changes-alert-dialog'
 import { SingboxJsonPreview } from './singbox-json-preview'
 import {
+  ExperimentalSection,
+  InboundsSection,
+  LogSection,
+  ServicesSection,
+} from './singbox-studio-extra-sections'
+import {
   DnsSection,
   EndpointsSection,
   HttpClientsSection,
@@ -58,10 +64,14 @@ interface SingboxTemplateStudioDialogProps {
 
 const SECTION_TABS: Array<{ id: StudioSection; label: string }> = [
   { id: 'outbounds', label: '出站分组' },
+  { id: 'inbounds', label: '入站' },
   { id: 'endpoints', label: '端点' },
   { id: 'route', label: '路由与规则集' },
   { id: 'dns', label: 'DNS' },
   { id: 'http_clients', label: 'HTTP 客户端' },
+  { id: 'log', label: '日志' },
+  { id: 'services', label: '服务' },
+  { id: 'experimental', label: '实验性' },
 ]
 
 export function SingboxTemplateStudioDialog({
@@ -421,6 +431,9 @@ export function SingboxTemplateStudioDialog({
                         onNavigateSection={setActiveSection}
                       />
                     )}
+                    {activeSection === 'inbounds' && (
+                      <InboundsSection doc={doc} onChange={handleDocChange} />
+                    )}
                     {activeSection === 'endpoints' && (
                       <EndpointsSection
                         doc={doc}
@@ -447,6 +460,18 @@ export function SingboxTemplateStudioDialog({
                         doc={doc}
                         onChange={handleDocChange}
                         onNavigateSection={setActiveSection}
+                      />
+                    )}
+                    {activeSection === 'log' && (
+                      <LogSection doc={doc} onChange={handleDocChange} />
+                    )}
+                    {activeSection === 'services' && (
+                      <ServicesSection doc={doc} onChange={handleDocChange} />
+                    )}
+                    {activeSection === 'experimental' && (
+                      <ExperimentalSection
+                        doc={doc}
+                        onChange={handleDocChange}
                       />
                     )}
                   </div>

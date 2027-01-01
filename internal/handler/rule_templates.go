@@ -11,12 +11,66 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 const (
 	maxTemplatePreviewNodes = 100
 	maxTemplatePreviewBytes = 2 << 20
 )
+
+type SingboxTemplateSummary struct {
+	Name            string `json:"name"`
+	OutboundCount   int    `json:"outbound_count"`
+	EndpointCount   int    `json:"endpoint_count"`
+	RuleCount       int    `json:"rule_count"`
+	DnsServerCount  int    `json:"dns_server_count"`
+	Valid           bool   `json:"valid"`
+	ErrorCount      int    `json:"error_count"`
+	DeprecatedCount int    `json:"deprecated_count"`
+	SizeBytes       int64  `json:"size_bytes"`
+	UpdatedAt       string `json:"updated_at,omitempty"`
+}
+
+func summarizeSingboxTemplate(name, content string, sizeBytes int64, modTime time.Time) SingboxTemplateSummary {
+	summary := SingboxTemplateSummary{
+		Name:      name,
+		SizeBytes: sizeBytes,
+	}
+	if !modTime.IsZero() {
+		summary.UpdatedAt = modTime.UTC().Format(time.RFC3339)
+	}
+
+	validation := validateSingboxTemplateDetailed(content)
+	summary.Valid = validation.Valid
+	summary.ErrorCount = validation.ErrorCount
+	summary.DeprecatedCount = validation.DeprecatedCount
+
+	if root, err := parseSingboxTemplate(content); err == nil {
+		if obs, err := root.objectList("outbounds"); err == nil {
+			summary.OutboundCount = len(obs)
+		}
+		if eps, err := root.objectList("endpoints"); err == nil {
+			summary.EndpointCount = len(eps)
+		}
+		if rawRoute, ok := root.vals["route"]; ok {
+			if routeObj, err := parseSBObject(rawRoute); err == nil {
+				if rules, err := routeObj.objectList("rules"); err == nil {
+					summary.RuleCount = len(rules)
+				}
+			}
+		}
+		if rawDNS, ok := root.vals["dns"]; ok {
+			if dnsObj, err := parseSBObject(rawDNS); err == nil {
+				if servers, err := dnsObj.objectList("servers"); err == nil {
+					summary.DnsServerCount = len(servers)
+				}
+			}
+		}
+	}
+
+	return summary
+}
 
 type SingboxTemplatePreviewResponse struct {
 	Valid          bool                             `json:"valid"`
@@ -130,15 +184,36 @@ func (h *RuleTemplatesHandler) handleListTemplates(w http.ResponseWriter, r *htt
 	}
 
 	templates := make([]string, 0)
+	summaries := make([]SingboxTemplateSummary, 0)
 	for _, entry := range entries {
 		if !entry.IsDir() && isSingboxTemplateFile(entry.Name()) {
-			templates = append(templates, entry.Name())
+			name := entry.Name()
+			templates = append(templates, name)
+			templatePath := filepath.Join(templatesDir, name)
+			var sizeBytes int64
+			var modTime time.Time
+			if info, infoErr := entry.Info(); infoErr == nil {
+				sizeBytes = info.Size()
+				modTime = info.ModTime()
+			}
+			contentBytes, readErr := os.ReadFile(templatePath)
+			if readErr != nil {
+				summaries = append(summaries, SingboxTemplateSummary{
+					Name:       name,
+					Valid:      false,
+					ErrorCount: 1,
+					SizeBytes:  sizeBytes,
+				})
+				continue
+			}
+			summaries = append(summaries, summarizeSingboxTemplate(name, string(contentBytes), sizeBytes, modTime))
 		}
 	}
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"templates": templates,
+		"summaries": summaries,
 	})
 }
 
