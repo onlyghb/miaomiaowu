@@ -42,7 +42,7 @@ vi.mock('@/hooks/use-version-check', () => ({
     currentVersion: '0.10.1',
     currentCommit: 'abcdef0',
     hasUpdate: false,
-    releaseUrl: 'https://github.com/onlyghb/miaomiaowu/releases',
+    releaseUrl: 'https://github.com/onlyghb/pandahouse/releases',
   }),
 }))
 

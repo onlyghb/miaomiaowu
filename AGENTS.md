@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Local development, git hooks, and CI verification guide for **Panda's House** (`onlyghb/miaomiaowu`).
+Local development, git hooks, and CI verification guide for **Panda's House** (`onlyghb/pandahouse`).
 
 ## Required Toolchain
 
@@ -22,6 +22,7 @@ This sets `git config core.hooksPath .githooks` and ensures `.githooks/*` are ex
   - Runs `scripts/check-no-binaries.sh --staged` to block compiled binaries or oversized files (including typechanges replacing symlinks with regular files).
   - Enforces the single npm frontend lockfile rule (`miaomiaowu/package-lock.json` must be tracked; `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, and `bun.lockb` are rejected) before any early exit.
   - Runs `scripts/check-shell-scripts.sh --staged --stage-dir "$STAGE_DIR" --allow-missing-shellcheck` on staged non-deleted shell scripts (running `sh -n` or `bash -n` strictly, and `shellcheck` strictly when installed locally).
+  - Runs `scripts/check-workflows.sh --staged --stage-dir "$STAGE_DIR" --allow-missing-actionlint` when `.github/workflows/*.yml` or `.github/workflows/*.yaml` files are staged (running `actionlint` with inline ShellCheck strictly when installed locally).
   - Runs `go mod verify` inside the staged snapshot whenever `go.mod` or `go.sum` is staged.
   - Runs `gofmt -l` on staged non-deleted `.go` files and `go vet` plus `golangci-lint run` (when `golangci-lint` is installed; otherwise prints install instructions) on affected existing Go packages inside the staged snapshot (creating a temporary `internal/web/dist/.pre-commit-placeholder` inside the snapshot directory without touching the working tree so `//go:embed dist/*` in `internal/web/handler.go` succeeds).
   - Reuses `miaomiaowu/node_modules` via symlink inside the staged snapshot and runs `npx eslint --no-warn-ignored --max-warnings=0` on staged non-deleted `.ts`/`.tsx`/`.js` files, `npx prettier --check --ignore-unknown` on staged non-deleted files inside `miaomiaowu/`, TypeScript project checks (`npx tsc --noEmit -p tsconfig.app.json` and `npx tsc --noEmit -p tsconfig.node.json`), and `npx knip` whenever frontend files are staged (including staged deletions).
@@ -51,12 +52,14 @@ npm run build
 - Auto-format frontend files with `npm run format`.
 - `npm test` runs `vitest run` for the frontend unit tests.
 - `npm run build` runs TypeScript compilation (`tsc -b`), bundles the Vite app into `../internal/web/dist`, and injects site config.
-- To verify repository hygiene, single-lockfile compliance, and shell script syntax/ShellCheck locally (matching `.github/workflows/repo-hygiene.yml`), run from the repository root:
+- To verify repository hygiene, single-lockfile compliance, shell scripts, repository slug consistency, and GitHub Actions workflows locally (matching `.github/workflows/repo-hygiene.yml`), run from the repository root:
 
 ```bash
 bash scripts/check-no-binaries.sh
 git ls-files --error-unmatch miaomiaowu/package-lock.json >/dev/null && ! git ls-files | grep -Eq '(^|/)(pnpm-lock\.yaml|yarn\.lock|bun\.lock|bun\.lockb)$'
 bash scripts/check-shell-scripts.sh
+bash scripts/check-repo-slug.sh
+bash scripts/check-workflows.sh
 ```
 
 ## Go Verification (repository root)
@@ -95,13 +98,24 @@ CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags "with_gvisor,with_quic,with
 CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_tailscale" -trimpath -ldflags="-s -w" -o build/mmw-windows-amd64.exe ./cmd/server
 ```
 
-You can also run `bash build.sh` from the repository root to build the frontend and all three static binaries together (note that `build.sh` runs `npm install` only when `miaomiaowu/node_modules` is missing; run `npm ci` in `miaomiaowu/` when verifying exact lockfile parity).
+You can also run `bash build.sh` (Linux/macOS) or `build.bat` (Windows) from the repository root to build the frontend and all three static binaries together with identical release flags (`CGO_ENABLED=0`, the five sing-box tags, `-trimpath`, `./cmd/server`). Note that both scripts run `npm install` only when `miaomiaowu/node_modules` is missing; run `npm ci` in `miaomiaowu/` when verifying exact lockfile parity.
+
+## Docker Build & Smoke Test
+
+`.github/workflows/ci.yml` runs a read-only `docker-validate` job on pull requests and pushes to `main` that builds `Dockerfile` for `linux/amd64` and executes `test-docker-embed.sh`. Run the same verification locally:
+
+```bash
+docker build -t pandahouse-test:latest .
+bash test-docker-embed.sh pandahouse-test:latest
+```
+
+`test-docker-embed.sh` verifies container startup, `/app/rule_templates` template files (`*.json` / `*.yaml`), and HTTP healthchecks on both the default `PORT` (`8080`) and a custom `PORT` (`18080`). Passing no arguments builds `Dockerfile` locally before running the smoke tests.
 
 ## Manual Release Workflow & Release Channels
 
 GitHub Releases are published exclusively by `.github/workflows/build.yml`:
 
-- **Stable channel (`v*` tags)**: Pushing a `v*` tag publishes a non-prerelease GitHub Release marked as `latest` (`/releases/latest`) with `checksums.txt` and build provenance attestations.
+- **Stable channel (`v*` tags)**: Pushing a stable semver tag (`^v[0-9]+\.[0-9]+\.[0-9]+(\+[0-9A-Za-z.-]+)?$`) publishes a non-prerelease GitHub Release marked as `latest` (`/releases/latest`) with `checksums.txt` and build provenance attestations. Prerelease `v*` tags (such as `v0.11.0-rc.1`) are published with `prerelease: true` and `make_latest: false`, matching `.github/workflows/docker-ghcr.yml`'s `flavor: latest=auto`.
 - **Rolling channel (`main` branch)**: Pushes to `main` update the `latest-main` tag and publish a GitHub **prerelease** (`prerelease: true`, `make_latest: false`) so `/releases/latest` always remains on the latest verified `v*` release.
 - **In-app updater channel selection**: Controlled by `MMW_UPDATE_CHANNEL` (`stable` by default, querying `/releases/latest`; set `MMW_UPDATE_CHANNEL=rolling` to opt into `/releases/tags/latest-main`). Both channels enforce mandatory `checksums.txt` SHA-256 verification.
 - **Container images (`.github/workflows/docker-ghcr.yml`)**: Publishes multi-arch GHCR images with signed build provenance attestations (`actions/attest-build-provenance`, verifiable via `gh attestation verify`); `:latest` is updated only on stable semver `v*` tags, while manual `workflow_dispatch` runs on `main` publish only `:main` and `:sha-<short>`.
@@ -114,20 +128,25 @@ bash scripts/release.sh
 # bash scripts/release.sh minor
 ```
 
-`scripts/release.sh` validates the `<summary>更新日志</summary>` marker in `README.md`, bumps and syncs version files, updates the changelog, stages only the release files, creates a commit with `.githooks/pre-commit` active, tags `v<version>`, and pushes `main` and the tag so `.github/workflows/build.yml` builds and publishes the GitHub Release.
+`scripts/release.sh` enforces that `HEAD` is on `main` (rejecting detached `HEAD` and feature branches) and that both the Git index and tracked working tree are clean (`git diff --cached --quiet` and `git diff --quiet`). It then validates the `<summary>更新日志</summary>` marker in `README.md`, bumps and syncs version files (including `DEFAULT_VERSION` in `install.sh` and `quick-install.sh`), updates the changelog, stages only the release files, creates a commit with `.githooks/pre-commit` active, tags `v<version>`, and pushes `main` and the tag so `.github/workflows/build.yml` builds and publishes the GitHub Release.
 
-When modifying any tracked shell script (all `*.sh` files plus scripts with `#!/bin/sh`, `#!/bin/bash`, or `#!/usr/bin/env bash` shebangs such as `.githooks/*` and `docker-entrypoint.sh`), run the unified shell syntax and ShellCheck guardrail (matching `.github/workflows/repo-hygiene.yml` and `.githooks/pre-commit`):
+When modifying any tracked shell script (all `*.sh` files plus scripts with `#!/bin/sh`, `#!/bin/bash`, or `#!/usr/bin/env bash` shebangs such as `.githooks/*` and `docker-entrypoint.sh`) or any `.github/workflows/*.yml` file, run the unified guardrails (matching `.github/workflows/repo-hygiene.yml` and `.githooks/pre-commit`):
 
 ```bash
 bash scripts/check-shell-scripts.sh
+bash scripts/check-repo-slug.sh
+bash scripts/check-workflows.sh
 ```
 
-Install `shellcheck` locally if it is not already available:
+Install `shellcheck` and pinned `actionlint` (`v1.7.12`) locally if they are not already available:
 
 ```bash
 # macOS
-brew install shellcheck
+brew install shellcheck actionlint
 
 # Debian / Ubuntu
 sudo apt-get install shellcheck
+
+# Pinned actionlint via Go (matches CI)
+go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 ```
