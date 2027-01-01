@@ -25,13 +25,13 @@ func NewBackupDownloadHandler(repo *storage.TrafficRepository) http.Handler {
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
-			writeBackupError(w, http.StatusMethodNotAllowed, errors.New("only GET is supported"))
+			writeError(w, http.StatusMethodNotAllowed, errors.New("only GET is supported"))
 			return
 		}
 
 		archive, err := BuildBackupArchive(r.Context(), repo)
 		if err != nil {
-			writeBackupError(w, http.StatusInternalServerError, err)
+			writeError(w, http.StatusInternalServerError, err)
 			return
 		}
 		defer archive.Close()
@@ -120,47 +120,11 @@ func NewBackupRestoreHandler(repo *storage.TrafficRepository) http.Handler {
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
-			writeBackupError(w, http.StatusMethodNotAllowed, errors.New("only POST is supported"))
+			writeError(w, http.StatusMethodNotAllowed, errors.New("only POST is supported"))
 			return
 		}
 
-		// Limit upload size to 100MB
-		r.Body = http.MaxBytesReader(w, r.Body, 100<<20)
-
-		file, _, err := r.FormFile("backup")
-		if err != nil {
-			writeBackupError(w, http.StatusBadRequest, fmt.Errorf("failed to read backup file: %w", err))
-			return
-		}
-		defer file.Close()
-
-		// Save uploaded file to temp location
-		tempFile, err := os.CreateTemp("", "backup-*.zip")
-		if err != nil {
-			writeBackupError(w, http.StatusInternalServerError, fmt.Errorf("failed to create temp file: %w", err))
-			return
-		}
-		tempPath := tempFile.Name()
-		defer os.Remove(tempPath)
-
-		if _, err := io.Copy(tempFile, file); err != nil {
-			tempFile.Close()
-			writeBackupError(w, http.StatusInternalServerError, fmt.Errorf("failed to save backup file: %w", err))
-			return
-		}
-		tempFile.Close()
-
-		// Extract backup
-		if err := extractBackup(tempPath); err != nil {
-			writeBackupError(w, http.StatusInternalServerError, fmt.Errorf("failed to extract backup: %w", err))
-			return
-		}
-
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		_ = json.NewEncoder(w).Encode(map[string]string{
-			"message": "备份恢复成功，请重启服务或刷新页面",
-		})
+		handleBackupRestoreUpload(w, r, "备份恢复成功，请重启服务或刷新页面")
 	})
 }
 
@@ -173,59 +137,63 @@ func NewSetupRestoreBackupHandler(repo *storage.TrafficRepository) http.Handler 
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
-			writeBackupError(w, http.StatusMethodNotAllowed, errors.New("only POST is supported"))
+			writeError(w, http.StatusMethodNotAllowed, errors.New("only POST is supported"))
 			return
 		}
 
 		// CRITICAL SECURITY CHECK: Only allow if no users exist
 		users, err := repo.ListUsers(r.Context(), 1)
 		if err != nil {
-			writeBackupError(w, http.StatusInternalServerError, err)
+			writeError(w, http.StatusInternalServerError, err)
 			return
 		}
 
 		if len(users) > 0 {
-			writeBackupError(w, http.StatusForbidden, errors.New("系统已初始化，无法使用此接口恢复备份"))
+			writeError(w, http.StatusForbidden, errors.New("系统已初始化，无法使用此接口恢复备份"))
 			return
 		}
 
-		// Limit upload size to 100MB
-		r.Body = http.MaxBytesReader(w, r.Body, 100<<20)
+		handleBackupRestoreUpload(w, r, "备份恢复成功，请刷新页面后登录")
+	})
+}
 
-		file, _, err := r.FormFile("backup")
-		if err != nil {
-			writeBackupError(w, http.StatusBadRequest, fmt.Errorf("failed to read backup file: %w", err))
-			return
-		}
-		defer file.Close()
+func handleBackupRestoreUpload(w http.ResponseWriter, r *http.Request, successMessage string) {
+	// Limit upload size to 100MB
+	r.Body = http.MaxBytesReader(w, r.Body, 100<<20)
 
-		// Save uploaded file to temp location
-		tempFile, err := os.CreateTemp("", "backup-*.zip")
-		if err != nil {
-			writeBackupError(w, http.StatusInternalServerError, fmt.Errorf("failed to create temp file: %w", err))
-			return
-		}
-		tempPath := tempFile.Name()
-		defer os.Remove(tempPath)
+	file, _, err := r.FormFile("backup")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, fmt.Errorf("failed to read backup file: %w", err))
+		return
+	}
+	defer file.Close()
 
-		if _, err := io.Copy(tempFile, file); err != nil {
-			tempFile.Close()
-			writeBackupError(w, http.StatusInternalServerError, fmt.Errorf("failed to save backup file: %w", err))
-			return
-		}
+	// Save uploaded file to temp location
+	tempFile, err := os.CreateTemp("", "backup-*.zip")
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, fmt.Errorf("failed to create temp file: %w", err))
+		return
+	}
+	tempPath := tempFile.Name()
+	defer os.Remove(tempPath)
+
+	if _, err := io.Copy(tempFile, file); err != nil {
 		tempFile.Close()
+		writeError(w, http.StatusInternalServerError, fmt.Errorf("failed to save backup file: %w", err))
+		return
+	}
+	tempFile.Close()
 
-		// Extract backup
-		if err := extractBackup(tempPath); err != nil {
-			writeBackupError(w, http.StatusInternalServerError, fmt.Errorf("failed to extract backup: %w", err))
-			return
-		}
+	// Extract backup
+	if err := extractBackup(tempPath); err != nil {
+		writeError(w, http.StatusInternalServerError, fmt.Errorf("failed to extract backup: %w", err))
+		return
+	}
 
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		_ = json.NewEncoder(w).Encode(map[string]string{
-			"message": "备份恢复成功，请刷新页面后登录",
-		})
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(map[string]string{
+		"message": successMessage,
 	})
 }
 
@@ -348,12 +316,4 @@ func extractBackup(zipPath string) error {
 	}
 
 	return nil
-}
-
-func writeBackupError(w http.ResponseWriter, status int, err error) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{
-		"error": err.Error(),
-	})
 }
