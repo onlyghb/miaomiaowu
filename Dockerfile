@@ -29,15 +29,10 @@ ARG TARGETARCH
 ARG APP_VERSION=""
 ARG APP_COMMIT=""
 ARG APP_BUILD_TIME=""
-ARG APP_UPDATE_REPO="onlyghb/miaomiaowu"
+ARG APP_UPDATE_REPO="onlyghb/pandahouse"
 ARG APP_UPDATE_CHANNEL=""
 
 WORKDIR /app
-
-# Install build dependencies
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    git \
-    && rm -rf /var/lib/apt/lists/*
 
 # Copy go mod files
 COPY go.mod go.sum ./
@@ -57,9 +52,9 @@ COPY --from=frontend-builder /app/internal/web/dist ./internal/web/dist
 RUN --mount=type=cache,id=go-mod,target=/go/pkg/mod \
     --mount=type=cache,id=go-build-${TARGETOS}-${TARGETARCH},target=/root/.cache/go-build \
     set -e; \
-    COMMIT="${APP_COMMIT:-$(git rev-parse HEAD 2>/dev/null || true)}"; \
+    COMMIT="${APP_COMMIT}"; \
     BUILD_TIME="${APP_BUILD_TIME:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"; \
-    UPDATE_REPO="${APP_UPDATE_REPO:-onlyghb/miaomiaowu}"; \
+    UPDATE_REPO="${APP_UPDATE_REPO:-onlyghb/pandahouse}"; \
     LDFLAGS="-s -w -X miaomiaowu/internal/version.BuildTime=${BUILD_TIME} -X miaomiaowu/internal/version.UpdateRepo=${UPDATE_REPO}"; \
     if [ -n "${APP_VERSION}" ]; then LDFLAGS="${LDFLAGS} -X miaomiaowu/internal/version.Version=${APP_VERSION}"; fi; \
     if [ -n "${COMMIT}" ]; then LDFLAGS="${LDFLAGS} -X miaomiaowu/internal/version.Commit=${COMMIT}"; fi; \
@@ -109,7 +104,7 @@ EXPOSE 8080
 
 # Health check
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-    CMD wget --no-verbose --tries=1 --spider http://localhost:8080/ || exit 1
+    CMD wget --no-verbose --tries=1 --spider "http://localhost:${PORT:-8080}/" || exit 1
 
 # Set entrypoint
 ENTRYPOINT ["/entrypoint.sh"]

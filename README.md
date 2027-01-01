@@ -2,7 +2,7 @@
   <img src="miaomiaowu/public/images/logo-transparent-1024x1024.png" alt="Panda's House Logo" width="160" />
 </p>
 
-# Panda's House (`onlyghb/miaomiaowu`) — sing-box 1.14+ 代理节点与订阅管理平台
+# Panda's House (`onlyghb/pandahouse`) — sing-box 1.14+ 代理节点与订阅管理平台
 
 **Panda's House** 是一个轻量级、单二进制、面向 **sing-box 1.14+** 的代理节点与订阅管理平台。内置原生 `sing-box v1.14.12` 核心库进行严格 Schema 校验与订阅组装，搭配现代化的节点工作台、侧滑配置检查器、可视化模板工作室与全局 `Cmd+K` 命令面板。
 
@@ -22,7 +22,7 @@ Go 单二进制服务 (cmd/server)
 
 - **单二进制零外部依赖**：前端资源经 `//go:embed` 编译进 Go 二进制，无需额外数据库或外部代理核心。
 - **原生 sing-box 1.14 校验**：后端直接链接 `github.com/sagernet/sing-box v1.14.12`（启用 `with_gvisor,with_quic,with_wireguard,with_utls,with_tailscale`），在节点导入、编辑、模板保存与订阅渲染时执行严格的 1.14 Schema 校验。
-- **多架构容器镜像**：CI 自动发布 `linux/amd64` 与 `linux/arm64` 镜像至 `ghcr.io/onlyghb/miaomiaowu`。
+- **多架构容器镜像**：CI 自动发布 `linux/amd64` 与 `linux/arm64` 镜像至 `ghcr.io/onlyghb/pandahouse`。
 
 ---
 
@@ -65,10 +65,10 @@ Go 单二进制服务 (cmd/server)
 
 镜像由 `.github/workflows/docker-ghcr.yml` 在发布 `v*` 版本标签或按需手动触发（`workflow_dispatch`）时构建并发布至 GitHub Container Registry，提供以下标签：
 
-- `ghcr.io/onlyghb/miaomiaowu:latest`（最新多架构稳定构建）
-- `ghcr.io/onlyghb/miaomiaowu:v<version>` / `ghcr.io/onlyghb/miaomiaowu:<version>`（`v*` 版本标签构建）
-- `ghcr.io/onlyghb/miaomiaowu:main`（在 `main` 分支按需手动触发时的构建）
-- `ghcr.io/onlyghb/miaomiaowu:sha-<commit>`（固定到具体提交）
+- `ghcr.io/onlyghb/pandahouse:latest`（最新多架构稳定构建）
+- `ghcr.io/onlyghb/pandahouse:v<version>` / `ghcr.io/onlyghb/pandahouse:<version>`（`v*` 版本标签构建）
+- `ghcr.io/onlyghb/pandahouse:main`（在 `main` 分支按需手动触发时的构建）
+- `ghcr.io/onlyghb/pandahouse:sha-<commit>`（固定到具体提交）
 
 ### 方式 1：Docker Compose（推荐）
 
@@ -77,7 +77,7 @@ Go 单二进制服务 (cmd/server)
 ```yaml
 services:
   miaomiaowu:
-    image: ghcr.io/onlyghb/miaomiaowu:latest
+    image: ${MMW_IMAGE:-ghcr.io/onlyghb/pandahouse:latest}
     container_name: miaomiaowu
     restart: unless-stopped
     user: root
@@ -91,7 +91,7 @@ services:
       - ./data:/app/data
 
     healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8080/"]
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider \"http://localhost:$${PORT:-8080}/\""]
       interval: 30s
       timeout: 3s
       start_period: 5s
@@ -121,7 +121,7 @@ docker run -d \
   --restart unless-stopped \
   -p 8080:8080 \
   -v "$(pwd)/data:/app/data" \
-  ghcr.io/onlyghb/miaomiaowu:latest
+  ghcr.io/onlyghb/pandahouse:latest
 ```
 
 启动后访问 `http://<服务器IP>:8080` 完成管理员账号初始化。
@@ -153,7 +153,7 @@ docker run -d \
 | `FORCE_PUBLIC_ACCESS` | 空 | 设为 `1` 时强制恢复公网监听（仅非 Docker 环境生效，用于误开「仅本机访问」后的恢复） |
 | `ALLOWED_ORIGINS`（或 `FRONTEND_ORIGIN`） | `*` | CORS 允许的来源列表，多个来源以逗号分隔 |
 | `MMW_UPDATE_CHANNEL` | `stable` | 应用内更新通道：默认 `stable`（跟踪 `v*` 正式版），设为 `rolling` 可跟踪 `main` 滚动预发布 |
-| `MMW_UPDATE_REPO` | `onlyghb/miaomiaowu` | 应用内检查更新使用的 GitHub 仓库 |
+| `MMW_UPDATE_REPO` | `onlyghb/pandahouse` | 应用内检查更新使用的 GitHub 仓库 |
 | `MMW_UPDATE_PROXY` | 空 | 应用内检查更新与下载发布包时使用的可选代理地址 |
 
 ---
@@ -187,6 +187,6 @@ go build -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_tailscale" -
 
 ## 反馈与许可
 
-- 问题反馈与功能建议：[GitHub Issues](https://github.com/onlyghb/miaomiaowu/issues)
+- 问题反馈与功能建议：[GitHub Issues](https://github.com/onlyghb/pandahouse/issues)
 - 开源协议：MIT License
 - 免责声明：本程序仅供学习与合法网络管理使用，使用本程序请遵守当地法律法规。

@@ -21,12 +21,14 @@ jobs:
     uses: ./.github/workflows/_verify.yml
     with:
       upload_frontend_dist: true
+      verify_cross_compile: false
 
   build:
     name: Build Binaries
     needs: lint-and-test
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         include:
           - goos: linux
@@ -144,13 +146,26 @@ jobs:
         run: |
           BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            echo "RELEASE_TAG=${GITHUB_REF_NAME}" >> "$GITHUB_ENV"
-            echo "RELEASE_NAME=${GITHUB_REF_NAME}" >> "$GITHUB_ENV"
-            echo "GENERATE_RELEASE_NOTES=true" >> "$GITHUB_ENV"
+            if [[ "${GITHUB_REF_NAME}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\+[0-9A-Za-z.-]+)?$ ]]; then
+              RELEASE_PRERELEASE="false"
+              RELEASE_MAKE_LATEST="true"
+            else
+              RELEASE_PRERELEASE="true"
+              RELEASE_MAKE_LATEST="false"
+            fi
+            {
+              echo "RELEASE_TAG=${GITHUB_REF_NAME}"
+              echo "RELEASE_NAME=${GITHUB_REF_NAME}"
+              echo "GENERATE_RELEASE_NOTES=true"
+              echo "RELEASE_PRERELEASE=${RELEASE_PRERELEASE}"
+              echo "RELEASE_MAKE_LATEST=${RELEASE_MAKE_LATEST}"
+            } >> "$GITHUB_ENV"
           else
-            echo "RELEASE_TAG=latest-main" >> "$GITHUB_ENV"
-            echo "RELEASE_NAME=latest-main (${GITHUB_SHA:0:7})" >> "$GITHUB_ENV"
-            echo "GENERATE_RELEASE_NOTES=false" >> "$GITHUB_ENV"
+            {
+              echo "RELEASE_TAG=latest-main"
+              echo "RELEASE_NAME=latest-main (${GITHUB_SHA:0:7})"
+              echo "GENERATE_RELEASE_NOTES=false"
+            } >> "$GITHUB_ENV"
             cat <<EOF > release/release-body.md
           Automated rolling release from \`main\`.
 
@@ -168,9 +183,9 @@ jobs:
           tag_name: ${{ env.RELEASE_TAG }}
           name: ${{ env.RELEASE_NAME }}
           draft: false
-          prerelease: false
+          prerelease: ${{ env.RELEASE_PRERELEASE == 'true' }}
           generate_release_notes: true
-          make_latest: true
+          make_latest: ${{ env.RELEASE_MAKE_LATEST }}
           files: |
             release/mmw-linux-amd64
             release/mmw-linux-arm64

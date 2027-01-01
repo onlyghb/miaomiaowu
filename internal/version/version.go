@@ -6,7 +6,7 @@ import (
 )
 
 const (
-	DefaultUpdateRepo = "onlyghb/miaomiaowu"
+	DefaultUpdateRepo = "onlyghb/pandahouse"
 
 	UpdateChannelStable  = "stable"
 	UpdateChannelRolling = "rolling"
