@@ -783,7 +783,7 @@ func replaceBinary(src, dst string) error {
 	// then rename the new file to take its place
 
 	// First, try to remove the old binary
-	if err := os.Remove(dst); err != nil && !os.IsNotExist(err) {
+	if err := os.Remove(dst); err != nil && !errors.Is(err, os.ErrNotExist) {
 		// If removal fails (e.g., permission denied), try direct rename
 		if err := os.Rename(src, dst); err == nil {
 			return nil

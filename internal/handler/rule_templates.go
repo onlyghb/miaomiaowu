@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"miaomiaowu/internal/auth"
@@ -149,7 +150,7 @@ func (h *RuleTemplatesHandler) handleGetTemplate(w http.ResponseWriter, r *http.
 	}
 
 	templatePath := filepath.Join("rule_templates", templateName)
-	if _, err := os.Stat(templatePath); os.IsNotExist(err) {
+	if _, err := os.Stat(templatePath); errors.Is(err, os.ErrNotExist) {
 		http.Error(w, "Template not found", http.StatusNotFound)
 		return
 	}
@@ -223,7 +224,7 @@ func (h *RuleTemplatesHandler) handleDeleteTemplate(w http.ResponseWriter, r *ht
 	}
 
 	templatePath := filepath.Join("rule_templates", templateName)
-	if _, err := os.Stat(templatePath); os.IsNotExist(err) {
+	if _, err := os.Stat(templatePath); errors.Is(err, os.ErrNotExist) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusNotFound)
 		_ = json.NewEncoder(w).Encode(map[string]any{
@@ -278,7 +279,7 @@ func (h *RuleTemplatesHandler) handleRenameTemplate(w http.ResponseWriter, r *ht
 	oldPath := filepath.Join(templatesDir, oldName)
 	newPath := filepath.Join(templatesDir, newName)
 
-	if _, err := os.Stat(oldPath); os.IsNotExist(err) {
+	if _, err := os.Stat(oldPath); errors.Is(err, os.ErrNotExist) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusNotFound)
 		_ = json.NewEncoder(w).Encode(map[string]any{
