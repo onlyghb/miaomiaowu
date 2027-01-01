@@ -887,11 +887,13 @@ func restartSelf(execPath string) {
 
 	// Use syscall.Exec to replace current process (PID stays the same)
 	// This is important for Docker where PID 1 must stay alive
+	// #nosec G204 -- restarts the current server binary resolved via os.Executable
 	err := syscall.Exec(execPath, os.Args, os.Environ())
 	if err != nil {
 		logger.Warn("[系统重启] syscall.Exec失败，尝试启动新进程", "error", err)
 
 		// Fallback: start new process and exit
+		// #nosec G204 -- restarts the current server binary resolved via os.Executable
 		cmd := exec.Command(execPath, os.Args[1:]...)
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr

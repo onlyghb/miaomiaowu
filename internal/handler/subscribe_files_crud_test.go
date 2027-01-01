@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -140,7 +141,7 @@ func TestSubscribeFilesAdminCRUD(t *testing.T) {
 	if _, err := os.Stat(filePath); !os.IsNotExist(err) {
 		t.Fatalf("expected physical file removed after delete, got err=%v", err)
 	}
-	if _, err := repo.GetSubscribeFileByID(ctx, f.ID); err != storage.ErrSubscribeFileNotFound {
+	if _, err := repo.GetSubscribeFileByID(ctx, f.ID); !errors.Is(err, storage.ErrSubscribeFileNotFound) {
 		t.Fatalf("expected ErrSubscribeFileNotFound after delete, got %v", err)
 	}
 }

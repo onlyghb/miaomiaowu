@@ -300,7 +300,9 @@ func extractBackup(zipPath string) error {
 		return errors.New("备份文件格式无效：缺少 data 或 subscribes 目录")
 	}
 
-	// Extract files
+	// Extract files with a total decompressed size limit to guard against zip bombs.
+	const maxBackupExtractBytes int64 = 512 << 20
+	var totalExtracted int64
 	for _, f := range reader.File {
 		// Security check: prevent path traversal
 		if strings.Contains(f.Name, "..") {
@@ -338,13 +340,19 @@ func extractBackup(zipPath string) error {
 			return fmt.Errorf("failed to create file %s: %w", destPath, err)
 		}
 
-		_, err = io.Copy(destFile, srcFile)
+		remaining := maxBackupExtractBytes - totalExtracted
+		written, err := io.Copy(destFile, io.LimitReader(srcFile, remaining+1))
 		srcFile.Close()
 		destFile.Close()
 
 		if err != nil {
 			return fmt.Errorf("failed to extract file %s: %w", f.Name, err)
 		}
+		if written > remaining {
+			_ = os.Remove(destPath)
+			return fmt.Errorf("backup archive exceeds maximum decompressed size (%d bytes)", maxBackupExtractBytes)
+		}
+		totalExtracted += written
 	}
 
 	return nil
