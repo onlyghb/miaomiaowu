@@ -24,11 +24,9 @@ import {
   Plus,
   QrCode,
   RefreshCw,
-  Search,
   Trash2,
   Upload,
   Users,
-  X,
 } from 'lucide-react'
 import { QRCodeCanvas } from 'qrcode.react'
 import { toast } from 'sonner'
@@ -76,7 +74,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { Input } from '@/components/ui/input'
 import {
   Popover,
   PopoverContent,
@@ -88,6 +85,11 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import {
+  ClearableSearchInput,
+  FilterPillGroup,
+} from '@/components/filter-controls'
+import { QueryErrorAlert } from '@/components/query-error-alert'
 import type { SubscriptionConfigDialogTarget } from '@/components/subscription/subscription-config-dialog'
 import { classifySubscriptionDeliveryMode } from '@/components/subscription/subscription-dialog-guards'
 import {
@@ -722,93 +724,32 @@ function SubscriptionPage() {
         </div>
 
         {isAdmin && isAdminFilesError ? (
-          <Alert variant='destructive' className='mt-6'>
-            <AlertCircle />
-            <AlertTitle>加载订阅管理信息失败</AlertTitle>
-            <AlertDescription className='w-full sm:flex sm:items-center sm:justify-between sm:gap-4'>
-              <span>
-                无法获取订阅的模板与节点配置详情，编辑功能已暂时禁用，请重试。
-              </span>
-              <Button
-                type='button'
-                size='sm'
-                variant='outline'
-                className='mt-2 shrink-0 sm:mt-0'
-                disabled={isAdminFilesFetching}
-                onClick={() => void refetchAdminFiles()}
-              >
-                <RefreshCw
-                  className={cn(
-                    'mr-2 size-4',
-                    isAdminFilesFetching && 'animate-spin'
-                  )}
-                />
-                重试
-              </Button>
-            </AlertDescription>
-          </Alert>
+          <QueryErrorAlert
+            className='mt-6'
+            title='加载订阅管理信息失败'
+            description='无法获取订阅的模板与节点配置详情，编辑功能已暂时禁用，请重试。'
+            isRetrying={isAdminFilesFetching}
+            onRetry={() => void refetchAdminFiles()}
+          />
         ) : null}
 
         {!isSubscriptionsPending &&
         !isSubscriptionsError &&
         subscribeFiles.length > 0 ? (
           <div className='mt-6 flex flex-wrap items-center justify-between gap-3'>
-            <div className='relative min-w-[240px] flex-1 sm:max-w-md'>
-              <Search className='text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2' />
-              <Input
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder='搜索订阅名称、描述或模板...'
-                aria-label='搜索订阅'
-                className='h-9 pr-8 pl-9 text-sm'
-              />
-              {searchQuery ? (
-                <button
-                  type='button'
-                  aria-label='清除搜索'
-                  onClick={() => setSearchQuery('')}
-                  className='text-muted-foreground hover:text-foreground absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer rounded p-0.5'
-                >
-                  <X className='size-3.5' />
-                </button>
-              ) : null}
-            </div>
-            <div
-              role='group'
-              aria-label='订阅状态筛选'
-              className='flex flex-wrap items-center gap-1.5'
-            >
-              {STATUS_FILTER_OPTIONS.map((option) => {
-                const active = statusFilter === option.value
-                const count = statusCounts[option.value]
-                return (
-                  <button
-                    key={option.value}
-                    type='button'
-                    aria-pressed={active}
-                    onClick={() => setStatusFilter(option.value)}
-                    className={cn(
-                      'inline-flex cursor-pointer items-center gap-1 rounded-full border px-3 py-1 text-xs font-medium transition-colors',
-                      active
-                        ? 'border-primary bg-primary text-primary-foreground shadow-xs'
-                        : 'border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground'
-                    )}
-                  >
-                    <span>{option.label}</span>
-                    {option.value !== 'all' && count > 0 ? (
-                      <span
-                        className={cn(
-                          'font-mono text-[11px]',
-                          active ? 'opacity-90' : 'opacity-70'
-                        )}
-                      >
-                        {count}
-                      </span>
-                    ) : null}
-                  </button>
-                )
-              })}
-            </div>
+            <ClearableSearchInput
+              value={searchQuery}
+              onChange={setSearchQuery}
+              placeholder='搜索订阅名称、描述或模板...'
+              ariaLabel='搜索订阅'
+            />
+            <FilterPillGroup
+              ariaLabel='订阅状态筛选'
+              options={STATUS_FILTER_OPTIONS}
+              value={statusFilter}
+              onChange={setStatusFilter}
+              counts={statusCounts}
+            />
           </div>
         ) : null}
 
@@ -819,28 +760,13 @@ function SubscriptionPage() {
               <SubscriptionCardSkeleton />
             </>
           ) : isSubscriptionsError ? (
-            <Alert variant='destructive' className='md:col-span-2'>
-              <AlertCircle />
-              <AlertTitle>加载订阅链接失败</AlertTitle>
-              <AlertDescription className='w-full sm:flex sm:items-center sm:justify-between sm:gap-4'>
-                <span>无法获取订阅列表，请检查网络连接后重试。</span>
-                <Button
-                  size='sm'
-                  variant='outline'
-                  className='mt-2 shrink-0 sm:mt-0'
-                  disabled={isSubscriptionsFetching}
-                  onClick={() => refetchSubscriptions()}
-                >
-                  <RefreshCw
-                    className={cn(
-                      'mr-2 size-4',
-                      isSubscriptionsFetching && 'animate-spin'
-                    )}
-                  />
-                  重试
-                </Button>
-              </AlertDescription>
-            </Alert>
+            <QueryErrorAlert
+              className='md:col-span-2'
+              title='加载订阅链接失败'
+              description='无法获取订阅列表，请检查网络连接后重试。'
+              isRetrying={isSubscriptionsFetching}
+              onRetry={() => void refetchSubscriptions()}
+            />
           ) : subscribeFiles.length === 0 ? (
             <Card className='w-full border-dashed shadow-none md:col-span-2'>
               <CardHeader className='flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between'>

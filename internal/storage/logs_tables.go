@@ -245,7 +245,14 @@ func (r *TrafficRepository) ListActiveIPBans(ctx context.Context) ([]IPBan, erro
 		return nil, err
 	}
 	defer rows.Close()
-	return scanIPBans(rows)
+	out, err := scanIPBans(rows)
+	if err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // ListRestorableIPBans 启动回填用：所有仍生效的封禁（同 ListActiveIPBans 的条件）。

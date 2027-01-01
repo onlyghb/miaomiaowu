@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, createFileRoute } from '@tanstack/react-router'
-import { Pencil, Search, X } from 'lucide-react'
+import { Pencil } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuthStore } from '@/stores/auth-store'
 import { api } from '@/lib/api'
@@ -49,6 +49,10 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { DataTable, type DataTableColumn } from '@/components/data-table'
+import {
+  ClearableSearchInput,
+  FilterPillGroup,
+} from '@/components/filter-controls'
 import { QueryErrorAlert } from '@/components/query-error-alert'
 
 export const Route = createFileRoute('/users')({
@@ -213,6 +217,121 @@ const STATUS_FILTER_OPTIONS: ReadonlyArray<{
   { value: 'active', label: '已启用' },
   { value: 'disabled', label: '已禁用' },
 ]
+
+type SubscriptionChecklistProps = {
+  subscriptions?: SubscribeFile[]
+  isLoading: boolean
+  selectedIds: number[]
+  onToggle: (id: number, nextChecked?: boolean) => void
+  idPrefix: string
+  maxHeightClassName: string
+  interactiveRow: boolean
+}
+
+function SubscriptionChecklist({
+  subscriptions,
+  isLoading,
+  selectedIds,
+  onToggle,
+  idPrefix,
+  maxHeightClassName,
+  interactiveRow,
+}: SubscriptionChecklistProps) {
+  if (isLoading) {
+    return <div className='text-muted-foreground text-sm'>加载订阅列表...</div>
+  }
+
+  if (!subscriptions || subscriptions.length === 0) {
+    return <div className='text-muted-foreground text-sm'>暂无可用订阅</div>
+  }
+
+  return (
+    <div
+      className={cn(
+        maxHeightClassName,
+        'space-y-2 overflow-y-auto rounded-md border p-3'
+      )}
+    >
+      {subscriptions.map((sub) => {
+        const isChecked = selectedIds.includes(sub.id)
+        const checkboxId = `${idPrefix}-${sub.id}`
+
+        if (interactiveRow) {
+          const labelId = `${checkboxId}-label`
+          return (
+            <div
+              key={sub.id}
+              role='checkbox'
+              tabIndex={0}
+              aria-checked={isChecked}
+              aria-labelledby={labelId}
+              className='hover:bg-muted focus-visible:ring-ring focus-visible:ring-offset-background flex cursor-pointer items-start space-x-3 rounded-md px-3 py-2 transition focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none'
+              onClick={() => onToggle(sub.id)}
+              onKeyDown={(event) => {
+                if (event.target !== event.currentTarget) {
+                  return
+                }
+                if (event.key === ' ' || event.key === 'Enter') {
+                  event.preventDefault()
+                  onToggle(sub.id)
+                }
+              }}
+            >
+              <div
+                onClick={(event) => event.stopPropagation()}
+                className='pt-0.5'
+              >
+                <Checkbox
+                  id={checkboxId}
+                  checked={isChecked}
+                  onCheckedChange={(checked) =>
+                    onToggle(sub.id, checked === true)
+                  }
+                />
+              </div>
+              <div className='grid flex-1 gap-1.5 leading-none'>
+                <label
+                  id={labelId}
+                  className='cursor-pointer text-sm leading-none font-medium'
+                >
+                  {sub.name}
+                </label>
+                {sub.description && (
+                  <p className='text-muted-foreground text-sm'>
+                    {sub.description}
+                  </p>
+                )}
+              </div>
+            </div>
+          )
+        }
+
+        return (
+          <div key={sub.id} className='flex items-start space-x-3 py-2'>
+            <Checkbox
+              id={checkboxId}
+              checked={isChecked}
+              onCheckedChange={(checked) => onToggle(sub.id, checked === true)}
+            />
+            <div className='grid flex-1 gap-1.5 leading-none'>
+              <label
+                htmlFor={checkboxId}
+                className='cursor-pointer text-sm leading-none font-medium'
+              >
+                {sub.name}
+              </label>
+              {sub.description && (
+                <p className='text-muted-foreground text-sm'>
+                  {sub.description}
+                </p>
+              )}
+            </div>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
 
 const generatePassword = (length = 12) => {
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789'
@@ -620,101 +739,29 @@ function UsersPage() {
               <div className='space-y-4'>
                 {users.length > 0 ? (
                   <div className='flex flex-wrap items-center justify-between gap-3'>
-                    <div className='relative min-w-[240px] flex-1 sm:max-w-md'>
-                      <Search className='text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2' />
-                      <Input
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        placeholder='搜索用户名、昵称或邮箱...'
-                        aria-label='搜索用户'
-                        className='h-9 pr-8 pl-9 text-sm'
-                      />
-                      {searchQuery ? (
-                        <button
-                          type='button'
-                          aria-label='清除搜索'
-                          onClick={() => setSearchQuery('')}
-                          className='text-muted-foreground hover:text-foreground absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer rounded p-0.5'
-                        >
-                          <X className='size-3.5' />
-                        </button>
-                      ) : null}
-                    </div>
+                    <ClearableSearchInput
+                      value={searchQuery}
+                      onChange={setSearchQuery}
+                      placeholder='搜索用户名、昵称或邮箱...'
+                      ariaLabel='搜索用户'
+                    />
 
                     <div className='flex flex-wrap items-center gap-3'>
-                      <div
-                        role='group'
-                        aria-label='角色筛选'
-                        className='flex flex-wrap items-center gap-1.5'
-                      >
-                        {ROLE_FILTER_OPTIONS.map((option) => {
-                          const active = roleFilter === option.value
-                          const count = roleCounts[option.value]
-                          return (
-                            <button
-                              key={option.value}
-                              type='button'
-                              aria-pressed={active}
-                              onClick={() => setRoleFilter(option.value)}
-                              className={cn(
-                                'inline-flex cursor-pointer items-center gap-1 rounded-full border px-3 py-1 text-xs font-medium transition-colors',
-                                active
-                                  ? 'border-primary bg-primary text-primary-foreground shadow-xs'
-                                  : 'border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground'
-                              )}
-                            >
-                              <span>{option.label}</span>
-                              {option.value !== 'all' && count > 0 ? (
-                                <span
-                                  className={cn(
-                                    'font-mono text-[11px]',
-                                    active ? 'opacity-90' : 'opacity-70'
-                                  )}
-                                >
-                                  {count}
-                                </span>
-                              ) : null}
-                            </button>
-                          )
-                        })}
-                      </div>
+                      <FilterPillGroup
+                        ariaLabel='角色筛选'
+                        options={ROLE_FILTER_OPTIONS}
+                        value={roleFilter}
+                        onChange={setRoleFilter}
+                        counts={roleCounts}
+                      />
 
-                      <div
-                        role='group'
-                        aria-label='状态筛选'
-                        className='flex flex-wrap items-center gap-1.5'
-                      >
-                        {STATUS_FILTER_OPTIONS.map((option) => {
-                          const active = statusFilter === option.value
-                          const count = statusCounts[option.value]
-                          return (
-                            <button
-                              key={option.value}
-                              type='button'
-                              aria-pressed={active}
-                              onClick={() => setStatusFilter(option.value)}
-                              className={cn(
-                                'inline-flex cursor-pointer items-center gap-1 rounded-full border px-3 py-1 text-xs font-medium transition-colors',
-                                active
-                                  ? 'border-primary bg-primary text-primary-foreground shadow-xs'
-                                  : 'border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground'
-                              )}
-                            >
-                              <span>{option.label}</span>
-                              {option.value !== 'all' && count > 0 ? (
-                                <span
-                                  className={cn(
-                                    'font-mono text-[11px]',
-                                    active ? 'opacity-90' : 'opacity-70'
-                                  )}
-                                >
-                                  {count}
-                                </span>
-                              ) : null}
-                            </button>
-                          )
-                        })}
-                      </div>
+                      <FilterPillGroup
+                        ariaLabel='状态筛选'
+                        options={STATUS_FILTER_OPTIONS}
+                        value={statusFilter}
+                        onChange={setStatusFilter}
+                        counts={statusCounts}
+                      />
 
                       {hasActiveFilters ? (
                         <Button
@@ -1254,53 +1301,22 @@ function UsersPage() {
             </div>
             <div className='space-y-3'>
               <Label>分配订阅（可选）</Label>
-              {subscriptionsQuery.isLoading ? (
-                <div className='text-muted-foreground text-sm'>
-                  加载订阅列表...
-                </div>
-              ) : subscriptionsQuery.data &&
-                subscriptionsQuery.data.length > 0 ? (
-                <div className='max-h-60 space-y-2 overflow-y-auto rounded-md border p-3'>
-                  {subscriptionsQuery.data.map((sub) => (
-                    <div
-                      key={sub.id}
-                      className='flex items-start space-x-3 py-2'
-                    >
-                      <Checkbox
-                        id={`create-sub-${sub.id}`}
-                        checked={createState.subscriptionIds.includes(sub.id)}
-                        onCheckedChange={(checked) => {
-                          setCreateState((prev) => {
-                            const newIds = checked
-                              ? [...prev.subscriptionIds, sub.id]
-                              : prev.subscriptionIds.filter(
-                                  (id) => id !== sub.id
-                                )
-                            return { ...prev, subscriptionIds: newIds }
-                          })
-                        }}
-                      />
-                      <div className='grid flex-1 gap-1.5 leading-none'>
-                        <label
-                          htmlFor={`create-sub-${sub.id}`}
-                          className='cursor-pointer text-sm leading-none font-medium'
-                        >
-                          {sub.name}
-                        </label>
-                        {sub.description && (
-                          <p className='text-muted-foreground text-sm'>
-                            {sub.description}
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className='text-muted-foreground text-sm'>
-                  暂无可用订阅
-                </div>
-              )}
+              <SubscriptionChecklist
+                subscriptions={subscriptionsQuery.data}
+                isLoading={subscriptionsQuery.isLoading}
+                selectedIds={createState.subscriptionIds}
+                onToggle={(subId, checked) => {
+                  setCreateState((prev) => {
+                    const newIds = checked
+                      ? [...prev.subscriptionIds, subId]
+                      : prev.subscriptionIds.filter((id) => id !== subId)
+                    return { ...prev, subscriptionIds: newIds }
+                  })
+                }}
+                idPrefix='create-sub'
+                maxHeightClassName='max-h-60'
+                interactiveRow={false}
+              />
             </div>
           </div>
           <DialogFooter className='gap-2'>
@@ -1403,71 +1419,15 @@ function UsersPage() {
             </div>
             <div className='space-y-3'>
               <Label>可用订阅</Label>
-              {subscriptionsQuery.isLoading ? (
-                <div className='text-muted-foreground text-sm'>
-                  加载订阅列表...
-                </div>
-              ) : subscriptionsQuery.data &&
-                subscriptionsQuery.data.length > 0 ? (
-                <div className='max-h-80 space-y-2 overflow-y-auto rounded-md border p-3'>
-                  {subscriptionsQuery.data.map((sub) => {
-                    const isChecked = selectedSubscriptionIds.includes(sub.id)
-                    return (
-                      <div
-                        key={sub.id}
-                        role='checkbox'
-                        tabIndex={0}
-                        aria-checked={isChecked}
-                        aria-labelledby={`sub-${sub.id}-label`}
-                        className='hover:bg-muted focus-visible:ring-ring focus-visible:ring-offset-background flex cursor-pointer items-start space-x-3 rounded-md px-3 py-2 transition focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none'
-                        onClick={() => toggleSubscriptionSelection(sub.id)}
-                        onKeyDown={(event) => {
-                          if (event.target !== event.currentTarget) {
-                            return
-                          }
-                          if (event.key === ' ' || event.key === 'Enter') {
-                            event.preventDefault()
-                            toggleSubscriptionSelection(sub.id)
-                          }
-                        }}
-                      >
-                        <div
-                          onClick={(event) => event.stopPropagation()}
-                          className='pt-0.5'
-                        >
-                          <Checkbox
-                            id={`sub-${sub.id}`}
-                            checked={isChecked}
-                            onCheckedChange={(checked) =>
-                              toggleSubscriptionSelection(
-                                sub.id,
-                                checked === true
-                              )
-                            }
-                          />
-                        </div>
-                        <div className='grid flex-1 gap-1.5 leading-none'>
-                          <label
-                            id={`sub-${sub.id}-label`}
-                            className='cursor-pointer text-sm leading-none font-medium'
-                          >
-                            {sub.name}
-                          </label>
-                          {sub.description && (
-                            <p className='text-muted-foreground text-sm'>
-                              {sub.description}
-                            </p>
-                          )}
-                        </div>
-                      </div>
-                    )
-                  })}
-                </div>
-              ) : (
-                <div className='text-muted-foreground text-sm'>
-                  暂无可用订阅
-                </div>
-              )}
+              <SubscriptionChecklist
+                subscriptions={subscriptionsQuery.data}
+                isLoading={subscriptionsQuery.isLoading}
+                selectedIds={selectedSubscriptionIds}
+                onToggle={toggleSubscriptionSelection}
+                idPrefix='sub'
+                maxHeightClassName='max-h-80'
+                interactiveRow
+              />
             </div>
           </div>
           <DialogFooter className='gap-2'>

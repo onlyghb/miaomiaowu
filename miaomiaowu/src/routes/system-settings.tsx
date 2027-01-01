@@ -47,11 +47,13 @@ import { NodeProbePanel } from '@/components/node-probe-dialog'
 import { QueryCardState } from '@/components/query-card-state'
 import { QueryErrorAlert } from '@/components/query-error-alert'
 import { AutoBackupCard } from '@/components/system-settings/auto-backup-card'
-import { CACertNoPinCard } from '@/components/system-settings/ca-cert-no-pin-card'
+import { BooleanSettingCard } from '@/components/system-settings/boolean-setting-card'
 import { NavMenuCard } from '@/components/system-settings/nav-menu-card'
 import { NotifyChannelsCard } from '@/components/system-settings/notify-channels-card'
 import { PanelWallpaperCard } from '@/components/system-settings/panel-wallpaper-card'
-import { PWASettingCard } from '@/components/system-settings/pwa-setting-card'
+
+const CA_CERT_NO_PIN_QUERY_KEY = ['ca-cert-no-pin'] as const
+const PWA_SETTING_QUERY_KEY = ['pwa-setting'] as const
 
 // 系统设置分选项卡:订阅同步 / 功能 / 安全 / 高级 / 节点探测 / 外观
 const SETTINGS_TABS = [
@@ -707,7 +709,20 @@ function SystemSettingsPage() {
             </Card>
 
             {/* 正规 CA 证书节点不固定证书指纹 */}
-            <CACertNoPinCard />
+            <BooleanSettingCard
+              queryKey={CA_CERT_NO_PIN_QUERY_KEY}
+              endpoint='/api/admin/system-settings/ca-cert-no-pin'
+              defaultEnabled={false}
+              title='正规 CA 证书节点不固定证书指纹'
+              description='避免正规 CA 证书续期后因指纹固定导致连接失败；自签证书节点仍会固定指纹。'
+              switchLabel='启用不固定指纹'
+              enabledDescription='已开启：正规 CA 节点不固定指纹并按域名正常校验证书；自签证书节点仍固定指纹。'
+              disabledDescription='已关闭：所有 TLS 节点均固定证书指纹。'
+              extraHint='每日校验 TCP TLS 节点证书（结果见日志管理）；QUIC 节点（HY2 / TUIC）照旧固定指纹。'
+              enabledToast='已开启:正规 CA 证书节点不再固定证书指纹'
+              disabledToast='已关闭:节点照旧固定证书指纹'
+              ariaLabel='正规 CA 证书节点不固定证书指纹'
+            />
           </TabsContent>
 
           <TabsContent value='features' className='space-y-6'>
@@ -1054,7 +1069,19 @@ function SystemSettingsPage() {
               notifyEnabled={notifyConfig.notify_enabled}
             />
             {/* 安装到桌面(PWA) */}
-            <PWASettingCard />
+            <BooleanSettingCard
+              queryKey={PWA_SETTING_QUERY_KEY}
+              endpoint='/api/admin/system-settings/pwa'
+              defaultEnabled={true}
+              title='安装到桌面(PWA)'
+              description='支持将面板安装到桌面或主屏幕并缓存静态资源（接口与订阅不缓存）。'
+              switchLabel='启用 PWA'
+              enabledDescription='已注册 Service Worker 缓存静态资源。'
+              disabledDescription='关闭后，用户下次打开页面时将自动注销并清除缓存。'
+              enabledToast='已启用 PWA'
+              disabledToast='已关闭 PWA'
+              ariaLabel='启用 PWA'
+            />
           </TabsContent>
 
           <TabsContent value='security' className='space-y-6'>
