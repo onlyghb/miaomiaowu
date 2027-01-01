@@ -59,10 +59,10 @@ docker run -d --name "$DEFAULT_CONTAINER" "$IMAGE_TAG" >/dev/null
 
 wait_for_healthcheck "$DEFAULT_CONTAINER" "8080"
 
-echo "Verifying /app/rule_templates files in ${DEFAULT_CONTAINER}..."
-TEMPLATE_FILES="$(docker exec "$DEFAULT_CONTAINER" find /app/rule_templates -maxdepth 2 -type f \( -name '*.json' -o -name '*.yaml' \))"
+echo "Verifying /app/data/rule_templates files in ${DEFAULT_CONTAINER}..."
+TEMPLATE_FILES="$(docker exec "$DEFAULT_CONTAINER" find /app/data/rule_templates -maxdepth 2 -type f \( -name '*.json' -o -name '*.yaml' \))"
 if [[ -z "$TEMPLATE_FILES" ]]; then
-  echo "ERROR: No *.json or *.yaml template files found in /app/rule_templates." >&2
+  echo "ERROR: No *.json or *.yaml template files found in /app/data/rule_templates." >&2
   exit 1
 fi
 echo "$TEMPLATE_FILES"

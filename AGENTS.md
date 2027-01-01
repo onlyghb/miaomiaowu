@@ -112,7 +112,7 @@ docker build -t pandahouse-test:latest .
 bash test-docker-embed.sh pandahouse-test:latest
 ```
 
-`test-docker-embed.sh` verifies container startup, `/app/rule_templates` template files (`*.json` / `*.yaml`), and HTTP healthchecks on both the default `PORT` (`8080`) and a custom `PORT` (`18080`). Passing no arguments builds `Dockerfile` locally before running the smoke tests.
+`test-docker-embed.sh` verifies container startup, `/app/data/rule_templates` template files (`*.json` / `*.yaml`), and HTTP healthchecks on both the default `PORT` (`8080`) and a custom `PORT` (`18080`). Passing no arguments builds `Dockerfile` locally before running the smoke tests.
 
 ## Manual Release Workflow & Release Channels
 
