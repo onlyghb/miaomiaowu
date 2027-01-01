@@ -134,7 +134,7 @@ if [ ${#STAGED_GO_ALL_FILES[@]} -gt 0 ]; then
       touch "$STAGE_DIR/internal/web/dist/.pre-commit-placeholder"
     fi
 
-    if ! (cd "$STAGE_DIR" && go vet -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_tailscale" "${GO_PKGS[@]}"); then
+    if ! (cd "$STAGE_DIR" && go vet -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_tailscale,with_clash_api,with_acme,with_dhcp,with_openconnect,with_openvpn,with_v2ray_api,with_cloudflared" "${GO_PKGS[@]}"); then
       echo "❌ go vet failed on staged Go packages: ${GO_PKGS[*]}"
       STATUS=1
     fi

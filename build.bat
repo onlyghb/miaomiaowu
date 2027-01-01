@@ -10,6 +10,7 @@ REM 设置变量
 set BUILD_DIR=build
 set FRONTEND_DIR=miaomiaowu
 set OUTPUT_DIR=%BUILD_DIR%\release
+set SINGBOX_TAGS=with_gvisor,with_quic,with_wireguard,with_utls,with_tailscale,with_clash_api,with_acme,with_dhcp,with_openconnect,with_openvpn,with_v2ray_api,with_cloudflared
 
 REM 清理旧的构建目录
 if exist "%BUILD_DIR%" (
@@ -44,9 +45,10 @@ echo 前端构建完成 ✓
 REM 2. 构建 Go 后端 (Linux)
 echo.
 echo [2/3] 构建 Linux 版本后端...
+set CGO_ENABLED=0
 set GOOS=linux
 set GOARCH=amd64
-go build -ldflags="-s -w" -o %BUILD_DIR%\mmw-linux-amd64 cmd\server\main.go cmd\server\cors.go
+go build -tags "%SINGBOX_TAGS%" -trimpath -ldflags="-s -w" -o %BUILD_DIR%\mmw-linux-amd64 ./cmd/server
 if errorlevel 1 (
     echo Linux 后端构建失败！
     exit /b 1
@@ -56,9 +58,10 @@ echo Linux 后端构建完成 ✓
 REM 3. 构建 Go 后端 (Windows)
 echo.
 echo [3/3] 构建 Windows 版本后端...
+set CGO_ENABLED=0
 set GOOS=windows
 set GOARCH=amd64
-go build -ldflags="-s -w" -o %BUILD_DIR%\mmw-windows-amd64.exe cmd\server\main.go cmd\server\cors.go
+go build -tags "%SINGBOX_TAGS%" -trimpath -ldflags="-s -w" -o %BUILD_DIR%\mmw-windows-amd64.exe ./cmd/server
 if errorlevel 1 (
     echo Windows 后端构建失败！
     exit /b 1

@@ -179,3 +179,83 @@ func TestListAllEnabledProbeTargets(t *testing.T) {
 		t.Fatalf("CountProbeEnabledNodes = %d, want 1(勾选模式的计数不受影响)", n)
 	}
 }
+
+func TestProbeTargetsReturnChainAndRelayMetadata(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	entryID := mkProbeNode(t, repo, "entry-1", "", true)
+	relayAID := mkProbeNode(t, repo, "relay-a", "", true)
+	relayBID := mkProbeNode(t, repo, "relay-b", "", true)
+
+	chained, err := repo.CreateNode(ctx, Node{
+		Username:         "admin",
+		NodeName:         "chained-landing",
+		Protocol:         "vless",
+		ParsedConfig:     "{}",
+		SingboxConfig:    `{"tag":"chained-landing","type":"vless"}`,
+		Enabled:          true,
+		Tag:              "personal",
+		ChainProxyNodeID: &entryID,
+	})
+	if err != nil {
+		t.Fatalf("create chained node: %v", err)
+	}
+	relayed, err := repo.CreateNode(ctx, Node{
+		Username:          "admin",
+		NodeName:          "relayed-landing",
+		Protocol:          "vless",
+		ParsedConfig:      "{}",
+		SingboxConfig:     `{"tag":"relayed-landing","type":"vless"}`,
+		Enabled:           true,
+		Tag:               "personal",
+		RelayGroupName:    "HK-Relay",
+		RelayGroupNodeIDs: []int64{relayAID, relayBID},
+	})
+	if err != nil {
+		t.Fatalf("create relayed node: %v", err)
+	}
+
+	if err := repo.SetNodeProbeEnabled(ctx, chained.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.SetNodeProbeEnabled(ctx, relayed.ID, true); err != nil {
+		t.Fatal(err)
+	}
+
+	checkTargets := func(label string, targets []ProbeTargetNode) {
+		t.Helper()
+		byID := make(map[int64]ProbeTargetNode, len(targets))
+		for _, item := range targets {
+			byID[item.ID] = item
+		}
+		gotChained, ok := byID[chained.ID]
+		if !ok {
+			t.Fatalf("%s missing chained node", label)
+		}
+		if gotChained.ChainProxyNodeID == nil || *gotChained.ChainProxyNodeID != entryID {
+			t.Fatalf("%s chained ChainProxyNodeID = %v, want %d", label, gotChained.ChainProxyNodeID, entryID)
+		}
+		gotRelayed, ok := byID[relayed.ID]
+		if !ok {
+			t.Fatalf("%s missing relayed node", label)
+		}
+		if gotRelayed.RelayGroupName != "HK-Relay" || len(gotRelayed.RelayGroupNodeIDs) != 2 ||
+			gotRelayed.RelayGroupNodeIDs[0] != relayAID || gotRelayed.RelayGroupNodeIDs[1] != relayBID {
+			t.Fatalf("%s relayed metadata = (%q, %v), want (HK-Relay, [%d %d])",
+				label, gotRelayed.RelayGroupName, gotRelayed.RelayGroupNodeIDs, relayAID, relayBID)
+		}
+	}
+
+	enabledList, err := repo.ListProbeEnabledNodes(ctx)
+	if err != nil {
+		t.Fatalf("ListProbeEnabledNodes: %v", err)
+	}
+	checkTargets("ListProbeEnabledNodes", enabledList)
+
+	allList, err := repo.ListAllEnabledProbeTargets(ctx)
+	if err != nil {
+		t.Fatalf("ListAllEnabledProbeTargets: %v", err)
+	}
+	checkTargets("ListAllEnabledProbeTargets", allList)
+}

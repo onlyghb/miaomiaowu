@@ -15,6 +15,7 @@ import (
 	"miaomiaowu/internal/auth"
 	"miaomiaowu/internal/singbox"
 	"miaomiaowu/internal/storage"
+	"miaomiaowu/internal/validator"
 	ruletemplates "miaomiaowu/rule_templates"
 )
 
@@ -657,5 +658,230 @@ func TestRuleTemplatesHandler_PreviewEndpoint(t *testing.T) {
 	}
 	if !cappedPreview.Valid || !cappedPreview.Truncated || cappedPreview.NodeCount != maxTemplatePreviewNodes || cappedPreview.TotalNodeCount != maxTemplatePreviewNodes+7 {
 		t.Fatalf("expected capped preview at %d/%d, got %+v", maxTemplatePreviewNodes, maxTemplatePreviewNodes+7, cappedPreview)
+	}
+}
+
+func TestValidateSingboxTemplateDetailed_NativeDeprecationsAndNoDuplicateDownloadDetour(t *testing.T) {
+	tplWithDeprecated := `{
+  "dns": {
+    "servers": [{"type": "local", "tag": "dns-local"}],
+    "independent_cache": true
+  },
+  "outbounds": [
+    {"type": "direct", "tag": "direct"}
+  ],
+  "route": {
+    "final": "direct",
+    "default_domain_resolver": "dns-local"
+  },
+  "experimental": {
+    "cache_file": {"enabled": true, "store_rdrc": true}
+  }
+}`
+	res := validateSingboxTemplateDetailed(tplWithDeprecated)
+	if !res.Valid {
+		t.Fatalf("expected template with only deprecation warnings to remain valid, got: %+v", res)
+	}
+	if res.ErrorCount != 0 {
+		t.Fatalf("ErrorCount = %d, want 0", res.ErrorCount)
+	}
+	if res.WarningCount < 2 || res.DeprecatedCount < 2 {
+		t.Fatalf("expected WarningCount >= 2 and DeprecatedCount >= 2, got warnings=%d deprecated=%d diagnostics=%+v",
+			res.WarningCount, res.DeprecatedCount, res.Diagnostics)
+	}
+
+	// Ensure download_detour remains a blocking error and is not duplicated.
+	tplDownloadDetour := `{
+  "outbounds": [{"type": "direct", "tag": "direct"}],
+  "route": {
+    "final": "direct",
+    "rule_set": [
+      {"type": "remote", "tag": "cn", "format": "binary", "url": "https://example.com/cn.srs", "download_detour": "direct"}
+    ]
+  }
+}`
+	depRes := validateSingboxTemplateDetailed(tplDownloadDetour)
+	if depRes.Valid {
+		t.Fatalf("expected download_detour template to be invalid")
+	}
+	depCount := 0
+	for _, d := range depRes.Diagnostics {
+		if strings.Contains(strings.ToLower(d.Message), "download_detour") || d.Field == "route.rule_set[0].download_detour" {
+			depCount++
+			if d.Level != "error" || !d.Deprecated {
+				t.Fatalf("expected download_detour diagnostic to be blocking error+deprecated, got %+v", d)
+			}
+		}
+	}
+	if depCount != 1 {
+		t.Fatalf("expected exactly 1 download_detour diagnostic (deduplicated), got %d: %+v", depCount, depRes.Diagnostics)
+	}
+}
+
+func TestValidateSingboxTemplateDetailed_InlineRuleSetHTTPClient(t *testing.T) {
+	validInline := `{
+  "dns": {
+    "servers": [{"type": "local", "tag": "dns-local"}]
+  },
+  "outbounds": [
+    {"type": "direct", "tag": "direct"}
+  ],
+  "route": {
+    "final": "direct",
+    "default_domain_resolver": "dns-local",
+    "rule_set": [
+      {
+        "type": "remote",
+        "tag": "cn",
+        "format": "binary",
+        "url": "https://example.com/cn.srs",
+        "http_client": {
+          "engine": "go",
+          "version": 2,
+          "detour": "direct"
+        }
+      }
+    ]
+  }
+}`
+	res := validateSingboxTemplateDetailed(validInline)
+	if !res.Valid || res.ErrorCount != 0 {
+		t.Fatalf("expected valid inline rule_set[].http_client template, got: %+v", res)
+	}
+
+	invalidEngine := strings.Replace(validInline, `"engine": "go"`, `"engine": "bogus"`, 1)
+	if bad := validateSingboxTemplateDetailed(invalidEngine); bad.Valid || bad.ErrorCount == 0 {
+		t.Fatalf("expected invalid inline http_client engine to fail, got: %+v", bad)
+	}
+
+	invalidDetour := strings.Replace(validInline, `"detour": "direct"`, `"detour": "missing-group"`, 1)
+	if bad := validateSingboxTemplateDetailed(invalidDetour); bad.Valid || bad.ErrorCount == 0 {
+		t.Fatalf("expected invalid inline http_client detour to fail, got: %+v", bad)
+	}
+
+	invalidType := strings.Replace(validInline, `"http_client": {
+          "engine": "go",
+          "version": 2,
+          "detour": "direct"
+        }`, `"http_client": 123`, 1)
+	if bad := validateSingboxTemplateDetailed(invalidType); bad.Valid || bad.ErrorCount == 0 {
+		t.Fatalf("expected non-string/non-object http_client to fail, got: %+v", bad)
+	}
+}
+
+func TestPruneSingboxDanglingRefs_RecursiveDetourPruning(t *testing.T) {
+	tpl := `{
+  "log": {"level": "warn"},
+  "http_clients": [
+    {"tag": "hc-main", "detour": "gone-group"}
+  ],
+  "dns": {
+    "servers": [
+      {"type": "https", "tag": "dns-remote", "server": "1.1.1.1", "detour": "gone-group"},
+      {"type": "local", "tag": "dns-local"}
+    ],
+    "final": "dns-local"
+  },
+  "endpoints": [
+    {
+      "type": "wireguard",
+      "tag": "wg-tpl",
+      "detour": "gone-group",
+      "address": ["10.0.0.2/32"],
+      "private_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      "peers": [
+        {"address": "1.2.3.4", "port": 51820, "public_key": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=", "allowed_ips": ["0.0.0.0/0"]}
+      ]
+    }
+  ],
+  "outbounds": [
+    {"type": "selector", "tag": "proxy", "outbounds": ["{all}", "direct"]},
+    {"type": "direct", "tag": "direct"}
+  ],
+  "route": {
+    "final": "proxy",
+    "default_domain_resolver": "dns-local",
+    "rule_set": [
+      {
+        "type": "remote",
+        "tag": "geosite-cn",
+        "format": "binary",
+        "url": "https://example.com/cn.srs",
+        "http_client": {
+          "engine": "go",
+          "detour": "gone-group"
+        }
+      }
+    ]
+  },
+  "services": [
+    {
+      "type": "api",
+      "tag": "api",
+      "listen": "127.0.0.1",
+      "listen_port": 9091,
+      "detour": "gone-group"
+    }
+  ]
+}`
+	nodes := []singboxNodeInput{
+		{
+			Tag:          "SS-01",
+			ResourceKind: singbox.ResourceKindOutbound,
+			Data: map[string]any{
+				"type":        "shadowsocks",
+				"tag":         "SS-01",
+				"server":      "1.1.1.1",
+				"server_port": 443,
+				"method":      "aes-128-gcm",
+				"password":    "pw",
+			},
+			Selectable: true,
+		},
+	}
+	out, err := injectSingboxNodesIntoTemplate(tpl, nodes, nil)
+	if err != nil {
+		t.Fatalf("injectSingboxNodesIntoTemplate failed: %v", err)
+	}
+	if strings.Contains(out, `"gone-group"`) {
+		t.Fatalf("expected all dangling detour references to gone-group to be stripped, got:\n%s", out)
+	}
+	// Key ordering preserved at top level.
+	if strings.Index(out, `"log"`) > strings.Index(out, `"http_clients"`) ||
+		strings.Index(out, `"http_clients"`) > strings.Index(out, `"dns"`) {
+		t.Fatalf("expected top-level JSON key order to be preserved:\n%s", out)
+	}
+	// Rendered config must pass full sing-box validation.
+	vRes := validator.ValidateSingboxConfig([]byte(out))
+	if !vRes.Valid {
+		t.Fatalf("expected pruned rendered config to pass ValidateSingboxConfig, got issues: %+v\n%s", vRes.Issues, out)
+	}
+}
+
+func TestBuiltinAndStarterTemplates_ZeroErrorsZeroDeprecations(t *testing.T) {
+	res := validateSingboxTemplateDetailed(builtinSingboxTemplate)
+	if !res.Valid || res.ErrorCount != 0 || res.DeprecatedCount != 0 {
+		t.Fatalf("builtinSingboxTemplate expected valid with 0 errors and 0 deprecations, got: %+v", res)
+	}
+	dir := t.TempDir()
+	if err := ruletemplates.Ensure(dir); err != nil {
+		t.Fatalf("Ensure: %v", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("ReadDir: %v", err)
+	}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			t.Fatalf("ReadFile %s: %v", e.Name(), err)
+		}
+		r := validateSingboxTemplateDetailed(string(raw))
+		if !r.Valid || r.ErrorCount != 0 || r.DeprecatedCount != 0 {
+			t.Errorf("starter preset %s expected 0 errors and 0 deprecations, got: %+v", e.Name(), r)
+		}
 	}
 }

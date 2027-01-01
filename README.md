@@ -21,7 +21,7 @@ Go 单二进制服务 (cmd/server)
 ```
 
 - **单二进制零外部依赖**：前端资源经 `//go:embed` 编译进 Go 二进制，无需额外数据库或外部代理核心。
-- **原生 sing-box 1.14 校验**：后端直接链接 `github.com/sagernet/sing-box v1.14.12`（启用 `with_gvisor,with_quic,with_wireguard,with_utls,with_tailscale`），在节点导入、编辑、模板保存与订阅渲染时执行严格的 1.14 Schema 校验。
+- **原生 sing-box 1.14 校验**：后端直接链接 `github.com/sagernet/sing-box v1.14.12`（启用 `with_gvisor,with_quic,with_wireguard,with_utls,with_tailscale,with_clash_api,with_acme,with_dhcp,with_openconnect,with_openvpn,with_v2ray_api,with_cloudflared`），在节点导入、编辑、模板保存与订阅渲染时执行严格的 1.14 Schema 校验。
 - **多架构容器镜像**：CI 自动发布 `linux/amd64` 与 `linux/arm64` 镜像至 `ghcr.io/onlyghb/miaomiaowu`。
 
 ---
@@ -31,7 +31,7 @@ Go 单二进制服务 (cmd/server)
 | 类型 | 支持协议 | 说明 |
 | --- | --- | --- |
 | **Outbounds（出站节点）** | `vless`、`vmess`、`trojan`、`shadowsocks`、`hysteria2`、`hysteria`、`tuic`、`anytls`、`snell`、`socks`、`http` | 支持 VLESS REALITY / Vision / uTLS 指纹、Shadowsocks 2022、原生 `snell`，以及 `ws` / `grpc` / `http` / `httpupgrade` 传输层 |
-| **Endpoints（端点）** | `wireguard`、`tailscale` | 按 sing-box 1.14 规范作为顶层 `endpoints` 数组管理与下发，而非旧版 `outbounds` |
+| **Endpoints（端点）** | `wireguard`、`tailscale`、`openconnect`、`openvpn-client`、`openvpn-server` | 按 sing-box 1.14 规范作为顶层 `endpoints` 数组管理与下发，而非旧版 `outbounds` |
 
 ---
 
@@ -180,7 +180,7 @@ npm run build
 cd ..
 
 # 2. 使用必需的 sing-box 1.14 build tags 编译服务端
-go build -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_tailscale" -o mmw ./cmd/server
+go build -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_tailscale,with_clash_api,with_acme,with_dhcp,with_openconnect,with_openvpn,with_v2ray_api,with_cloudflared" -o mmw ./cmd/server
 ```
 
 ---

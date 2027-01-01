@@ -65,7 +65,7 @@ RUN --mount=type=cache,id=go-mod,target=/go/pkg/mod \
     if [ -n "${COMMIT}" ]; then LDFLAGS="${LDFLAGS} -X miaomiaowu/internal/version.Commit=${COMMIT}"; fi; \
     if [ -n "${APP_UPDATE_CHANNEL}" ]; then LDFLAGS="${LDFLAGS} -X miaomiaowu/internal/version.UpdateChannel=${APP_UPDATE_CHANNEL}"; fi; \
     CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} go build \
-        -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_tailscale" \
+        -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_tailscale,with_clash_api,with_acme,with_dhcp,with_openconnect,with_openvpn,with_v2ray_api,with_cloudflared" \
         -trimpath \
         -ldflags="${LDFLAGS}" \
         -o /app/server \

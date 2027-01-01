@@ -75,13 +75,13 @@ jobs:
           version: v2.16.0
 
       - name: Go vet
-        run: go vet -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_tailscale" ./...
+        run: go vet -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_tailscale,with_clash_api,with_acme,with_dhcp,with_openconnect,with_openvpn,with_v2ray_api,with_cloudflared" ./...
 
       - name: Go test
-        run: go test -race -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_tailscale" ./...
+        run: go test -race -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_tailscale,with_clash_api,with_acme,with_dhcp,with_openconnect,with_openvpn,with_v2ray_api,with_cloudflared" ./...
 
       - name: Go build
-        run: go build -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_tailscale" ./cmd/server
+        run: go build -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_tailscale,with_clash_api,with_acme,with_dhcp,with_openconnect,with_openvpn,with_v2ray_api,with_cloudflared" ./cmd/server
 
       - name: Upload frontend dist artifact
         if: inputs.upload_frontend_dist

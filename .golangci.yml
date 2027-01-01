@@ -7,6 +7,13 @@ run:
     - with_wireguard
     - with_utls
     - with_tailscale
+    - with_clash_api
+    - with_acme
+    - with_dhcp
+    - with_openconnect
+    - with_openvpn
+    - with_v2ray_api
+    - with_cloudflared
 
 linters:
   default: none

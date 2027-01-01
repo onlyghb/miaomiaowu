@@ -33,7 +33,7 @@ type ValidatedNode struct {
 // IsEndpointType reports whether the sing-box node type belongs in the `endpoints` array.
 func IsEndpointType(typ string) bool {
 	switch strings.ToLower(strings.TrimSpace(typ)) {
-	case "wireguard", "tailscale":
+	case "wireguard", "tailscale", "openconnect", "openvpn-client", "openvpn-server":
 		return true
 	default:
 		return false
