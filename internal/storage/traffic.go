@@ -2637,8 +2637,8 @@ func (r *TrafficRepository) GetUserSubscriptions(ctx context.Context, username s
 		return nil, errors.New("username is required")
 	}
 
-	const stmt = `
-		SELECT s.id, s.name, COALESCE(s.description, ''), COALESCE(s.url, ''), s.type, s.filename, COALESCE(s.file_short_code, ''), COALESCE(s.custom_short_code, ''), COALESCE(s.template_filename, ''), COALESCE(s.sort_order, 0), s.expire_at, s.created_at, s.updated_at
+	stmt := `
+		SELECT ` + subscribeFileSelectColumnsWithAlias("s") + `
 		FROM subscribe_files s
 		INNER JOIN user_subscriptions us ON s.id = us.subscription_id
 		WHERE us.username = ?
@@ -2650,24 +2650,7 @@ func (r *TrafficRepository) GetUserSubscriptions(ctx context.Context, username s
 	}
 	defer rows.Close()
 
-	var subscriptions []SubscribeFile
-	for rows.Next() {
-		var sub SubscribeFile
-		var expireAt sql.NullTime
-		if err := rows.Scan(&sub.ID, &sub.Name, &sub.Description, &sub.URL, &sub.Type, &sub.Filename, &sub.FileShortCode, &sub.CustomShortCode, &sub.TemplateFilename, &sub.SortOrder, &expireAt, &sub.CreatedAt, &sub.UpdatedAt); err != nil {
-			return nil, fmt.Errorf("scan subscription: %w", err)
-		}
-		if expireAt.Valid {
-			sub.ExpireAt = &expireAt.Time
-		}
-		subscriptions = append(subscriptions, sub)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate subscriptions: %w", err)
-	}
-
-	return subscriptions, nil
+	return scanSubscribeFiles(rows, "iterate subscriptions")
 }
 
 // GetUserSettings retrieves user settings for a given username.

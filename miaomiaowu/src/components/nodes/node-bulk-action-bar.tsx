@@ -3,6 +3,7 @@ import {
   ArrowDownToLine,
   ArrowUp,
   ArrowUpToLine,
+  FilePlus2,
   Flag,
   Link2,
   Loader2,
@@ -47,6 +48,7 @@ interface NodeBulkActionBarProps {
   onAddRegionEmoji: () => void
   onOpenBatchRename: () => void
   onOpenBatchTempSub: () => void
+  onCreateSubscription?: () => void
   onBatchDisableSkipCert: () => void
   onOpenRealityOptions: () => void
   onMoveSelected: (direction: 'top' | 'up' | 'down' | 'bottom') => void
@@ -65,6 +67,7 @@ export function NodeBulkActionBar({
   onAddRegionEmoji,
   onOpenBatchRename,
   onOpenBatchTempSub,
+  onCreateSubscription,
   onBatchDisableSkipCert,
   onOpenRealityOptions,
   onMoveSelected,
@@ -142,6 +145,19 @@ export function NodeBulkActionBar({
             )}
             <span>地区旗帜</span>
           </Button>
+
+          {onCreateSubscription ? (
+            <Button
+              type='button'
+              variant='ghost'
+              size='sm'
+              onClick={onCreateSubscription}
+              className='text-background hover:bg-background/15 hover:text-background dark:text-foreground dark:hover:bg-muted h-8 gap-1.5 px-2.5 text-xs'
+            >
+              <FilePlus2 className='size-3.5' />
+              <span>创建订阅</span>
+            </Button>
+          ) : null}
 
           <Button
             type='button'

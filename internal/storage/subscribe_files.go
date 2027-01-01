@@ -15,7 +15,18 @@ const (
 	SubscribeTypeUpload = "upload"
 )
 
-const subscribeFileSelectColumns = `id, name, COALESCE(description, ''), url, type, filename, COALESCE(file_short_code, ''), COALESCE(custom_short_code, ''), COALESCE(template_filename, ''), COALESCE(selected_tags, '[]'), COALESCE(selected_node_ids, '[]'), expire_at, COALESCE(raw_output, 0), COALESCE(sort_order, 0), created_at, updated_at, traffic_limit, COALESCE(all_nodes, 0)`
+func subscribeFileSelectColumnsWithAlias(alias string) string {
+	prefix := ""
+	if alias != "" {
+		prefix = alias + "."
+	}
+	return fmt.Sprintf(
+		`%sid, %sname, COALESCE(%sdescription, ''), COALESCE(%surl, ''), %stype, %sfilename, COALESCE(%sfile_short_code, ''), COALESCE(%scustom_short_code, ''), COALESCE(%stemplate_filename, ''), COALESCE(%sselected_tags, '[]'), COALESCE(%sselected_node_ids, '[]'), %sexpire_at, COALESCE(%sraw_output, 0), COALESCE(%ssort_order, 0), %screated_at, %supdated_at, %straffic_limit, COALESCE(%sall_nodes, 0)`,
+		prefix, prefix, prefix, prefix, prefix, prefix, prefix, prefix, prefix, prefix, prefix, prefix, prefix, prefix, prefix, prefix, prefix, prefix,
+	)
+}
+
+var subscribeFileSelectColumns = subscribeFileSelectColumnsWithAlias("")
 
 func parseSubscribeFileJSONFields(file *SubscribeFile, tagsJSON, nodeIDsJSON string) {
 	if tagsJSON != "" && tagsJSON != "[]" {
@@ -339,4 +350,195 @@ func (r *TrafficRepository) DeleteSubscribeFile(ctx context.Context, id int64) e
 	}
 
 	return nil
+}
+
+// TemplateSubscriptionRef describes a subscription bound to a sing-box rule template.
+type TemplateSubscriptionRef struct {
+	ID       int64  `json:"id"`
+	Name     string `json:"name"`
+	Filename string `json:"filename"`
+	AllNodes bool   `json:"all_nodes"`
+}
+
+// TemplateReferences summarizes all subscriptions and user defaults referencing a template.
+type TemplateReferences struct {
+	Subscriptions    []TemplateSubscriptionRef `json:"subscriptions"`
+	UserDefaultCount int                       `json:"user_default_count"`
+}
+
+// TemplateUsageSummary summarizes reference counts for a single template.
+type TemplateUsageSummary struct {
+	SubscriptionCount int `json:"subscription_count"`
+	UserDefaultCount  int `json:"user_default_count"`
+}
+
+// GetTemplateReferences returns subscriptions bound to templateName and the count of users
+// who have set templateName as their default_singbox_template_filename.
+func (r *TrafficRepository) GetTemplateReferences(ctx context.Context, templateName string) (TemplateReferences, error) {
+	refs := TemplateReferences{
+		Subscriptions: make([]TemplateSubscriptionRef, 0),
+	}
+	if r == nil || r.db == nil {
+		return refs, errors.New("traffic repository not initialized")
+	}
+
+	templateName = strings.TrimSpace(templateName)
+	if templateName == "" {
+		return refs, nil
+	}
+
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT id, name, filename, COALESCE(all_nodes, 0)
+		FROM subscribe_files
+		WHERE template_filename = ?
+		ORDER BY sort_order ASC, created_at DESC
+	`, templateName)
+	if err != nil {
+		return refs, fmt.Errorf("query template subscription references: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var item TemplateSubscriptionRef
+		var allNodes int
+		if err := rows.Scan(&item.ID, &item.Name, &item.Filename, &allNodes); err != nil {
+			return refs, fmt.Errorf("scan template subscription reference: %w", err)
+		}
+		item.AllNodes = allNodes != 0
+		refs.Subscriptions = append(refs.Subscriptions, item)
+	}
+	if err := rows.Err(); err != nil {
+		return refs, fmt.Errorf("iterate template subscription references: %w", err)
+	}
+
+	if err := r.db.QueryRowContext(ctx, `
+		SELECT COUNT(*)
+		FROM user_settings
+		WHERE default_singbox_template_filename = ?
+	`, templateName).Scan(&refs.UserDefaultCount); err != nil {
+		return refs, fmt.Errorf("count user default template references: %w", err)
+	}
+
+	return refs, nil
+}
+
+// GetAllTemplateUsage returns a map of template filename to its subscription and user-default counts.
+func (r *TrafficRepository) GetAllTemplateUsage(ctx context.Context) (map[string]TemplateUsageSummary, error) {
+	usage := make(map[string]TemplateUsageSummary)
+	if r == nil || r.db == nil {
+		return usage, errors.New("traffic repository not initialized")
+	}
+
+	subRows, err := r.db.QueryContext(ctx, `
+		SELECT template_filename, COUNT(*)
+		FROM subscribe_files
+		WHERE COALESCE(template_filename, '') != ''
+		GROUP BY template_filename
+	`)
+	if err != nil {
+		return nil, fmt.Errorf("query template subscription usage: %w", err)
+	}
+	defer subRows.Close()
+
+	for subRows.Next() {
+		var name string
+		var count int
+		if err := subRows.Scan(&name, &count); err != nil {
+			return nil, fmt.Errorf("scan template subscription usage: %w", err)
+		}
+		entry := usage[name]
+		entry.SubscriptionCount = count
+		usage[name] = entry
+	}
+	if err := subRows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate template subscription usage: %w", err)
+	}
+
+	userRows, err := r.db.QueryContext(ctx, `
+		SELECT default_singbox_template_filename, COUNT(*)
+		FROM user_settings
+		WHERE COALESCE(default_singbox_template_filename, '') != ''
+		GROUP BY default_singbox_template_filename
+	`)
+	if err != nil {
+		return nil, fmt.Errorf("query template user default usage: %w", err)
+	}
+	defer userRows.Close()
+
+	for userRows.Next() {
+		var name string
+		var count int
+		if err := userRows.Scan(&name, &count); err != nil {
+			return nil, fmt.Errorf("scan template user default usage: %w", err)
+		}
+		entry := usage[name]
+		entry.UserDefaultCount = count
+		usage[name] = entry
+	}
+	if err := userRows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate template user default usage: %w", err)
+	}
+
+	return usage, nil
+}
+
+// RenameTemplateReferences updates all subscribe_files.template_filename and
+// user_settings.default_singbox_template_filename references from oldName to newName in a transaction.
+func (r *TrafficRepository) RenameTemplateReferences(ctx context.Context, oldName, newName string) (int64, int64, error) {
+	if r == nil || r.db == nil {
+		return 0, 0, errors.New("traffic repository not initialized")
+	}
+
+	oldName = strings.TrimSpace(oldName)
+	newName = strings.TrimSpace(newName)
+	if oldName == "" {
+		return 0, 0, errors.New("old template name is required")
+	}
+	if oldName == newName {
+		return 0, 0, nil
+	}
+
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, 0, fmt.Errorf("begin rename template references tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	subRes, err := tx.ExecContext(ctx, `
+		UPDATE subscribe_files
+		SET template_filename = ?, updated_at = CURRENT_TIMESTAMP
+		WHERE template_filename = ?
+	`, newName, oldName)
+	if err != nil {
+		return 0, 0, fmt.Errorf("update subscribe_files template_filename: %w", err)
+	}
+	subsUpdated, err := subRes.RowsAffected()
+	if err != nil {
+		return 0, 0, fmt.Errorf("subscribe_files rows affected: %w", err)
+	}
+
+	userRes, err := tx.ExecContext(ctx, `
+		UPDATE user_settings
+		SET default_singbox_template_filename = ?, updated_at = CURRENT_TIMESTAMP
+		WHERE default_singbox_template_filename = ?
+	`, newName, oldName)
+	if err != nil {
+		return 0, 0, fmt.Errorf("update user_settings default_singbox_template_filename: %w", err)
+	}
+	usersUpdated, err := userRes.RowsAffected()
+	if err != nil {
+		return 0, 0, fmt.Errorf("user_settings rows affected: %w", err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return 0, 0, fmt.Errorf("commit rename template references tx: %w", err)
+	}
+
+	return subsUpdated, usersUpdated, nil
+}
+
+// ClearTemplateReferences resets matching subscribe_files.template_filename and
+// user_settings.default_singbox_template_filename values to empty strings in a transaction.
+func (r *TrafficRepository) ClearTemplateReferences(ctx context.Context, templateName string) (int64, int64, error) {
+	return r.RenameTemplateReferences(ctx, templateName, "")
 }
