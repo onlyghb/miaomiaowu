@@ -179,9 +179,9 @@ func handleCreateExternalSubscription(w http.ResponseWriter, r *http.Request, re
 	var trafficUpload, trafficDownload, trafficTotal int64
 	var trafficExpire *time.Time
 
-	userAgent := payload.UserAgent
+	userAgent := strings.TrimSpace(payload.UserAgent)
 	if userAgent == "" {
-		userAgent = "clash-meta/2.4.0"
+		userAgent = defaultSingboxFetchUserAgent
 	}
 
 	// [安全] 用户可达接口(RequireToken),URL 由用户提供 —— 必须走 SSRF 安全客户端,

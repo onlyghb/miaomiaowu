@@ -77,7 +77,7 @@ func TestPermanentSubscriptionTracksAllNodes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sub := NewSubscriptionHandlerConcrete(repo, "subscribes")
+	sub := NewSubscriptionHandlerConcrete(repo, storage.SubscribesDir())
 	shortLink := NewShortLinkHandler(repo, sub)
 	assertNodes := func(want ...string) {
 		t.Helper()
@@ -132,7 +132,7 @@ func TestPermanentSubscriptionTracksAllNodes(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 磁盘快照已删除也不能阻止动态获取。
-	if err := os.Remove(filepath.Join("subscribes", sf.Filename)); err != nil {
+	if err := os.Remove(filepath.Join(storage.SubscribesDir(), sf.Filename)); err != nil {
 		t.Fatal(err)
 	}
 	assertNodes("disabled")
@@ -171,7 +171,7 @@ func TestPermanentSubscriptionStartsEmptyAndUsesBoundSingboxTemplate(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	content, err := os.ReadFile(filepath.Join("subscribes", sf.Filename))
+	content, err := os.ReadFile(filepath.Join(storage.SubscribesDir(), sf.Filename))
 	if err != nil || !strings.Contains(string(content), noAvailableNodeName) {
 		t.Fatalf("empty initial configuration: err=%v content=%s", err, content)
 	}
@@ -184,10 +184,10 @@ func TestPermanentSubscriptionStartsEmptyAndUsesBoundSingboxTemplate(t *testing.
 		SingboxConfig:  `{"type":"shadowsocks","tag":"landing","server":"5.6.7.8","server_port":443,"method":"aes-128-gcm","password":"p"}`,
 		RelayGroupName: "relay-group", RelayGroupNodeIDs: []int64{member.ID},
 	})
-	if err := os.MkdirAll("rule_templates", 0755); err != nil {
+	if err := os.MkdirAll(storage.RuleTemplatesDir(), 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile("rule_templates/singbox.json", []byte(sbTestTemplate), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(storage.RuleTemplatesDir(), "singbox.json"), []byte(sbTestTemplate), 0644); err != nil {
 		t.Fatal(err)
 	}
 	sf.TemplateFilename = "singbox.json"
@@ -196,7 +196,7 @@ func TestPermanentSubscriptionStartsEmptyAndUsesBoundSingboxTemplate(t *testing.
 	if _, err := repo.UpdateSubscribeFile(ctx, sf); err != nil {
 		t.Fatal(err)
 	}
-	h := NewSubscriptionHandlerConcrete(repo, "subscribes")
+	h := NewSubscriptionHandlerConcrete(repo, storage.SubscribesDir())
 	fetch := func() *httptest.ResponseRecorder {
 		r := httptest.NewRequest(http.MethodGet, "/?filename=empty.json", nil)
 		r.Header.Set("User-Agent", "sing-box/1.14.12")
@@ -217,7 +217,7 @@ func TestPermanentSubscriptionStartsEmptyAndUsesBoundSingboxTemplate(t *testing.
 		t.Fatalf("missing relay-group outbound:\n%s", w.Body.String())
 	}
 	// 模板不可读时报告失败，不能成功返回创建时的空节点快照。
-	if err := os.Remove("rule_templates/singbox.json"); err != nil {
+	if err := os.Remove(filepath.Join(storage.RuleTemplatesDir(), "singbox.json")); err != nil {
 		t.Fatal(err)
 	}
 	if w := fetch(); w.Code != http.StatusInternalServerError {

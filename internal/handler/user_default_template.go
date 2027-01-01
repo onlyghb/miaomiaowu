@@ -55,7 +55,7 @@ func (h *userDefaultTemplateHandler) ServeHTTP(w http.ResponseWriter, r *http.Re
 			writeBadRequest(w, "模板文件名或类型不正确")
 			return
 		}
-		if _, err := os.Stat(filepath.Join("rule_templates", filename)); err != nil {
+		if _, err := os.Stat(filepath.Join(storage.RuleTemplatesDir(), filename)); err != nil {
 			writeBadRequest(w, "模板不存在")
 			return
 		}

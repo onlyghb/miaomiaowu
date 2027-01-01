@@ -30,7 +30,7 @@ func NewSubscriptionAdminHandler(baseDir string, repo *storage.TrafficRepository
 	}
 
 	if baseDir == "" {
-		baseDir = filepath.FromSlash("subscribes")
+		baseDir = storage.SubscribesDir()
 	}
 
 	return &subscriptionAdminHandler{

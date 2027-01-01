@@ -132,7 +132,7 @@ func (h *RuleTemplatesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 }
 
 func (h *RuleTemplatesHandler) handleListTemplates(w http.ResponseWriter, r *http.Request) {
-	templatesDir := "rule_templates"
+	templatesDir := storage.RuleTemplatesDir()
 	if err := os.MkdirAll(templatesDir, 0o755); err != nil {
 		http.Error(w, "Failed to prepare templates directory", http.StatusInternalServerError)
 		return
@@ -194,7 +194,7 @@ func (h *RuleTemplatesHandler) handleGetTemplate(w http.ResponseWriter, r *http.
 		return
 	}
 
-	templatePath := filepath.Join("rule_templates", templateName)
+	templatePath := filepath.Join(storage.RuleTemplatesDir(), templateName)
 	if _, err := os.Stat(templatePath); errors.Is(err, os.ErrNotExist) {
 		http.Error(w, "Template not found", http.StatusNotFound)
 		return
@@ -218,7 +218,7 @@ func (h *RuleTemplatesHandler) handleUpdateTemplate(w http.ResponseWriter, r *ht
 		return
 	}
 
-	templatesDir := "rule_templates"
+	templatesDir := storage.RuleTemplatesDir()
 	if err := os.MkdirAll(templatesDir, 0o755); err != nil {
 		http.Error(w, "Failed to prepare templates directory", http.StatusInternalServerError)
 		return
@@ -268,7 +268,7 @@ func (h *RuleTemplatesHandler) handleDeleteTemplate(w http.ResponseWriter, r *ht
 		return
 	}
 
-	templatePath := filepath.Join("rule_templates", templateName)
+	templatePath := filepath.Join(storage.RuleTemplatesDir(), templateName)
 	if _, err := os.Stat(templatePath); errors.Is(err, os.ErrNotExist) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusNotFound)
@@ -342,7 +342,7 @@ func (h *RuleTemplatesHandler) handleRenameTemplate(w http.ResponseWriter, r *ht
 		newName += ".json"
 	}
 
-	templatesDir := "rule_templates"
+	templatesDir := storage.RuleTemplatesDir()
 	oldPath := filepath.Join(templatesDir, oldName)
 	newPath := filepath.Join(templatesDir, newName)
 
@@ -421,7 +421,7 @@ func (h *RuleTemplatesHandler) handleUploadTemplate(w http.ResponseWriter, r *ht
 		return
 	}
 
-	templatesDir := "rule_templates"
+	templatesDir := storage.RuleTemplatesDir()
 	if err := os.MkdirAll(templatesDir, 0o755); err != nil {
 		http.Error(w, "Failed to create templates directory", http.StatusInternalServerError)
 		return

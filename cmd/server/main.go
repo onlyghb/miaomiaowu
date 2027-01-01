@@ -73,13 +73,25 @@ func main() {
 		logger.Warn("清理过期会话失败", "error", err)
 	}
 
-	subscribeDir := filepath.Join("subscribes")
+	subscribeDir := storage.SubscribesDir()
+	if copied, err := storage.MigrateLegacyDir(storage.LegacySubscribesDir(), subscribeDir); err != nil {
+		logger.Error("迁移旧版订阅目录失败", "error", err)
+		os.Exit(1)
+	} else if copied > 0 {
+		logger.Info("已迁移旧版订阅文件到数据目录", "from", storage.LegacySubscribesDir(), "to", subscribeDir, "copied", copied)
+	}
 	if err := subscribes.Ensure(subscribeDir); err != nil {
 		logger.Error("订阅文件准备失败", "error", err)
 		os.Exit(1)
 	}
 
-	ruleTemplatesDir := filepath.Join("rule_templates")
+	ruleTemplatesDir := storage.RuleTemplatesDir()
+	if copied, err := storage.MigrateLegacyDir(storage.LegacyRuleTemplatesDir(), ruleTemplatesDir); err != nil {
+		logger.Error("迁移旧版规则模板目录失败", "error", err)
+		os.Exit(1)
+	} else if copied > 0 {
+		logger.Info("已迁移旧版规则模板到数据目录", "from", storage.LegacyRuleTemplatesDir(), "to", ruleTemplatesDir, "copied", copied)
+	}
 	if err := ruletemplates.Ensure(ruleTemplatesDir); err != nil {
 		logger.Error("规则模板目录准备失败", "error", err)
 		os.Exit(1)

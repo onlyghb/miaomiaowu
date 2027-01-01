@@ -68,7 +68,7 @@ func TestSubscribeFilesImportSingboxAndLegacyYAML(t *testing.T) {
 		if resp.File.Filename != "sb-no-ext.json" {
 			t.Fatalf("filename = %q, want %q", resp.File.Filename, "sb-no-ext.json")
 		}
-		if _, err := os.Stat(filepath.Join("subscribes", "sb-no-ext.json")); err != nil {
+		if _, err := os.Stat(filepath.Join(storage.SubscribesDir(), "sb-no-ext.json")); err != nil {
 			t.Fatalf("expected .json file on disk: %v", err)
 		}
 	})
