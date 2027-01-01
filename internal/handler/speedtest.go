@@ -98,27 +98,35 @@ func (h *SpeedTestHandler) handleRun(w http.ResponseWriter, r *http.Request) {
 	rec.ID = id
 	rec.CreatedAt = time.Now()
 
-	go h.runSpeedTestAsync(id, req.TesterID, node.SingboxConfig, node.ResourceKind, req.Bytes, req.URL, req.Threads, req.LatencyOnly)
+	go h.runSpeedTestAsync(id, req.TesterID, node, req.Bytes, req.URL, req.Threads, req.LatencyOnly)
 
 	respondJSON(w, http.StatusOK, map[string]any{"success": true, "result": rec})
 }
 
-func (h *SpeedTestHandler) runSpeedTestAsync(recID, testerID int64, singboxConfig, resourceKind string, bytes int64, url string, threads int, latencyOnly bool) {
+func (h *SpeedTestHandler) runSpeedTestAsync(recID, testerID int64, node storage.Node, bytes int64, url string, threads int, latencyOnly bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 
 	var res speedtest.Result
 	var terr error
 	if testerID > 0 {
-		res, terr = h.testerWS.Dispatch(ctx, testerID, singboxConfig, bytes, url, threads, latencyOnly)
+		res, terr = h.testerWS.Dispatch(ctx, testerID, node.SingboxConfig, bytes, url, threads, latencyOnly)
 	} else {
-		res, terr = speedtest.RunNodeTest(ctx, singboxConfig, speedtest.Options{
-			TestBytes:    bytes,
-			TestURL:      url,
-			Threads:      threads,
-			LatencyOnly:  latencyOnly,
-			ResourceKind: resourceKind,
-		})
+		graph, gerr := resolveSpeedtestNodeGraph(ctx, h.repo, node)
+		if gerr != nil {
+			terr = gerr
+		} else {
+			res, terr = speedtest.RunNodeTest(ctx, graph.TargetConfig, speedtest.Options{
+				TestBytes:    bytes,
+				TestURL:      url,
+				Threads:      threads,
+				LatencyOnly:  latencyOnly,
+				ResourceKind: graph.ResourceKind,
+				TargetTag:    graph.TargetTag,
+				Upstreams:    graph.Upstreams,
+				RelayGroups:  graph.RelayGroups,
+			})
+		}
 	}
 
 	status, errMsg := "ok", ""

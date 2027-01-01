@@ -10,7 +10,7 @@ REM 设置变量
 set BUILD_DIR=build
 set FRONTEND_DIR=miaomiaowu
 set OUTPUT_DIR=%BUILD_DIR%\release
-set SINGBOX_TAGS=with_gvisor,with_quic,with_wireguard,with_utls,with_tailscale
+set SINGBOX_TAGS=with_gvisor,with_quic,with_wireguard,with_utls,with_tailscale,with_clash_api,with_acme,with_dhcp,with_openconnect,with_openvpn,with_v2ray_api,with_cloudflared
 set CGO_ENABLED=0
 
 REM 清理旧的构建目录

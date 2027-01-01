@@ -73,7 +73,7 @@ go mod verify
 # Check Go formatting (must return empty output; auto-format with `gofmt -w .`)
 gofmt -l .
 
-# Run golangci-lint static analysis (uses .golangci.yml with all five sing-box build tags;
+# Run golangci-lint static analysis (uses .golangci.yml with all 12 pure-Go sing-box 1.14 build tags;
 # enforces errcheck, govet, ineffassign, staticcheck, unused, rowserrcheck, sqlclosecheck,
 # bodyclose, errorlint, scoped gosec, and nolintlint)
 # Install pinned version if missing: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
@@ -81,9 +81,9 @@ golangci-lint config verify
 golangci-lint run ./...
 
 # Run static analysis, tests, and build (with required sing-box 1.14 build tags)
-go vet -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_tailscale" ./...
-go test -race -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_tailscale" ./...
-go build -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_tailscale" ./cmd/server
+go vet -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_tailscale,with_clash_api,with_acme,with_dhcp,with_openconnect,with_openvpn,with_v2ray_api,with_cloudflared" ./...
+go test -race -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_tailscale,with_clash_api,with_acme,with_dhcp,with_openconnect,with_openvpn,with_v2ray_api,with_cloudflared" ./...
+go build -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_tailscale,with_clash_api,with_acme,with_dhcp,with_openconnect,with_openvpn,with_v2ray_api,with_cloudflared" ./cmd/server
 ```
 
 ## Static Cross-Compilation (Release Parity)
@@ -92,16 +92,16 @@ To build static binaries matching `.github/workflows/build.yml` and `Dockerfile`
 
 ```bash
 # Linux amd64
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_tailscale" -trimpath -ldflags="-s -w" -o build/mmw-linux-amd64 ./cmd/server
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_tailscale,with_clash_api,with_acme,with_dhcp,with_openconnect,with_openvpn,with_v2ray_api,with_cloudflared" -trimpath -ldflags="-s -w" -o build/mmw-linux-amd64 ./cmd/server
 
 # Linux arm64
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_tailscale" -trimpath -ldflags="-s -w" -o build/mmw-linux-arm64 ./cmd/server
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_tailscale,with_clash_api,with_acme,with_dhcp,with_openconnect,with_openvpn,with_v2ray_api,with_cloudflared" -trimpath -ldflags="-s -w" -o build/mmw-linux-arm64 ./cmd/server
 
 # Windows amd64
-CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_tailscale" -trimpath -ldflags="-s -w" -o build/mmw-windows-amd64.exe ./cmd/server
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_tailscale,with_clash_api,with_acme,with_dhcp,with_openconnect,with_openvpn,with_v2ray_api,with_cloudflared" -trimpath -ldflags="-s -w" -o build/mmw-windows-amd64.exe ./cmd/server
 ```
 
-You can also run `bash build.sh` (Linux/macOS) or `build.bat` (Windows) from the repository root to build the frontend and all three static binaries together with identical release flags (`CGO_ENABLED=0`, the five sing-box tags, `-trimpath`, `./cmd/server`). Note that both scripts run `npm install` only when `miaomiaowu/node_modules` is missing; run `npm ci` in `miaomiaowu/` when verifying exact lockfile parity.
+You can also run `bash build.sh` (Linux/macOS) or `build.bat` (Windows) from the repository root to build the frontend and all three static binaries together with identical release flags (`CGO_ENABLED=0`, the 12 pure-Go sing-box 1.14 tags, `-trimpath`, `./cmd/server`). Note that both scripts run `npm install` only when `miaomiaowu/node_modules` is missing; run `npm ci` in `miaomiaowu/` when verifying exact lockfile parity.
 
 ## Docker Build & Smoke Test
 
@@ -112,7 +112,7 @@ docker build -t pandahouse-test:latest .
 bash test-docker-embed.sh pandahouse-test:latest
 ```
 
-`test-docker-embed.sh` verifies container startup, `/app/rule_templates` template files (`*.json` / `*.yaml`), and HTTP healthchecks on both the default `PORT` (`8080`) and a custom `PORT` (`18080`). Passing no arguments builds `Dockerfile` locally before running the smoke tests.
+`test-docker-embed.sh` verifies container startup, `/app/data/rule_templates` template files (`*.json` / `*.yaml`), and HTTP healthchecks on both the default `PORT` (`8080`) and a custom `PORT` (`18080`). Passing no arguments builds `Dockerfile` locally before running the smoke tests.
 
 ## Manual Release Workflow & Release Channels
 

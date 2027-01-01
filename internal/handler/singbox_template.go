@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sagernet/sing-box/experimental/deprecated"
 	"github.com/sagernet/sing-box/option"
 	sbjson "github.com/sagernet/sing/common/json"
 
@@ -384,7 +385,7 @@ func inferSingboxSectionFromMessage(msg string) string {
 		return "services"
 	case strings.Contains(lower, "inbound"):
 		return "inbounds"
-	case strings.Contains(lower, "experimental") || strings.Contains(lower, "cache_file") || strings.Contains(lower, "clash_api"):
+	case strings.Contains(lower, "cache_file") || strings.Contains(lower, "rdrc") || strings.Contains(lower, "clash") || strings.Contains(lower, "experimental"):
 		return "experimental"
 	case strings.Contains(lower, "log"):
 		return "log"
@@ -681,13 +682,84 @@ func validateSingboxTemplateDetailed(content string) *SingboxTemplateValidationR
 								Deprecated: true,
 							})
 						}
-						if hcTag := rs.str("http_client"); hcTag != "" && !httpClientTags[hcTag] {
-							res.add(SingboxTemplateDiagnostic{
-								Level:   "error",
-								Section: "route",
-								Field:   itemField + ".http_client",
-								Message: fmt.Sprintf("rule_set[%d] 引用的 http_client %q 未在 http_clients 中定义", i, hcTag),
-							})
+						if rawHC, hasHC := rs.vals["http_client"]; hasHC {
+							trimmedHC := bytes.TrimSpace(rawHC)
+							if len(trimmedHC) > 0 && string(trimmedHC) != "null" {
+								switch trimmedHC[0] {
+								case '"':
+									var hcTag string
+									if err := json.Unmarshal(trimmedHC, &hcTag); err != nil {
+										res.add(SingboxTemplateDiagnostic{
+											Level:   "error",
+											Section: "route",
+											Field:   itemField + ".http_client",
+											Message: fmt.Sprintf("rule_set[%d].http_client 字符串格式无效", i),
+										})
+									} else if hcTag != "" && !httpClientTags[hcTag] {
+										res.add(SingboxTemplateDiagnostic{
+											Level:   "error",
+											Section: "route",
+											Field:   itemField + ".http_client",
+											Message: fmt.Sprintf("rule_set[%d] 引用的 http_client %q 未在 http_clients 中定义", i, hcTag),
+										})
+									}
+								case '{':
+									inlineHC, err := parseSBObject(trimmedHC)
+									if err != nil {
+										res.add(SingboxTemplateDiagnostic{
+											Level:   "error",
+											Section: "route",
+											Field:   itemField + ".http_client",
+											Message: fmt.Sprintf("rule_set[%d].http_client 内联对象解析失败: %v", i, err),
+										})
+									} else {
+										if engine := inlineHC.str("engine"); engine != "" && engine != "go" && engine != "apple" {
+											res.add(SingboxTemplateDiagnostic{
+												Level:   "error",
+												Section: "route",
+												Field:   itemField + ".http_client.engine",
+												Message: fmt.Sprintf("rule_set[%d].http_client 不支持的 engine %q（仅支持 go 或 apple）", i, engine),
+											})
+										}
+										if rawVer, ok := inlineHC.vals["version"]; ok && string(bytes.TrimSpace(rawVer)) != "null" {
+											var ver int
+											if err := json.Unmarshal(rawVer, &ver); err != nil || ver < 0 || ver > 3 {
+												res.add(SingboxTemplateDiagnostic{
+													Level:   "error",
+													Section: "route",
+													Field:   itemField + ".http_client.version",
+													Message: fmt.Sprintf("rule_set[%d].http_client 的 version 必须为 0-3 之间的整数", i),
+												})
+											}
+										}
+										if rawDetour, ok := inlineHC.vals["detour"]; ok && string(bytes.TrimSpace(rawDetour)) != "null" {
+											var detour string
+											if err := json.Unmarshal(rawDetour, &detour); err != nil {
+												res.add(SingboxTemplateDiagnostic{
+													Level:   "error",
+													Section: "route",
+													Field:   itemField + ".http_client.detour",
+													Message: fmt.Sprintf("rule_set[%d].http_client.detour 必须是字符串", i),
+												})
+											} else if detour != "" && len(seenTags) > 0 && !seenTagsContains(seenTags, detour) {
+												res.add(SingboxTemplateDiagnostic{
+													Level:   "error",
+													Section: "route",
+													Field:   itemField + ".http_client.detour",
+													Message: fmt.Sprintf("rule_set[%d].http_client.detour 引用的出站 %q 未在模板 outbounds/endpoints 中定义", i, detour),
+												})
+											}
+										}
+									}
+								default:
+									res.add(SingboxTemplateDiagnostic{
+										Level:   "error",
+										Section: "route",
+										Field:   itemField + ".http_client",
+										Message: fmt.Sprintf("rule_set[%d].http_client 必须是 http_clients 标签字符串或内联对象", i),
+									})
+								}
+							}
 						}
 					}
 				}
@@ -768,16 +840,29 @@ func validateSingboxTemplateDetailed(content string) *SingboxTemplateValidationR
 			})
 		} else {
 			vRes := validator.ValidateSingboxConfig([]byte(synthesized))
-			if !vRes.Valid {
-				for _, issue := range vRes.Issues {
-					if issue.Level == validator.ErrorLevel {
-						res.add(SingboxTemplateDiagnostic{
-							Level:   "error",
-							Section: inferSingboxSectionFromMessage(issue.Message),
-							Field:   issue.Field,
-							Message: issue.Message,
-						})
+			for _, issue := range vRes.Issues {
+				switch issue.Level {
+				case validator.ErrorLevel:
+					res.add(SingboxTemplateDiagnostic{
+						Level:      "error",
+						Section:    inferSingboxSectionFromMessage(issue.Message),
+						Field:      issue.Field,
+						Message:    issue.Message,
+						Deprecated: issue.Deprecated,
+					})
+				case validator.WarningLevel:
+					// Deduplicate download_detour which is already reported as a blocking error.
+					if issue.Deprecated && (issue.Field == deprecated.OptionLegacyRuleSetDownloadDetour.Name ||
+						strings.Contains(strings.ToLower(issue.Message), "download_detour")) && len(seenDeprecated) > 0 {
+						continue
 					}
+					res.add(SingboxTemplateDiagnostic{
+						Level:      "warning",
+						Section:    inferSingboxSectionFromMessage(issue.Message),
+						Field:      issue.Field,
+						Message:    issue.Message,
+						Deprecated: issue.Deprecated,
+					})
 				}
 			}
 		}
@@ -863,24 +948,11 @@ func singboxKeywordMatcher(pattern string) func(string) bool {
 // sing-box 遇到这种配置是整份拒载。与其让用户拿到一份打不开的配置,不如让这部分流量落到默认出站:
 //   - 路由规则的 outbound 不存在 → 去掉这条规则;
 //   - route.final 不存在 → 去掉(sing-box 用第一个出站);
-//   - DNS 服务器、HTTP 客户端(http_clients,规则集靠它下载)的 detour 不存在 → 去掉(改为直连)。
+//   - 递归清理 http_clients、内联 route.rule_set[].http_client、endpoints、services、dns.servers
+//     及嵌套 dialer 对象中指向不存在出站的 detour 字符串（改为直连），同时保留 JSON 键顺序。
 func pruneSingboxDanglingRefs(root *sbObject, alive map[string]bool) error {
-	if clients, err := root.objectList("http_clients"); err != nil {
+	if _, err := root.objectList("http_clients"); err != nil {
 		return fmt.Errorf("sing-box 模板的 %w", err)
-	} else if len(clients) > 0 {
-		changed := false
-		for _, client := range clients {
-			if d := client.str("detour"); d != "" && !alive[d] {
-				logger.Warn("[sing-box模板] HTTP 客户端的 detour 指向不存在的出站,已去掉", "client", client.str("tag"), "detour", d)
-				client.del("detour")
-				changed = true
-			}
-		}
-		if changed {
-			if err := root.set("http_clients", clients); err != nil {
-				return err
-			}
-		}
 	}
 	if raw, ok := root.vals["route"]; ok {
 		route, err := parseSBObject(raw)
@@ -922,28 +994,114 @@ func pruneSingboxDanglingRefs(root *sbObject, alive map[string]bool) error {
 		if err != nil {
 			return errors.New("sing-box 模板的 dns 必须是对象")
 		}
-		servers, err := dns.objectList("servers")
-		if err != nil {
+		if _, err := dns.objectList("servers"); err != nil {
 			return fmt.Errorf("sing-box 模板的 dns.%w", err)
 		}
-		changed := false
-		for _, srv := range servers {
-			if d := srv.str("detour"); d != "" && !alive[d] {
-				logger.Warn("[sing-box模板] DNS 服务器的 detour 指向不存在的出站,已去掉", "server", srv.str("tag"), "detour", d)
-				srv.del("detour")
+	}
+
+	pruneDanglingDetoursInObject(root, alive, "", false)
+	return nil
+}
+
+func seenTagsContains(seen map[string]string, tag string) bool {
+	_, ok := seen[tag]
+	return ok
+}
+
+// pruneDanglingDetoursInObject recursively walks an sbObject in key order and deletes any string
+// "detour" field whose value is non-empty and not in alive, without touching outbounds group member arrays.
+func pruneDanglingDetoursInObject(obj *sbObject, alive map[string]bool, path string, inTopLevelOutbound bool) bool {
+	changed := false
+	keys := append([]string(nil), obj.keys...)
+	for _, k := range keys {
+		raw, ok := obj.vals[k]
+		if !ok {
+			continue
+		}
+		// Never alter selector/urltest group member arrays ("outbounds": [...]).
+		if inTopLevelOutbound && k == "outbounds" {
+			continue
+		}
+		childPath := k
+		if path != "" {
+			childPath = path + "." + k
+		}
+		trimmed := bytes.TrimSpace(raw)
+		if len(trimmed) == 0 {
+			continue
+		}
+		if k == "detour" && trimmed[0] == '"' {
+			var d string
+			if err := json.Unmarshal(trimmed, &d); err == nil && d != "" && !alive[d] {
+				logger.Warn("[sing-box模板] detour 指向不存在的出站,已去掉", "path", childPath, "detour", d)
+				obj.del(k)
+				changed = true
+			}
+			continue
+		}
+		switch trimmed[0] {
+		case '{':
+			child, err := parseSBObject(trimmed)
+			if err != nil {
+				continue
+			}
+			if pruneDanglingDetoursInObject(child, alive, childPath, false) {
+				_ = obj.set(k, child.raw())
+				changed = true
+			}
+		case '[':
+			isOutboundsList := path == "" && k == "outbounds"
+			if updated, ok := pruneDanglingDetoursInArray(trimmed, alive, childPath, isOutboundsList); ok {
+				_ = obj.set(k, updated)
 				changed = true
 			}
 		}
-		if changed {
-			if err := dns.set("servers", servers); err != nil {
-				return err
+	}
+	return changed
+}
+
+func pruneDanglingDetoursInArray(raw json.RawMessage, alive map[string]bool, path string, isTopLevelOutbounds bool) (json.RawMessage, bool) {
+	var elems []json.RawMessage
+	if err := json.Unmarshal(raw, &elems); err != nil {
+		return nil, false
+	}
+	changed := false
+	for i, elem := range elems {
+		trimmed := bytes.TrimSpace(elem)
+		if len(trimmed) == 0 {
+			continue
+		}
+		elemPath := fmt.Sprintf("%s[%d]", path, i)
+		switch trimmed[0] {
+		case '{':
+			child, err := parseSBObject(trimmed)
+			if err != nil {
+				continue
 			}
-			if err := root.set("dns", dns.raw()); err != nil {
-				return err
+			if pruneDanglingDetoursInObject(child, alive, elemPath, isTopLevelOutbounds) {
+				elems[i] = child.raw()
+				changed = true
+			}
+		case '[':
+			if updated, ok := pruneDanglingDetoursInArray(trimmed, alive, elemPath, false); ok {
+				elems[i] = updated
+				changed = true
 			}
 		}
 	}
-	return nil
+	if !changed {
+		return nil, false
+	}
+	var buf bytes.Buffer
+	buf.WriteByte('[')
+	for i, elem := range elems {
+		if i > 0 {
+			buf.WriteByte(',')
+		}
+		buf.Write(elem)
+	}
+	buf.WriteByte(']')
+	return buf.Bytes(), true
 }
 
 // singboxUnloadableReason 这个出站会不会让官方 sing-box 拒绝加载**整份**配置;不会返回 ""。
@@ -1237,13 +1395,13 @@ func injectSingboxNodesIntoTemplate(templateContent string, nodes []singboxNodeI
 	if err := root.set("outbounds", outbounds); err != nil {
 		return "", err
 	}
-	if err := pruneSingboxDanglingRefs(root, alive); err != nil {
-		return "", err
-	}
 	if _, had := root.vals["endpoints"]; had || len(endpoints) > 0 {
 		if err := root.set("endpoints", endpoints); err != nil {
 			return "", err
 		}
+	}
+	if err := pruneSingboxDanglingRefs(root, alive); err != nil {
+		return "", err
 	}
 
 	var compact bytes.Buffer

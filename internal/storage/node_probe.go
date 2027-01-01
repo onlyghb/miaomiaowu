@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 )
@@ -22,9 +23,12 @@ type ProbeTargetNode struct {
 	Protocol string
 	// Username 节点归属用户。「掉线自动重新同步外部订阅」按用户维度同步
 	// (syncExternalSubscriptions 就是按 username 拉该用户的全部外部订阅)。
-	Username      string
-	SingboxConfig string
-	ResourceKind  string
+	Username          string
+	SingboxConfig     string
+	ResourceKind      string
+	ChainProxyNodeID  *int64
+	RelayGroupName    string
+	RelayGroupNodeIDs []int64
 }
 
 // ListProbeEnabledNodes 取所有勾选了探测的节点。
@@ -39,7 +43,8 @@ func (r *TrafficRepository) ListProbeEnabledNodes(ctx context.Context) ([]ProbeT
 		return nil, errors.New("traffic repository not initialized")
 	}
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT id, node_name, protocol, username, singbox_config, COALESCE(resource_kind, 'outbound')
+		SELECT id, node_name, protocol, username, singbox_config, COALESCE(resource_kind, 'outbound'),
+		       chain_proxy_node_id, COALESCE(relay_group_name, ''), COALESCE(relay_group_node_ids, '[]')
 		FROM nodes
 		WHERE COALESCE(probe_enabled, 0) = 1
 		  AND enabled = 1
@@ -52,8 +57,13 @@ func (r *TrafficRepository) ListProbeEnabledNodes(ctx context.Context) ([]ProbeT
 	var out []ProbeTargetNode
 	for rows.Next() {
 		var n ProbeTargetNode
-		if err := rows.Scan(&n.ID, &n.NodeName, &n.Protocol, &n.Username, &n.SingboxConfig, &n.ResourceKind); err != nil {
+		var relayIDsJSON string
+		if err := rows.Scan(&n.ID, &n.NodeName, &n.Protocol, &n.Username, &n.SingboxConfig, &n.ResourceKind,
+			&n.ChainProxyNodeID, &n.RelayGroupName, &relayIDsJSON); err != nil {
 			return nil, fmt.Errorf("scan probe target: %w", err)
+		}
+		if relayIDsJSON != "" && relayIDsJSON != "[]" {
+			_ = json.Unmarshal([]byte(relayIDsJSON), &n.RelayGroupNodeIDs)
 		}
 		out = append(out, n)
 	}
@@ -67,7 +77,8 @@ func (r *TrafficRepository) ListAllEnabledProbeTargets(ctx context.Context) ([]P
 		return nil, errors.New("traffic repository not initialized")
 	}
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT id, node_name, protocol, username, singbox_config, COALESCE(resource_kind, 'outbound')
+		SELECT id, node_name, protocol, username, singbox_config, COALESCE(resource_kind, 'outbound'),
+		       chain_proxy_node_id, COALESCE(relay_group_name, ''), COALESCE(relay_group_node_ids, '[]')
 		FROM nodes
 		WHERE enabled = 1
 		ORDER BY id ASC`)
@@ -79,8 +90,13 @@ func (r *TrafficRepository) ListAllEnabledProbeTargets(ctx context.Context) ([]P
 	var out []ProbeTargetNode
 	for rows.Next() {
 		var n ProbeTargetNode
-		if err := rows.Scan(&n.ID, &n.NodeName, &n.Protocol, &n.Username, &n.SingboxConfig, &n.ResourceKind); err != nil {
+		var relayIDsJSON string
+		if err := rows.Scan(&n.ID, &n.NodeName, &n.Protocol, &n.Username, &n.SingboxConfig, &n.ResourceKind,
+			&n.ChainProxyNodeID, &n.RelayGroupName, &relayIDsJSON); err != nil {
 			return nil, fmt.Errorf("scan probe target: %w", err)
+		}
+		if relayIDsJSON != "" && relayIDsJSON != "[]" {
+			_ = json.Unmarshal([]byte(relayIDsJSON), &n.RelayGroupNodeIDs)
 		}
 		out = append(out, n)
 	}

@@ -95,7 +95,7 @@ jobs:
           LDFLAGS="${LDFLAGS} -X miaomiaowu/internal/version.BuildTime=${APP_BUILD_TIME}"
           LDFLAGS="${LDFLAGS} -X miaomiaowu/internal/version.UpdateRepo=${APP_UPDATE_REPO}"
           LDFLAGS="${LDFLAGS} -X miaomiaowu/internal/version.UpdateChannel=${APP_UPDATE_CHANNEL}"
-          go build -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_tailscale" -trimpath -ldflags="${LDFLAGS}" -o build/${{ matrix.output }} ./cmd/server
+          go build -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_tailscale,with_clash_api,with_acme,with_dhcp,with_openconnect,with_openvpn,with_v2ray_api,with_cloudflared" -trimpath -ldflags="${LDFLAGS}" -o build/${{ matrix.output }} ./cmd/server
 
       - name: Upload artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

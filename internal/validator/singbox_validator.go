@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	box "github.com/sagernet/sing-box"
+	"github.com/sagernet/sing-box/experimental/deprecated"
 	"github.com/sagernet/sing-box/option"
 	sbjson "github.com/sagernet/sing/common/json"
 
@@ -23,11 +24,12 @@ const (
 
 // ValidationIssue 校验问题
 type ValidationIssue struct {
-	Level     ValidationLevel `json:"level"`
-	Message   string          `json:"message"`
-	Location  string          `json:"location,omitempty"`
-	Field     string          `json:"field,omitempty"`
-	AutoFixed bool            `json:"auto_fixed,omitempty"`
+	Level      ValidationLevel `json:"level"`
+	Message    string          `json:"message"`
+	Location   string          `json:"location,omitempty"`
+	Field      string          `json:"field,omitempty"`
+	AutoFixed  bool            `json:"auto_fixed,omitempty"`
+	Deprecated bool            `json:"deprecated,omitempty"`
 }
 
 // ValidationResult 校验结果
@@ -55,7 +57,7 @@ func ValidateSingboxConfig(raw []byte) *ValidationResult {
 		return result
 	}
 
-	ctx := singbox.Context(context.Background())
+	ctx := deprecated.ContextWithCollector(singbox.Context(context.Background()))
 
 	opts, err := sbjson.UnmarshalExtendedContext[option.Options](ctx, []byte(trimmed))
 	if err != nil {
@@ -76,14 +78,30 @@ func ValidateSingboxConfig(raw []byte) *ValidationResult {
 		Options: opts,
 	})
 	if err != nil {
-		result.Valid = false
-		result.Issues = append(result.Issues, ValidationIssue{
-			Level:   ErrorLevel,
-			Message: fmt.Sprintf("sing-box 运行时构造校验失败: %v", err),
-		})
-		return result
+		if feature, tags, ok := singbox.ParseBuildTagStubError(err); ok {
+			result.Issues = append(result.Issues, ValidationIssue{
+				Level:   WarningLevel,
+				Message: fmt.Sprintf("当前服务端构建未启用 %s（需要编译标签 -tags %s），已通过 Schema 校验但无法在本机运行该特性", feature, tags),
+			})
+		} else {
+			result.Valid = false
+			result.Issues = append(result.Issues, ValidationIssue{
+				Level:   ErrorLevel,
+				Message: fmt.Sprintf("sing-box 运行时构造校验失败: %v", err),
+			})
+		}
+	} else {
+		_ = instance.Close()
 	}
-	_ = instance.Close()
+
+	for _, note := range deprecated.Take(ctx) {
+		result.Issues = append(result.Issues, ValidationIssue{
+			Level:      WarningLevel,
+			Field:      note.Name,
+			Message:    note.MessageWithLink(),
+			Deprecated: true,
+		})
+	}
 
 	return result
 }

@@ -52,6 +52,24 @@ func TestValidateNodeJSON_OutboundsAndEndpoints(t *testing.T) {
 			wantProtocol: "tailscale",
 		},
 		{
+			name:         "valid openconnect endpoint",
+			raw:          `{"type":"openconnect","tag":"oc-ep","server":"https://1.2.3.4:443"}`,
+			wantKind:     ResourceKindEndpoint,
+			wantProtocol: "openconnect",
+		},
+		{
+			name:         "valid openvpn-client endpoint",
+			raw:          `{"type":"openvpn-client","tag":"ovpn-cli","server":"1.2.3.4","server_port":1194}`,
+			wantKind:     ResourceKindEndpoint,
+			wantProtocol: "openvpn-client",
+		},
+		{
+			name:         "valid openvpn-server endpoint",
+			raw:          `{"type":"openvpn-server","tag":"ovpn-srv","listen":"127.0.0.1","listen_port":1194,"address":["10.8.0.1/24"]}`,
+			wantKind:     ResourceKindEndpoint,
+			wantProtocol: "openvpn-server",
+		},
+		{
 			name:    "invalid unknown field rejected",
 			raw:     `{"type":"shadowsocks","tag":"bad-ss","server":"1.2.3.4","server_port":8388,"method":"aes-128-gcm","password":"secret","bogus_field":123}`,
 			wantErr: true,
@@ -151,3 +169,56 @@ func TestParseURI_NativeSingbox(t *testing.T) {
 		t.Fatalf("expected canonical sing-box JSON, got: %s", pn.ConfigJSON)
 	}
 }
+
+func TestIsEndpointType_AllSingbox114Endpoints(t *testing.T) {
+	for _, typ := range []string{"wireguard", "tailscale", "openconnect", "openvpn-client", "openvpn-server"} {
+		if !IsEndpointType(typ) {
+			t.Errorf("IsEndpointType(%q) = false, want true", typ)
+		}
+		if got := NormalizeResourceKind(ResourceKindOutbound, typ); got != ResourceKindEndpoint {
+			t.Errorf("NormalizeResourceKind(outbound, %q) = %q, want endpoint", typ, got)
+		}
+	}
+	for _, typ := range []string{"vless", "shadowsocks", "naive", "direct"} {
+		if IsEndpointType(typ) {
+			t.Errorf("IsEndpointType(%q) = true, want false", typ)
+		}
+	}
+}
+
+func TestParseBuildTagStubError(t *testing.T) {
+	cases := []struct {
+		errMsg      string
+		wantOK      bool
+		wantFeature string
+		wantTags    string
+	}{
+		{
+			errMsg:      "initialize outbound[0]: naive outbound is not included in this build, rebuild with -tags with_naive_outbound",
+			wantOK:      true,
+			wantFeature: "naive outbound",
+			wantTags:    "with_naive_outbound",
+		},
+		{
+			errMsg:      "OpenConnect is not included in this build, rebuild with -tags with_openconnect,with_gvisor for system:false",
+			wantOK:      true,
+			wantFeature: "OpenConnect",
+			wantTags:    "with_openconnect,with_gvisor",
+		},
+		{
+			errMsg: "missing outbound: does-not-exist",
+			wantOK: false,
+		},
+	}
+	for _, tc := range cases {
+		feature, tags, ok := ParseBuildTagStubError(testErr(tc.errMsg))
+		if ok != tc.wantOK || feature != tc.wantFeature || tags != tc.wantTags {
+			t.Errorf("ParseBuildTagStubError(%q) = (%q, %q, %v), want (%q, %q, %v)",
+				tc.errMsg, feature, tags, ok, tc.wantFeature, tc.wantTags, tc.wantOK)
+		}
+	}
+}
+
+type testErr string
+
+func (e testErr) Error() string { return string(e) }

@@ -10,7 +10,7 @@ echo "========================================"
 BUILD_DIR="build"
 FRONTEND_DIR="miaomiaowu"
 OUTPUT_DIR="${BUILD_DIR}/release"
-SINGBOX_TAGS="with_gvisor,with_quic,with_wireguard,with_utls,with_tailscale"
+SINGBOX_TAGS="with_gvisor,with_quic,with_wireguard,with_utls,with_tailscale,with_clash_api,with_acme,with_dhcp,with_openconnect,with_openvpn,with_v2ray_api,with_cloudflared"
 
 # 0. 同步版本号
 echo ""

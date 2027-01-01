@@ -212,12 +212,33 @@ func (s *NodeProbeScheduler) probeOne(ctx context.Context, t storage.ProbeTarget
 		log.Printf("[NodeProbe] 测速端 %d 探测节点 %q 失败,回退主控本机: %v", testerID, t.NodeName, err)
 	}
 
-	res, err := speedtest.RunNodeTest(probeCtx, t.SingboxConfig, speedtest.Options{
+	targetNode := storage.Node{
+		ID:                t.ID,
+		Username:          t.Username,
+		NodeName:          t.NodeName,
+		Protocol:          t.Protocol,
+		SingboxConfig:     t.SingboxConfig,
+		ResourceKind:      t.ResourceKind,
+		ChainProxyNodeID:  t.ChainProxyNodeID,
+		RelayGroupName:    t.RelayGroupName,
+		RelayGroupNodeIDs: t.RelayGroupNodeIDs,
+		Enabled:           true,
+	}
+	graph, err := resolveSpeedtestNodeGraph(probeCtx, s.repo, targetNode)
+	if err != nil {
+		log.Printf("[NodeProbe] 解析节点 %q 上游代理链失败: %v", t.NodeName, err)
+		return 0, false, "master"
+	}
+
+	res, err := speedtest.RunNodeTest(probeCtx, graph.TargetConfig, speedtest.Options{
 		LatencyOnly:    true,
 		LatencyTimeout: nodeProbeLatencyTimeout,
 		SkipEgressIP:   true,
 		FailFast:       true,
-		ResourceKind:   t.ResourceKind,
+		ResourceKind:   graph.ResourceKind,
+		TargetTag:      graph.TargetTag,
+		Upstreams:      graph.Upstreams,
+		RelayGroups:    graph.RelayGroups,
 	})
 	if err != nil {
 		return 0, false, "master"
