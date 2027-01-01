@@ -13,8 +13,6 @@ import { useAuthStore } from '@/stores/auth-store'
 import { initGlassIndicator } from '@/lib/glass-indicator'
 import { handleServerError } from '@/lib/handle-server-error'
 import { setupPWA } from '@/lib/pwa'
-import { DirectionProvider } from './context/direction-provider'
-import { FontProvider } from './context/font-provider'
 import { ThemeProvider } from './context/theme-provider'
 // Generated Routes
 import { routeTree } from './routeTree.gen'
@@ -94,11 +92,7 @@ if (!rootElement.innerHTML) {
     <StrictMode>
       <QueryClientProvider client={queryClient}>
         <ThemeProvider>
-          <FontProvider>
-            <DirectionProvider>
-              <RouterProvider router={router} />
-            </DirectionProvider>
-          </FontProvider>
+          <RouterProvider router={router} />
         </ThemeProvider>
       </QueryClientProvider>
     </StrictMode>

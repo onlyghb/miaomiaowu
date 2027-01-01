@@ -94,11 +94,6 @@
 @theme inline {
   --font-sans: var(--font-sans);
   --font-mono: var(--font-mono);
-  --font-inter: var(--font-sans);
-  --font-manrope: var(--font-mono);
-  --font-oplusans3: 'OPlusSans3', var(--font-sans);
-  --font-haipaiqiangdiaosenxiyuan: var(--font-sans);
-  --font-jetbrains-mono: var(--font-mono);
 
   --radius-sm: 0;
   --radius-md: 0;
