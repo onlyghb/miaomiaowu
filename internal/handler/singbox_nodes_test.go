@@ -156,6 +156,7 @@ func TestCollectWorkspacePreviewNodes_NilRepoAndTruncation(t *testing.T) {
 	ctx := context.Background()
 	const user = "admin"
 	var firstID int64
+	nodeOrder := make([]int64, 0, maxTemplatePreviewNodes+3)
 	for i := range maxTemplatePreviewNodes + 3 {
 		name := fmt.Sprintf("Preview-%03d", i)
 		node := storage.Node{
@@ -177,6 +178,13 @@ func TestCollectWorkspacePreviewNodes_NilRepoAndTruncation(t *testing.T) {
 		if i == 0 {
 			firstID = created.ID
 		}
+		nodeOrder = append(nodeOrder, created.ID)
+	}
+	if err := repo.UpsertUserSettings(ctx, storage.UserSettings{
+		Username:  user,
+		NodeOrder: nodeOrder,
+	}); err != nil {
+		t.Fatalf("UpsertUserSettings: %v", err)
 	}
 
 	h := &RuleTemplatesHandler{repo: repo}
