@@ -1,6 +1,11 @@
-import { useEffect, useMemo, useState } from 'react'
+import {
+  type MouseEvent as ReactMouseEvent,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link } from '@tanstack/react-router'
+import { Link, useNavigate } from '@tanstack/react-router'
 import { ExternalLink, Loader2, Search, Users } from 'lucide-react'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
@@ -62,6 +67,7 @@ export function SubscriptionUsersDialog({
     setGuardState,
     requestClose,
     forceClose,
+    handleGuardedLinkClick,
     handleOpenChange,
     handleCancelDiscard,
     handleConfirmDiscard,
@@ -81,6 +87,7 @@ export function SubscriptionUsersDialog({
               onGuardStateChange={setGuardState}
               onRequestClose={requestClose}
               onForceClose={forceClose}
+              onGuardedLinkClick={handleGuardedLinkClick}
             />
           ) : null}
         </DialogContent>
@@ -100,13 +107,19 @@ function SubscriptionUsersDialogInner({
   onGuardStateChange,
   onRequestClose,
   onForceClose,
+  onGuardedLinkClick,
 }: {
   file: { id: number; name: string }
   onGuardStateChange: (state: DialogCloseGuardState) => void
   onRequestClose: () => void
   onForceClose: () => void
+  onGuardedLinkClick: (
+    event: ReactMouseEvent<HTMLAnchorElement>,
+    onNavigate: () => void
+  ) => void
 }) {
   const queryClient = useQueryClient()
+  const navigate = useNavigate()
   const [searchQuery, setSearchQuery] = useState('')
   const [draftSelection, setDraftSelection] = useState<string[] | null>(null)
 
@@ -232,6 +245,9 @@ function SubscriptionUsersDialogInner({
       isDirty,
       isPending: saveMutation.isPending,
     })
+    return () => {
+      onGuardStateChange({ isDirty: false, isPending: false })
+    }
   }, [isDirty, onGuardStateChange, saveMutation.isPending])
 
   const toggleUser = (username: string) => {
@@ -309,7 +325,7 @@ function SubscriptionUsersDialogInner({
               <Input
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder='搜索用户名或短码...'
+                placeholder='搜索用户名、昵称或短码...'
                 className='h-8 pl-8 text-xs'
                 disabled={saveMutation.isPending}
               />
@@ -368,8 +384,15 @@ function SubscriptionUsersDialogInner({
                         disabled={saveMutation.isPending}
                         onCheckedChange={() => toggleUser(user.username)}
                       />
-                      <span className='min-w-0 truncate text-sm font-medium'>
-                        {user.username}
+                      <span className='flex min-w-0 items-center gap-1.5'>
+                        <span className='truncate text-sm font-medium'>
+                          {user.username}
+                        </span>
+                        {user.nickname && user.nickname !== user.username ? (
+                          <span className='text-muted-foreground truncate text-xs'>
+                            ({user.nickname})
+                          </span>
+                        ) : null}
                       </span>
                       {isCustom ? (
                         <Badge
@@ -400,14 +423,13 @@ function SubscriptionUsersDialogInner({
       )}
 
       <DialogFooter className='flex-wrap gap-2 sm:justify-between'>
-        <Button
-          type='button'
-          variant='outline'
-          size='sm'
-          asChild
-          onClick={onForceClose}
-        >
-          <Link to='/users'>
+        <Button type='button' variant='outline' size='sm' asChild>
+          <Link
+            to='/users'
+            onClick={(event) =>
+              onGuardedLinkClick(event, () => void navigate({ to: '/users' }))
+            }
+          >
             <ExternalLink className='mr-1.5 size-3.5' />
             前往用户管理
           </Link>
@@ -425,7 +447,9 @@ function SubscriptionUsersDialogInner({
           <Button
             type='button'
             size='sm'
-            disabled={isPending || isError || saveMutation.isPending}
+            disabled={
+              isPending || isError || !isDirty || saveMutation.isPending
+            }
             onClick={() => saveMutation.mutate(Array.from(selectedSet))}
           >
             {saveMutation.isPending ? (
