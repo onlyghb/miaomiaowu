@@ -136,19 +136,6 @@ func (s *NodeProbeStore) ClearRemoved() {
 	}
 }
 
-// Snapshot 取一个节点的状态;不存在返回 false。
-func (s *NodeProbeStore) Snapshot(nodeID int64) (NodeProbeState, bool) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	st, ok := s.data[nodeID]
-	if !ok {
-		return NodeProbeState{}, false
-	}
-	out := *st
-	out.Samples = append([]NodeProbeSample(nil), st.Samples...)
-	return out, true
-}
-
 // All 取全部节点状态,供面板列表用。
 func (s *NodeProbeStore) All() map[int64]NodeProbeState {
 	s.mu.RLock()

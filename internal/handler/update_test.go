@@ -97,7 +97,7 @@ func TestVersionHandler(t *testing.T) {
 func TestUpdateCheckHandler_ForkRepoAndRollingMainDetection(t *testing.T) {
 	saveAndRestoreUpdateGlobals(t)
 	t.Setenv("MMW_UPDATE_REPO", "")
-	version.UpdateRepo = "onlyghb/miaomiaowu"
+	version.UpdateRepo = "onlyghb/pandahouse"
 	version.Version = "main-1111111"
 	version.Commit = "1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
@@ -109,7 +109,7 @@ func TestUpdateCheckHandler_ForkRepoAndRollingMainDetection(t *testing.T) {
 			"tag_name":         "latest-main",
 			"name":             "latest-main (2222222)",
 			"target_commitish": "2222222bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-			"html_url":         "https://github.com/onlyghb/miaomiaowu/releases/tag/latest-main",
+			"html_url":         "https://github.com/onlyghb/pandahouse/releases/tag/latest-main",
 			"body":             "Automated rolling release from `main`.\n\n- Commit: `2222222bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb`",
 			"assets": []map[string]string{
 				{"name": assetName, "browser_download_url": "https://example.test/" + assetName},
@@ -131,8 +131,8 @@ func TestUpdateCheckHandler_ForkRepoAndRollingMainDetection(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
-	if requestedPath != "/repos/onlyghb/miaomiaowu/releases/latest" {
-		t.Fatalf("expected fork repo path /repos/onlyghb/miaomiaowu/releases/latest, got %q", requestedPath)
+	if requestedPath != "/repos/onlyghb/pandahouse/releases/latest" {
+		t.Fatalf("expected fork repo path /repos/onlyghb/pandahouse/releases/latest, got %q", requestedPath)
 	}
 
 	var info UpdateInfo
@@ -151,8 +151,8 @@ func TestUpdateCheckHandler_ForkRepoAndRollingMainDetection(t *testing.T) {
 	if !info.ChecksumAvailable {
 		t.Errorf("expected checksum_available=true")
 	}
-	if info.UpdateRepo != "onlyghb/miaomiaowu" {
-		t.Errorf("expected update_repo onlyghb/miaomiaowu, got %q", info.UpdateRepo)
+	if info.UpdateRepo != "onlyghb/pandahouse" {
+		t.Errorf("expected update_repo onlyghb/pandahouse, got %q", info.UpdateRepo)
 	}
 
 	// 2. Matching commit -> has_update = false
@@ -183,10 +183,10 @@ func TestUpdateApplyHandler_ChecksumMismatchAbortsBeforeReplace(t *testing.T) {
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/repos/onlyghb/miaomiaowu/releases/latest":
+		case "/repos/onlyghb/pandahouse/releases/latest":
 			resp := map[string]any{
 				"tag_name": "v0.10.2",
-				"html_url": "https://github.com/onlyghb/miaomiaowu/releases/tag/v0.10.2",
+				"html_url": "https://github.com/onlyghb/pandahouse/releases/tag/v0.10.2",
 				"assets": []map[string]string{
 					{"name": assetName, "browser_download_url": srv.URL + "/download/" + assetName},
 					{"name": "checksums.txt", "browser_download_url": srv.URL + "/download/checksums.txt"},
@@ -246,10 +246,10 @@ func TestUpdateApplySSEHandler_ChecksumMismatchAbortsBeforeReplace(t *testing.T)
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/repos/onlyghb/miaomiaowu/releases/latest":
+		case "/repos/onlyghb/pandahouse/releases/latest":
 			resp := map[string]any{
 				"tag_name": "v0.10.2",
-				"html_url": "https://github.com/onlyghb/miaomiaowu/releases/tag/v0.10.2",
+				"html_url": "https://github.com/onlyghb/pandahouse/releases/tag/v0.10.2",
 				"assets": []map[string]string{
 					{"name": assetName, "browser_download_url": srv.URL + "/download/" + assetName},
 					{"name": "checksums.txt", "browser_download_url": srv.URL + "/download/checksums.txt"},
@@ -304,10 +304,10 @@ func TestUpdateApplyHandler_ValidChecksumSucceeds(t *testing.T) {
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/repos/onlyghb/miaomiaowu/releases/latest":
+		case "/repos/onlyghb/pandahouse/releases/latest":
 			resp := map[string]any{
 				"tag_name": "v0.10.2",
-				"html_url": "https://github.com/onlyghb/miaomiaowu/releases/tag/v0.10.2",
+				"html_url": "https://github.com/onlyghb/pandahouse/releases/tag/v0.10.2",
 				"assets": []map[string]string{
 					{"name": assetName, "browser_download_url": srv.URL + "/download/" + assetName},
 					{"name": "checksums.txt", "browser_download_url": srv.URL + "/download/checksums.txt"},
@@ -371,7 +371,7 @@ func TestDownloadBinary_NeverContacts1msCCByDefault(t *testing.T) {
 	})
 
 	_, err := downloadBinaryWithProgressAndRetry(
-		"https://github.com/onlyghb/miaomiaowu/releases/download/latest-main/mmw-linux-amd64",
+		"https://github.com/onlyghb/pandahouse/releases/download/latest-main/mmw-linux-amd64",
 		nil,
 		nil,
 	)
@@ -415,10 +415,10 @@ func TestUpdateApplyHandler_OptInProxyStillVerifiesOfficialChecksum(t *testing.T
 	var originSrv *httptest.Server
 	originSrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/repos/onlyghb/miaomiaowu/releases/latest":
+		case "/repos/onlyghb/pandahouse/releases/latest":
 			resp := map[string]any{
 				"tag_name": "v0.10.2",
-				"html_url": "https://github.com/onlyghb/miaomiaowu/releases/tag/v0.10.2",
+				"html_url": "https://github.com/onlyghb/pandahouse/releases/tag/v0.10.2",
 				"assets": []map[string]string{
 					{"name": assetName, "browser_download_url": originSrv.URL + "/download/" + assetName},
 					{"name": "checksums.txt", "browser_download_url": originSrv.URL + "/download/checksums.txt"},
@@ -463,7 +463,7 @@ func TestUpdateApplyHandler_OptInProxyStillVerifiesOfficialChecksum(t *testing.T
 func TestUpdateCheckHandler_StableChannelQueriesLatest(t *testing.T) {
 	saveAndRestoreUpdateGlobals(t)
 	t.Setenv("MMW_UPDATE_REPO", "")
-	version.UpdateRepo = "onlyghb/miaomiaowu"
+	version.UpdateRepo = "onlyghb/pandahouse"
 	version.Version = "0.10.1"
 	version.Commit = ""
 
@@ -474,7 +474,7 @@ func TestUpdateCheckHandler_StableChannelQueriesLatest(t *testing.T) {
 		resp := map[string]any{
 			"tag_name": "v0.10.2",
 			"name":     "v0.10.2",
-			"html_url": "https://github.com/onlyghb/miaomiaowu/releases/tag/v0.10.2",
+			"html_url": "https://github.com/onlyghb/pandahouse/releases/tag/v0.10.2",
 			"assets": []map[string]string{
 				{"name": assetName, "browser_download_url": "https://example.test/" + assetName},
 				{"name": "checksums.txt", "browser_download_url": "https://example.test/checksums.txt"},
@@ -499,8 +499,8 @@ func TestUpdateCheckHandler_StableChannelQueriesLatest(t *testing.T) {
 			if rec.Code != http.StatusOK {
 				t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
 			}
-			if len(requestedPaths) != 1 || requestedPaths[0] != "/repos/onlyghb/miaomiaowu/releases/latest" {
-				t.Fatalf("expected request to /repos/onlyghb/miaomiaowu/releases/latest, got %v", requestedPaths)
+			if len(requestedPaths) != 1 || requestedPaths[0] != "/repos/onlyghb/pandahouse/releases/latest" {
+				t.Fatalf("expected request to /repos/onlyghb/pandahouse/releases/latest, got %v", requestedPaths)
 			}
 
 			var info UpdateInfo
@@ -524,7 +524,7 @@ func TestUpdateCheckHandler_RollingChannelQueriesLatestMainTag(t *testing.T) {
 	saveAndRestoreUpdateGlobals(t)
 	t.Setenv("MMW_UPDATE_REPO", "")
 	t.Setenv("MMW_UPDATE_CHANNEL", "rolling")
-	version.UpdateRepo = "onlyghb/miaomiaowu"
+	version.UpdateRepo = "onlyghb/pandahouse"
 	version.Version = "main-1111111"
 	version.Commit = "1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
@@ -536,7 +536,7 @@ func TestUpdateCheckHandler_RollingChannelQueriesLatestMainTag(t *testing.T) {
 			"tag_name":         "latest-main",
 			"name":             "latest-main (3333333)",
 			"target_commitish": "3333333ccccccccccccccccccccccccccccccccc",
-			"html_url":         "https://github.com/onlyghb/miaomiaowu/releases/tag/latest-main",
+			"html_url":         "https://github.com/onlyghb/pandahouse/releases/tag/latest-main",
 			"body":             "Automated rolling release from `main`.\n\n- Commit: `3333333ccccccccccccccccccccccccccccccccc`",
 			"assets": []map[string]string{
 				{"name": assetName, "browser_download_url": "https://example.test/" + assetName},
@@ -556,8 +556,8 @@ func TestUpdateCheckHandler_RollingChannelQueriesLatestMainTag(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
-	if requestedPath != "/repos/onlyghb/miaomiaowu/releases/tags/latest-main" {
-		t.Fatalf("expected request to /repos/onlyghb/miaomiaowu/releases/tags/latest-main, got %q", requestedPath)
+	if requestedPath != "/repos/onlyghb/pandahouse/releases/tags/latest-main" {
+		t.Fatalf("expected request to /repos/onlyghb/pandahouse/releases/tags/latest-main, got %q", requestedPath)
 	}
 
 	var info UpdateInfo
@@ -590,13 +590,13 @@ func TestUpdateApplyHandler_RollingChannelEnforcesChecksum(t *testing.T) {
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/repos/onlyghb/miaomiaowu/releases/tags/latest-main":
+		case "/repos/onlyghb/pandahouse/releases/tags/latest-main":
 			requestedReleasePath = r.URL.Path
 			resp := map[string]any{
 				"tag_name":         "latest-main",
 				"name":             "latest-main (4444444)",
 				"target_commitish": "4444444ddddddddddddddddddddddddddddddddd",
-				"html_url":         "https://github.com/onlyghb/miaomiaowu/releases/tag/latest-main",
+				"html_url":         "https://github.com/onlyghb/pandahouse/releases/tag/latest-main",
 				"assets": []map[string]string{
 					{"name": assetName, "browser_download_url": srv.URL + "/download/" + assetName},
 					{"name": "checksums.txt", "browser_download_url": srv.URL + "/download/checksums.txt"},
@@ -628,7 +628,7 @@ func TestUpdateApplyHandler_RollingChannelEnforcesChecksum(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
-	if requestedReleasePath != "/repos/onlyghb/miaomiaowu/releases/tags/latest-main" {
+	if requestedReleasePath != "/repos/onlyghb/pandahouse/releases/tags/latest-main" {
 		t.Fatalf("expected rolling apply to fetch /releases/tags/latest-main, got %q", requestedReleasePath)
 	}
 	written, err := os.ReadFile(targetPath)
@@ -742,7 +742,7 @@ func TestDetectUpdate_StableAndRollingChannels(t *testing.T) {
 func TestUpdateCheckHandler_GitHub404ReturnsNoUpdate(t *testing.T) {
 	saveAndRestoreUpdateGlobals(t)
 	t.Setenv("MMW_UPDATE_REPO", "")
-	version.UpdateRepo = "onlyghb/miaomiaowu"
+	version.UpdateRepo = "onlyghb/pandahouse"
 	version.Version = "main-1111111"
 	version.Commit = "1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	version.BuildTime = "2026-12-28T00:00:00Z"
@@ -781,13 +781,13 @@ func TestUpdateCheckHandler_GitHub404ReturnsNoUpdate(t *testing.T) {
 			if info.LatestCommit != version.Commit {
 				t.Errorf("expected latest_commit %q, got %q", version.Commit, info.LatestCommit)
 			}
-			if info.UpdateRepo != "onlyghb/miaomiaowu" {
-				t.Errorf("expected update_repo onlyghb/miaomiaowu, got %q", info.UpdateRepo)
+			if info.UpdateRepo != "onlyghb/pandahouse" {
+				t.Errorf("expected update_repo onlyghb/pandahouse, got %q", info.UpdateRepo)
 			}
 			if info.UpdateChannel != channel {
 				t.Errorf("expected update_channel %q, got %q", channel, info.UpdateChannel)
 			}
-			wantURL := "https://github.com/onlyghb/miaomiaowu/releases"
+			wantURL := "https://github.com/onlyghb/pandahouse/releases"
 			if info.ReleaseURL != wantURL {
 				t.Errorf("expected release_url %q, got %q", wantURL, info.ReleaseURL)
 			}
@@ -809,7 +809,7 @@ func TestUpdateCheckHandler_GitHubUpstreamErrorsReturnBadGateway(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			saveAndRestoreUpdateGlobals(t)
 			t.Setenv("MMW_UPDATE_REPO", "")
-			version.UpdateRepo = "onlyghb/miaomiaowu"
+			version.UpdateRepo = "onlyghb/pandahouse"
 
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "upstream failure", tc.statusCode)
@@ -874,10 +874,10 @@ func TestUpdateApplySSEHandler_ValidChecksumSucceeds(t *testing.T) {
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/repos/onlyghb/miaomiaowu/releases/latest":
+		case "/repos/onlyghb/pandahouse/releases/latest":
 			resp := map[string]any{
 				"tag_name": "v0.10.2",
-				"html_url": "https://github.com/onlyghb/miaomiaowu/releases/tag/v0.10.2",
+				"html_url": "https://github.com/onlyghb/pandahouse/releases/tag/v0.10.2",
 				"assets": []map[string]string{
 					{"name": assetName, "browser_download_url": srv.URL + "/download/" + assetName},
 					{"name": "checksums.txt", "browser_download_url": srv.URL + "/download/checksums.txt"},
@@ -1005,13 +1005,13 @@ func TestUpdateApplyHandlers_AlreadyUpToDate(t *testing.T) {
 	assetName := currentBinaryAssetName()
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/repos/onlyghb/miaomiaowu/releases/latest" {
+		if r.URL.Path != "/repos/onlyghb/pandahouse/releases/latest" {
 			http.NotFound(w, r)
 			return
 		}
 		resp := map[string]any{
 			"tag_name": "v0.10.2",
-			"html_url": "https://github.com/onlyghb/miaomiaowu/releases/tag/v0.10.2",
+			"html_url": "https://github.com/onlyghb/pandahouse/releases/tag/v0.10.2",
 			"assets": []map[string]string{
 				{"name": assetName, "browser_download_url": srv.URL + "/download/" + assetName},
 				{"name": "checksums.txt", "browser_download_url": srv.URL + "/download/checksums.txt"},
@@ -1112,10 +1112,10 @@ func TestUpdateApplyHandlers_MissingAssetURLGuards(t *testing.T) {
 			downloadCalled := false
 			var srv *httptest.Server
 			srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path == "/repos/onlyghb/miaomiaowu/releases/latest" {
+				if r.URL.Path == "/repos/onlyghb/pandahouse/releases/latest" {
 					resp := map[string]any{
 						"tag_name": "v0.10.2",
-						"html_url": "https://github.com/onlyghb/miaomiaowu/releases/tag/v0.10.2",
+						"html_url": "https://github.com/onlyghb/pandahouse/releases/tag/v0.10.2",
 						"assets":   tc.assets(srv.URL),
 					}
 					_ = json.NewEncoder(w).Encode(resp)

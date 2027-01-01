@@ -11,6 +11,7 @@ set BUILD_DIR=build
 set FRONTEND_DIR=miaomiaowu
 set OUTPUT_DIR=%BUILD_DIR%\release
 set SINGBOX_TAGS=with_gvisor,with_quic,with_wireguard,with_utls,with_tailscale,with_clash_api,with_acme,with_dhcp,with_openconnect,with_openvpn,with_v2ray_api,with_cloudflared
+set CGO_ENABLED=0
 
 REM 清理旧的构建目录
 if exist "%BUILD_DIR%" (
@@ -20,7 +21,7 @@ if exist "%BUILD_DIR%" (
 
 REM 1. 构建前端
 echo.
-echo [1/3] 构建前端项目...
+echo [1/4] 构建前端项目...
 cd %FRONTEND_DIR%
 if not exist "node_modules" (
     echo 安装前端依赖...
@@ -42,38 +43,62 @@ if errorlevel 1 (
 cd ..
 echo 前端构建完成 ✓
 
-REM 2. 构建 Go 后端 (Linux)
+REM 2. 构建 Go 后端 (Linux amd64)
 echo.
-echo [2/3] 构建 Linux 版本后端...
-set CGO_ENABLED=0
+echo [2/4] 构建 Linux amd64 版本后端...
 set GOOS=linux
 set GOARCH=amd64
-go build -tags "%SINGBOX_TAGS%" -trimpath -ldflags="-s -w" -o %BUILD_DIR%\mmw-linux-amd64 ./cmd/server
+go build -tags "%SINGBOX_TAGS%" -trimpath -ldflags="-s -w" -o "%BUILD_DIR%\mmw-linux-amd64" ./cmd/server
 if errorlevel 1 (
-    echo Linux 后端构建失败！
+    echo Linux amd64 后端构建失败！
     exit /b 1
 )
-echo Linux 后端构建完成 ✓
+echo Linux amd64 后端构建完成 ✓
 
-REM 3. 构建 Go 后端 (Windows)
+REM 3. 构建 Go 后端 (Linux arm64)
 echo.
-echo [3/3] 构建 Windows 版本后端...
-set CGO_ENABLED=0
+echo [3/4] 构建 Linux arm64 版本后端...
+set GOOS=linux
+set GOARCH=arm64
+go build -tags "%SINGBOX_TAGS%" -trimpath -ldflags="-s -w" -o "%BUILD_DIR%\mmw-linux-arm64" ./cmd/server
+if errorlevel 1 (
+    echo Linux arm64 后端构建失败！
+    exit /b 1
+)
+echo Linux arm64 后端构建完成 ✓
+
+REM 4. 构建 Go 后端 (Windows amd64)
+echo.
+echo [4/4] 构建 Windows amd64 版本后端...
 set GOOS=windows
 set GOARCH=amd64
-go build -tags "%SINGBOX_TAGS%" -trimpath -ldflags="-s -w" -o %BUILD_DIR%\mmw-windows-amd64.exe ./cmd/server
+go build -tags "%SINGBOX_TAGS%" -trimpath -ldflags="-s -w" -o "%BUILD_DIR%\mmw-windows-amd64.exe" ./cmd/server
 if errorlevel 1 (
-    echo Windows 后端构建失败！
+    echo Windows amd64 后端构建失败！
     exit /b 1
 )
-echo Windows 后端构建完成 ✓
+echo Windows amd64 后端构建完成 ✓
 
-REM 4. 准备发布文件
+REM 准备发布文件
 echo.
 echo 准备发布文件...
+mkdir "%OUTPUT_DIR%\linux" 2>nul
 mkdir "%OUTPUT_DIR%\windows" 2>nul
 mkdir "%BUILD_DIR%\data" 2>nul
 mkdir "%BUILD_DIR%\subscribes" 2>nul
+
+REM 复制 Linux 版本到 release 目录
+copy "%BUILD_DIR%\mmw-linux-amd64" "%OUTPUT_DIR%\linux\" >nul
+copy "%BUILD_DIR%\mmw-linux-arm64" "%OUTPUT_DIR%\linux\" >nul
+if exist "data" (
+    xcopy "data" "%OUTPUT_DIR%\linux\data\" /E /I /Y >nul 2>&1
+)
+if exist "subscribes" (
+    xcopy "subscribes" "%OUTPUT_DIR%\linux\subscribes\" /E /I /Y >nul 2>&1
+)
+if exist "config" (
+    xcopy "config" "%OUTPUT_DIR%\linux\config\" /E /I /Y >nul 2>&1
+)
 
 REM 复制 Windows 版本到 release 目录
 copy "%BUILD_DIR%\mmw-windows-amd64.exe" "%OUTPUT_DIR%\windows\" >nul
@@ -101,7 +126,8 @@ echo 构建完成！
 echo ========================================
 echo.
 echo 输出文件:
-echo   - Linux:   %BUILD_DIR%\mmw-linux-amd64
-echo   - Windows: %BUILD_DIR%\mmw-windows-amd64.exe
-echo   - Release: %OUTPUT_DIR%\windows\
+echo   - Linux amd64:   %BUILD_DIR%\mmw-linux-amd64
+echo   - Linux arm64:   %BUILD_DIR%\mmw-linux-arm64
+echo   - Windows amd64: %BUILD_DIR%\mmw-windows-amd64.exe
+echo   - Release:       %OUTPUT_DIR%\
 echo.
