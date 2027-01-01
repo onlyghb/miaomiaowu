@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { resolveDialogCloseDecision } from '@/hooks/use-guarded-dialog-close'
+import { JsonCodeEditor } from './json-code-editor'
 import {
   applyJsonTextDraft,
   applyResourceKindDraft,
@@ -12,6 +13,7 @@ import {
 } from './node-inspector-state'
 import { NodeProtocolBadge } from './node-protocol-badge'
 import {
+  createDefaultSingboxTemplate,
   inferResourceKind,
   reorderSingboxConfig,
   validateSingboxJson,
@@ -270,5 +272,59 @@ describe('PROTOCOL_COLORS and NodeProtocolBadge', () => {
     )
     expect(overridden).toContain('WIREGUARD')
     expect(overridden).toContain('text-orange-700')
+  })
+})
+
+describe('createDefaultSingboxTemplate', () => {
+  it('generates valid sing-box 1.14 templates for all 13 supported protocols', () => {
+    const protocols = [
+      'vless',
+      'vmess',
+      'trojan',
+      'shadowsocks',
+      'hysteria2',
+      'hysteria',
+      'tuic',
+      'anytls',
+      'socks',
+      'http',
+      'snell',
+      'wireguard',
+      'tailscale',
+    ]
+
+    for (const protocol of protocols) {
+      const tpl = createDefaultSingboxTemplate(protocol, `node-${protocol}`)
+      expect(tpl.type).toBe(protocol)
+      expect(tpl.tag).toBe(`node-${protocol}`)
+      const validation = validateSingboxJson(JSON.stringify(tpl))
+      expect(validation.valid).toBe(true)
+    }
+
+    const wg = createDefaultSingboxTemplate('wireguard', 'wg-1')
+    expect(inferResourceKind(wg)).toBe('endpoint')
+    expect(Array.isArray(wg.peers)).toBe(true)
+
+    const ts = createDefaultSingboxTemplate('tailscale', 'ts-1')
+    expect(inferResourceKind(ts)).toBe('endpoint')
+  })
+})
+
+describe('JsonCodeEditor', () => {
+  it('renders a single editable textarea with line numbers and syntax highlighting', () => {
+    const sample = JSON.stringify(
+      { tag: 'HK-01', type: 'vless', server_port: 443, enabled: true },
+      null,
+      2
+    )
+    const html = renderToStaticMarkup(
+      <JsonCodeEditor value={sample} onChange={() => {}} />
+    )
+    expect(html).toContain('<textarea')
+    expect(html).toContain('HK-01')
+    expect(html).toContain('443')
+    // 6 lines of formatted JSON should render line numbers 1..6
+    expect(html).toContain('>1<')
+    expect(html).toContain('>6<')
   })
 })

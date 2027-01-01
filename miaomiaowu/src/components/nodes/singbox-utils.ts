@@ -1,28 +1,56 @@
 import { type ParsedNode, type TempNode } from './types'
 
+export interface WireGuardPeerConfig {
+  address?: string
+  port?: number
+  public_key?: string
+  pre_shared_key?: string
+  allowed_ips?: string[]
+  reserved?: number[]
+  [key: string]: unknown
+}
+
 export interface SingboxNodeConfig {
   tag?: string
   type?: string
   server?: string
   server_port?: number
+  detour?: string
   uuid?: string
   flow?: string
   password?: string
   method?: string
   security?: string
+  alter_id?: number
   username?: string
+  // Hysteria / Hysteria2 fields (sing-box 1.14)
+  up_mbps?: number
+  down_mbps?: number
+  obfs?:
+    | string
+    | {
+        type?: string
+        password?: string
+        [key: string]: unknown
+      }
+  auth_str?: string
+  recv_window_conn?: number
+  recv_window?: number
+  // TUIC fields (sing-box 1.14)
   congestion_control?: string
+  udp_relay_mode?: string
+  zero_rtt_handshake?: boolean
+  // AnyTLS fields (sing-box 1.14)
+  idle_session_check_interval?: string
+  idle_session_timeout?: string
+  min_idle_session?: number
+  // WireGuard endpoint fields (sing-box 1.14)
   private_key?: string
   address?: string[]
-  peers?: Array<{
-    address?: string
-    port?: number
-    public_key?: string
-    pre_shared_key?: string
-    allowed_ips?: string[]
-    reserved?: number[]
-    [key: string]: unknown
-  }>
+  mtu?: number
+  system?: boolean
+  listen_port?: number
+  peers?: WireGuardPeerConfig[]
   // Tailscale endpoint fields (sing-box 1.14)
   auth_key?: string
   hostname?: string
@@ -42,6 +70,7 @@ export interface SingboxNodeConfig {
     server_name?: string
     insecure?: boolean
     alpn?: string[]
+    curve_preferences?: string[]
     utls?: {
       enabled?: boolean
       fingerprint?: string
@@ -62,6 +91,157 @@ export interface SingboxNodeConfig {
     [key: string]: unknown
   }
   [key: string]: unknown
+}
+
+export function createDefaultSingboxTemplate(
+  protocol: string,
+  tag = '新节点'
+): SingboxNodeConfig {
+  const normalizedProtocol = protocol.trim().toLowerCase() || 'vless'
+  switch (normalizedProtocol) {
+    case 'vmess':
+      return reorderSingboxConfig({
+        tag,
+        type: 'vmess',
+        server: 'example.com',
+        server_port: 443,
+        uuid: '00000000-0000-0000-0000-000000000000',
+        security: 'auto',
+        alter_id: 0,
+      })
+    case 'trojan':
+      return reorderSingboxConfig({
+        tag,
+        type: 'trojan',
+        server: 'example.com',
+        server_port: 443,
+        password: 'password',
+        tls: {
+          enabled: true,
+          server_name: 'example.com',
+        },
+      })
+    case 'shadowsocks':
+      return reorderSingboxConfig({
+        tag,
+        type: 'shadowsocks',
+        server: 'example.com',
+        server_port: 8388,
+        method: 'aes-256-gcm',
+        password: 'password',
+      })
+    case 'hysteria2':
+      return reorderSingboxConfig({
+        tag,
+        type: 'hysteria2',
+        server: 'example.com',
+        server_port: 443,
+        password: 'password',
+        tls: {
+          enabled: true,
+          server_name: 'example.com',
+        },
+      })
+    case 'hysteria':
+      return reorderSingboxConfig({
+        tag,
+        type: 'hysteria',
+        server: 'example.com',
+        server_port: 443,
+        up_mbps: 50,
+        down_mbps: 200,
+        auth_str: 'password',
+        tls: {
+          enabled: true,
+          server_name: 'example.com',
+        },
+      })
+    case 'tuic':
+      return reorderSingboxConfig({
+        tag,
+        type: 'tuic',
+        server: 'example.com',
+        server_port: 443,
+        uuid: '00000000-0000-0000-0000-000000000000',
+        password: 'password',
+        congestion_control: 'bbr',
+        udp_relay_mode: 'native',
+        tls: {
+          enabled: true,
+          server_name: 'example.com',
+        },
+      })
+    case 'anytls':
+      return reorderSingboxConfig({
+        tag,
+        type: 'anytls',
+        server: 'example.com',
+        server_port: 443,
+        password: 'password',
+        tls: {
+          enabled: true,
+          server_name: 'example.com',
+        },
+      })
+    case 'snell':
+      return reorderSingboxConfig({
+        tag,
+        type: 'snell',
+        server: 'example.com',
+        server_port: 6160,
+        psk: 'password',
+        version: 4,
+      })
+    case 'wireguard':
+      return reorderSingboxConfig({
+        tag,
+        type: 'wireguard',
+        address: ['172.16.0.2/32'],
+        private_key: '',
+        peers: [
+          {
+            address: 'example.com',
+            port: 51820,
+            public_key: '',
+            allowed_ips: ['0.0.0.0/0', '::/0'],
+          },
+        ],
+      })
+    case 'tailscale':
+      return reorderSingboxConfig({
+        tag,
+        type: 'tailscale',
+        auth_key: '',
+        hostname: 'node',
+      })
+    case 'socks':
+      return reorderSingboxConfig({
+        tag,
+        type: 'socks',
+        server: 'example.com',
+        server_port: 1080,
+      })
+    case 'http':
+      return reorderSingboxConfig({
+        tag,
+        type: 'http',
+        server: 'example.com',
+        server_port: 8080,
+      })
+    case 'vless':
+    default:
+      return reorderSingboxConfig({
+        tag,
+        type: 'vless',
+        server: 'example.com',
+        server_port: 443,
+        uuid: '00000000-0000-0000-0000-000000000000',
+        tls: {
+          enabled: true,
+          server_name: 'example.com',
+        },
+      })
+  }
 }
 
 interface SingboxImportItem {
