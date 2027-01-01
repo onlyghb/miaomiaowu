@@ -232,7 +232,6 @@ function buildTempNodeFromSaved(node: ParsedNode): TempNode {
 
 function NodesPage() {
   const queryClient = useQueryClient()
-  const navigate = useNavigate()
   const { auth } = useAuthStore()
   const navigate = useNavigate({ from: '/nodes/' })
   const searchParams = useSearch({ from: '/nodes/' })

@@ -33,22 +33,28 @@ type PreviewTab = 'source' | 'rendered'
 
 const SECTION_LABELS: Record<string, string> = {
   outbounds: '出站分组',
+  inbounds: '入站',
   endpoints: '端点',
   route: '路由与规则集',
   dns: 'DNS',
   http_clients: 'HTTP 客户端',
+  log: '日志',
   services: '服务',
-  inbounds: '入站',
+  experimental: '实验性',
   root: '顶层结构',
 }
 
 function isStudioSection(section: string): section is StudioSection {
   return (
     section === 'outbounds' ||
+    section === 'inbounds' ||
     section === 'endpoints' ||
     section === 'route' ||
     section === 'dns' ||
-    section === 'http_clients'
+    section === 'http_clients' ||
+    section === 'log' ||
+    section === 'services' ||
+    section === 'experimental'
   )
 }
 

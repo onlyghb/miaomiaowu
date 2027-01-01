@@ -384,6 +384,10 @@ func inferSingboxSectionFromMessage(msg string) string {
 		return "services"
 	case strings.Contains(lower, "inbound"):
 		return "inbounds"
+	case strings.Contains(lower, "experimental") || strings.Contains(lower, "cache_file") || strings.Contains(lower, "clash_api"):
+		return "experimental"
+	case strings.Contains(lower, "log"):
+		return "log"
 	default:
 		return "root"
 	}
