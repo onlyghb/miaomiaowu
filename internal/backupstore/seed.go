@@ -3,6 +3,7 @@ package backupstore
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -19,7 +20,7 @@ func LoadOrCreateMasterSeed(path string) ([]byte, error) {
 			return seed, nil
 		}
 		return nil, fmt.Errorf("备份密钥文件 %s 内容无效", path)
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("读取备份密钥文件失败: %w", err)
 	}
 	seed := make([]byte, 32)

@@ -30,10 +30,28 @@ BUMP_TYPE="${1:-patch}"
 CHANGELOG_MARKER='<summary>更新日志</summary>'
 INSERT_LINE="$(grep -n -m 1 -F "$CHANGELOG_MARKER" "$PROJECT_ROOT/README.md" | cut -d: -f1 || true)"
 
+# 校验当前必须处于 main 分支，拒绝 detached HEAD 或非 main 分支
+CURRENT_BRANCH="$(git symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
+if [ "$CURRENT_BRANCH" != "main" ]; then
+  if [ -z "$CURRENT_BRANCH" ]; then
+    echo "[ERROR] 当前处于 detached HEAD 状态，请切换到 main 分支后再执行发布" >&2
+  else
+    echo "[ERROR] 当前分支为 '${CURRENT_BRANCH}'，必须在 main 分支上执行发布" >&2
+  fi
+  exit 1
+fi
+
 # 校验 Git 暂存区是否干净，避免无关的已暂存改动被带入发布 commit
 if ! git diff --cached --quiet; then
   echo "[ERROR] Git 暂存区已有未提交的改动，请先提交或取消暂存后再执行发布" >&2
   git diff --cached --name-status >&2 || true
+  exit 1
+fi
+
+# 校验工作区已跟踪文件无未暂存修改，避免误将无关修改纳入 RELEASE_FILES
+if ! git diff --quiet; then
+  echo "[ERROR] Git 工作区存在未暂存的已跟踪文件修改，请先提交或还原后再执行发布" >&2
+  git diff --name-status >&2 || true
   exit 1
 fi
 

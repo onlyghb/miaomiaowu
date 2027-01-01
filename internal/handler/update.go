@@ -783,7 +783,7 @@ func replaceBinary(src, dst string) error {
 	// then rename the new file to take its place
 
 	// First, try to remove the old binary
-	if err := os.Remove(dst); err != nil && !os.IsNotExist(err) {
+	if err := os.Remove(dst); err != nil && !errors.Is(err, os.ErrNotExist) {
 		// If removal fails (e.g., permission denied), try direct rename
 		if err := os.Rename(src, dst); err == nil {
 			return nil
@@ -887,11 +887,13 @@ func restartSelf(execPath string) {
 
 	// Use syscall.Exec to replace current process (PID stays the same)
 	// This is important for Docker where PID 1 must stay alive
+	// #nosec G204 -- restarts the current server binary resolved via os.Executable
 	err := syscall.Exec(execPath, os.Args, os.Environ())
 	if err != nil {
 		logger.Warn("[系统重启] syscall.Exec失败，尝试启动新进程", "error", err)
 
 		// Fallback: start new process and exit
+		// #nosec G204 -- restarts the current server binary resolved via os.Executable
 		cmd := exec.Command(execPath, os.Args[1:]...)
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr

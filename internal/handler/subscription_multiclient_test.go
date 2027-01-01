@@ -324,3 +324,142 @@ rules:
 		t.Fatalf("sing-box from static clash invalid:\n%s", sbFromClash.Body.String())
 	}
 }
+
+func TestSubscriptionDynamicSingboxModesAndNonSingboxPreviewParity(t *testing.T) {
+	t.Chdir(t.TempDir())
+	repo := relayTestRepo(t)
+	ctx := context.Background()
+
+	if err := repo.CreateUser(ctx, "admin", "", "", "h", storage.RoleAdmin, ""); err != nil {
+		t.Fatal(err)
+	}
+	mustNode(t, repo, storage.Node{
+		Username:      "admin",
+		NodeName:      "HK-SS",
+		Protocol:      "shadowsocks",
+		SingboxConfig: `{"type":"shadowsocks","tag":"HK-SS","server":"1.1.1.1","server_port":8388,"method":"aes-128-gcm","password":"pass"}`,
+		ResourceKind:  "outbound",
+		Enabled:       true,
+		Tags:          []string{"prod"},
+	})
+
+	subDir := "subscribes"
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	staticClash := `proxies:
+  - name: Fallback-Static
+    type: ss
+    server: 9.9.9.9
+    port: 8388
+    cipher: aes-128-gcm
+    password: secret
+`
+	if err := os.WriteFile(filepath.Join(subDir, "fallback.yaml"), []byte(staticClash), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Non-AllNodes subscribe file referencing a missing sing-box template:
+	// - Live ServeHTTP must tolerate template failure and fall back to static file.
+	// - Preview generateDynamicPreview must return an error (strict mode).
+	sfFallback, err := repo.CreateSubscribeFile(ctx, storage.SubscribeFile{
+		Name:             "fallback-sub",
+		Filename:         "fallback.yaml",
+		Type:             storage.SubscribeTypeCreate,
+		TemplateFilename: "missing-template.json",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// AllNodes subscribe file with missing template:
+	// - Both live ServeHTTP (500) and preview (error) must fail without static fallback.
+	sfAllNodesMissingTpl, err := repo.CreateSubscribeFile(ctx, storage.SubscribeFile{
+		Name:             "allnodes-missing-tpl",
+		Filename:         "fallback-allnodes.yaml",
+		Type:             storage.SubscribeTypeCreate,
+		AllNodes:         true,
+		TemplateFilename: "missing-template.json",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Working AllNodes subscribe file for non-sing-box live vs preview parity.
+	sfDynamic, err := repo.CreateSubscribeFile(ctx, storage.SubscribeFile{
+		Name:     "dynamic-sub",
+		Filename: "dynamic-only.yaml",
+		Type:     storage.SubscribeTypeCreate,
+		AllNodes: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.SetUserSubscriptions(ctx, "admin", []int64{sfFallback.ID, sfAllNodesMissingTpl.ID, sfDynamic.ID}); err != nil {
+		t.Fatal(err)
+	}
+
+	subHandler := NewSubscriptionHandlerConcrete(repo, subDir)
+
+	t.Run("singbox_missing_template_live_fallback_vs_strict_preview", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/singbox/subscribe?filename="+sfFallback.Filename+"&t=sing-box", nil)
+		req = req.WithContext(auth.ContextWithUsername(ctx, "admin"))
+		rec := httptest.NewRecorder()
+		subHandler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("live fallback expected 200, got %d: %s", rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), "Fallback-Static") {
+			t.Fatalf("live fallback should render static fallback node, got:\n%s", rec.Body.String())
+		}
+
+		if _, _, _, previewErr := subHandler.generateDynamicPreview(ctx, "admin", sfFallback, "sing-box"); previewErr == nil {
+			t.Fatalf("strict preview expected error when template is missing and no dynamic selectors exist")
+		}
+	})
+
+	t.Run("singbox_allnodes_missing_template_fails_in_both_modes", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/singbox/subscribe?filename="+sfAllNodesMissingTpl.Filename+"&t=sing-box", nil)
+		req = req.WithContext(auth.ContextWithUsername(ctx, "admin"))
+		rec := httptest.NewRecorder()
+		subHandler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("live AllNodes missing template expected 500, got %d: %s", rec.Code, rec.Body.String())
+		}
+
+		if _, _, _, previewErr := subHandler.generateDynamicPreview(ctx, "admin", sfAllNodesMissingTpl, "sing-box"); previewErr == nil {
+			t.Fatalf("preview AllNodes missing template expected error")
+		}
+	})
+
+	t.Run("non_singbox_preview_matches_live_delivery_and_is_readonly", func(t *testing.T) {
+		for _, format := range []string{"clash", "mihomo", "shadowrocket", "v2ray"} {
+			req := httptest.NewRequest(http.MethodGet, "/api/singbox/subscribe?filename="+sfDynamic.Filename+"&t="+format, nil)
+			req = req.WithContext(auth.ContextWithUsername(ctx, "admin"))
+			rec := httptest.NewRecorder()
+			subHandler.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("live %s: got %d: %s", format, rec.Code, rec.Body.String())
+			}
+
+			previewData, resolvedFormat, previewCT, previewErr := subHandler.generateDynamicPreview(ctx, "admin", sfDynamic, format)
+			if previewErr != nil {
+				t.Fatalf("preview %s: unexpected error: %v", format, previewErr)
+			}
+			if resolvedFormat != normalizeClientType(format) {
+				t.Errorf("preview %s: resolvedFormat=%q, want %q", format, resolvedFormat, normalizeClientType(format))
+			}
+			if previewCT != rec.Header().Get("Content-Type") {
+				t.Errorf("preview %s: Content-Type=%q, want %q", format, previewCT, rec.Header().Get("Content-Type"))
+			}
+			if string(previewData) != rec.Body.String() {
+				t.Errorf("preview %s output diverged from live ServeHTTP:\npreview:\n%s\nlive:\n%s", format, string(previewData), rec.Body.String())
+			}
+		}
+
+		// Preview must remain strictly read-only and must not create a disk snapshot.
+		if _, statErr := os.Stat(filepath.Join(subDir, sfDynamic.Filename)); !os.IsNotExist(statErr) {
+			t.Fatalf("expected %s to not exist on disk after preview, statErr=%v", sfDynamic.Filename, statErr)
+		}
+	})
+}

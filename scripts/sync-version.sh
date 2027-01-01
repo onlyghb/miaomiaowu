@@ -31,11 +31,11 @@ sed_inplace "s/Version = \".*\"/Version = \"$VERSION\"/" "${PROJECT_ROOT}/intern
 echo "✓ 更新成功 internal/version/version.go"
 
 # 更新 install.sh
-sed_inplace "s/VERSION=\"v.*\"/VERSION=\"v$VERSION\"/" "${PROJECT_ROOT}/install.sh"
+sed_inplace "s/^DEFAULT_VERSION=\"v.*\"/DEFAULT_VERSION=\"v$VERSION\"/" "${PROJECT_ROOT}/install.sh"
 echo "✓ 更新成功 install.sh"
 
 # 更新 quick-install.sh
-sed_inplace "s/VERSION=\"v.*\"/VERSION=\"v$VERSION\"/" "${PROJECT_ROOT}/quick-install.sh"
+sed_inplace "s/^DEFAULT_VERSION=\"v.*\"/DEFAULT_VERSION=\"v$VERSION\"/" "${PROJECT_ROOT}/quick-install.sh"
 echo "✓ 更新成功 quick-install.sh"
 
 echo ""

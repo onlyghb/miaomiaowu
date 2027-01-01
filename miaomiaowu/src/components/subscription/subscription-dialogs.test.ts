@@ -1,13 +1,26 @@
 import { describe, expect, it } from 'vitest'
-import { resolveDialogCloseDecision } from '@/hooks/use-guarded-dialog-close'
 import {
+  isModifiedLinkClick,
+  resolveDialogCloseDecision,
+  resolveGuardedLinkNavigationDecision,
+} from '@/hooks/use-guarded-dialog-close'
+import {
+  NEW_UPLOAD_TARGET,
   type SubscriptionFormValues,
   type SubscriptionImportValues,
+  canConfirmSubscriptionDelete,
   classifySubscriptionDeliveryMode,
+  formatJsonConfigContent,
+  hasSubscriptionAdvancedErrors,
+  hasSubscriptionAdvancedValues,
+  isJsonConfigFile,
   isSubscriptionFormDirty,
   isSubscriptionFormSaveBlockedByLookupError,
   isSubscriptionImportDirty,
   resolveConfigEditorState,
+  resolveUploadTargetSelection,
+  validateConfigEditorContent,
+  validateSubscriptionForm,
 } from './subscription-dialog-guards'
 
 describe('resolveDialogCloseDecision', () => {
@@ -302,5 +315,331 @@ describe('isSubscriptionImportDirty', () => {
         configContent: '{"log":{"level":"info"}}',
       })
     ).toBe(true)
+  })
+})
+
+describe('guarded link navigation decisions', () => {
+  it('detects modified and non-primary clicks', () => {
+    expect(isModifiedLinkClick({ button: 0 })).toBe(false)
+    expect(isModifiedLinkClick({ button: 1 })).toBe(true)
+    expect(isModifiedLinkClick({ metaKey: true })).toBe(true)
+    expect(isModifiedLinkClick({ ctrlKey: true })).toBe(true)
+    expect(isModifiedLinkClick({ shiftKey: true })).toBe(true)
+    expect(isModifiedLinkClick({ altKey: true })).toBe(true)
+    expect(isModifiedLinkClick({ defaultPrevented: true })).toBe(true)
+  })
+
+  it('blocks navigation during active saves, prompts when dirty, and navigates when clean', () => {
+    expect(
+      resolveGuardedLinkNavigationDecision(
+        { isDirty: false, isPending: true },
+        { button: 0 }
+      )
+    ).toBe('block')
+    expect(
+      resolveGuardedLinkNavigationDecision(
+        { isDirty: true, isPending: true },
+        { button: 0 }
+      )
+    ).toBe('block')
+    expect(
+      resolveGuardedLinkNavigationDecision(
+        { isDirty: true, isPending: false },
+        { button: 0 }
+      )
+    ).toBe('confirm')
+    expect(
+      resolveGuardedLinkNavigationDecision(
+        { isDirty: false, isPending: false },
+        { button: 0 }
+      )
+    ).toBe('navigate')
+  })
+
+  it('preserves browser modifier clicks when not pending', () => {
+    expect(
+      resolveGuardedLinkNavigationDecision(
+        { isDirty: false, isPending: false },
+        { button: 0, metaKey: true }
+      )
+    ).toBe('ignore')
+    expect(
+      resolveGuardedLinkNavigationDecision(
+        { isDirty: true, isPending: false },
+        { button: 0, ctrlKey: true }
+      )
+    ).toBe('ignore')
+    expect(
+      resolveGuardedLinkNavigationDecision(
+        { isDirty: false, isPending: true },
+        { button: 0, metaKey: true }
+      )
+    ).toBe('block')
+  })
+})
+
+describe('raw_output bypass and inline form validation', () => {
+  const validValues = {
+    name: '主力订阅',
+    selectionMode: 'tags' as const,
+    selectedTags: [] as string[],
+    selectedNodeIds: [] as number[],
+    expireAtLocal: '',
+    trafficLimit: '',
+    customShortCode: '',
+    rawOutput: true,
+  }
+
+  it('skips lookup-error save blocks when raw_output is enabled in edit mode', () => {
+    expect(
+      isSubscriptionFormSaveBlockedByLookupError({
+        selectionMode: 'tags',
+        isNodesError: true,
+        isTemplatesError: true,
+        isEdit: true,
+        rawOutput: true,
+      })
+    ).toBe(false)
+
+    expect(
+      isSubscriptionFormSaveBlockedByLookupError({
+        selectionMode: 'tags',
+        isNodesError: true,
+        isTemplatesError: false,
+        isEdit: false,
+        rawOutput: true,
+      })
+    ).toBe(true)
+  })
+
+  it('skips dynamic tag and node selection validation when raw_output is enabled in edit mode', () => {
+    expect(validateSubscriptionForm(validValues, { isEdit: true })).toEqual({
+      errors: {},
+      firstInvalidField: null,
+    })
+
+    expect(
+      validateSubscriptionForm(
+        { ...validValues, selectionMode: 'nodes' },
+        { isEdit: true }
+      )
+    ).toEqual({
+      errors: {},
+      firstInvalidField: null,
+    })
+
+    expect(
+      validateSubscriptionForm(
+        { ...validValues, rawOutput: false },
+        { isEdit: true }
+      )
+    ).toEqual({
+      errors: { selection: '请至少选择一个节点标签' },
+      firstInvalidField: 'selection',
+    })
+  })
+
+  it('returns per-field errors and first invalid field in DOM order', () => {
+    const result = validateSubscriptionForm(
+      {
+        name: '   ',
+        selectionMode: 'nodes',
+        selectedTags: [],
+        selectedNodeIds: [],
+        expireAtLocal: 'not-a-date',
+        trafficLimit: '-5',
+        customShortCode: 'bad_code!',
+        rawOutput: false,
+      },
+      { isEdit: false }
+    )
+
+    expect(result.firstInvalidField).toBe('name')
+    expect(result.errors).toEqual({
+      name: '请输入订阅名称',
+      selection: '请至少选择一个节点',
+      expireAtLocal: '过期时间格式无效',
+      trafficLimit: '流量限制必须为大于 0 的数字',
+      customShortCode: '自定义短链接码只能包含英文字母和数字',
+    })
+    expect(hasSubscriptionAdvancedErrors(result.errors)).toBe(true)
+  })
+
+  it('detects when advanced fields have configured values or errors', () => {
+    expect(
+      hasSubscriptionAdvancedValues({
+        filename: '',
+        description: '',
+        expireAtLocal: '',
+        trafficLimit: '',
+        customShortCode: '',
+        rawOutput: false,
+      })
+    ).toBe(false)
+
+    expect(
+      hasSubscriptionAdvancedValues({
+        filename: '',
+        description: '',
+        expireAtLocal: '',
+        trafficLimit: '500',
+        customShortCode: '',
+        rawOutput: false,
+      })
+    ).toBe(true)
+
+    expect(hasSubscriptionAdvancedErrors({ name: '请输入订阅名称' })).toBe(
+      false
+    )
+    expect(
+      hasSubscriptionAdvancedErrors({
+        customShortCode: '自定义短链接码只能包含英文字母和数字',
+      })
+    ).toBe(true)
+  })
+})
+
+describe('upload target selection transition', () => {
+  const existingFiles = [
+    { id: 1, raw_output: true },
+    { id: 2, raw_output: false },
+  ]
+
+  it('inherits raw_output when selecting an existing subscription and resets to false on NEW_UPLOAD_TARGET', () => {
+    const rawTarget = resolveUploadTargetSelection('1', existingFiles)
+    expect(rawTarget).toEqual({ overwriteId: '1', rawOutput: true })
+
+    const normalTarget = resolveUploadTargetSelection('2', existingFiles)
+    expect(normalTarget).toEqual({ overwriteId: '2', rawOutput: false })
+
+    const resetToNew = resolveUploadTargetSelection(
+      NEW_UPLOAD_TARGET,
+      existingFiles
+    )
+    expect(resetToNew).toEqual({
+      overwriteId: NEW_UPLOAD_TARGET,
+      rawOutput: false,
+    })
+
+    expect(
+      isSubscriptionImportDirty({
+        importName: '',
+        importUrl: '',
+        importFilename: '',
+        importDescription: '',
+        hasUploadFile: false,
+        overwriteId: resetToNew.overwriteId,
+        defaultOverwriteId: NEW_UPLOAD_TARGET,
+        rawOutput: resetToNew.rawOutput,
+        uploadName: '',
+        uploadFilename: '',
+        uploadDescription: '',
+        configName: '',
+        configFilename: '',
+        configDescription: '',
+        configContent: '',
+      })
+    ).toBe(false)
+  })
+})
+
+describe('delete confirmation readiness', () => {
+  it('disables confirmation while assigned users lookup or delete mutation is pending', () => {
+    expect(
+      canConfirmSubscriptionDelete({
+        hasFile: true,
+        isUsersPending: true,
+        isDeletePending: false,
+      })
+    ).toBe(false)
+
+    expect(
+      canConfirmSubscriptionDelete({
+        hasFile: true,
+        isUsersPending: false,
+        isDeletePending: true,
+      })
+    ).toBe(false)
+
+    expect(
+      canConfirmSubscriptionDelete({
+        hasFile: false,
+        isUsersPending: false,
+        isDeletePending: false,
+      })
+    ).toBe(false)
+  })
+
+  it('allows confirmation once users lookup settles (success or error)', () => {
+    expect(
+      canConfirmSubscriptionDelete({
+        hasFile: true,
+        isUsersPending: false,
+        isDeletePending: false,
+      })
+    ).toBe(true)
+  })
+})
+
+describe('config editor JSON validation and formatting', () => {
+  it('identifies non-raw JSON files while exempting raw-output and YAML files', () => {
+    expect(isJsonConfigFile('prod_main.json', false)).toBe(true)
+    expect(isJsonConfigFile('prod_main.JSON', false)).toBe(true)
+    expect(isJsonConfigFile('prod_main.json', true)).toBe(false)
+    expect(isJsonConfigFile('legacy.yaml', false)).toBe(false)
+    expect(isJsonConfigFile('legacy.yml', false)).toBe(false)
+  })
+
+  it('validates non-raw JSON syntax before saving and exempts raw and YAML files', () => {
+    expect(
+      validateConfigEditorContent({
+        content: '   ',
+        filename: 'prod.json',
+        isRaw: false,
+      })
+    ).toBe('配置内容不能为空')
+
+    expect(
+      validateConfigEditorContent({
+        content: '{"log": {"level": "info"}}',
+        filename: 'prod.json',
+        isRaw: false,
+      })
+    ).toBeNull()
+
+    expect(
+      validateConfigEditorContent({
+        content: '{"log": }',
+        filename: 'prod.json',
+        isRaw: false,
+      })
+    ).toMatch(/^JSON 语法错误：/)
+
+    expect(
+      validateConfigEditorContent({
+        content: 'not valid json at all',
+        filename: 'prod.json',
+        isRaw: true,
+      })
+    ).toBeNull()
+
+    expect(
+      validateConfigEditorContent({
+        content: 'port: 7890\nmode: rule\n',
+        filename: 'clash.yaml',
+        isRaw: false,
+      })
+    ).toBeNull()
+  })
+
+  it('formats valid JSON and reports syntax errors for invalid JSON', () => {
+    expect(formatJsonConfigContent('{"a":1,"b":[true,null]}')).toEqual({
+      formatted: '{\n  "a": 1,\n  "b": [\n    true,\n    null\n  ]\n}',
+      error: null,
+    })
+
+    const invalid = formatJsonConfigContent('{bad}')
+    expect(invalid.formatted).toBeNull()
+    expect(invalid.error).toMatch(/^JSON 语法错误：/)
   })
 })

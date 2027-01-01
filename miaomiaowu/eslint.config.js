@@ -73,5 +73,24 @@ export default defineConfig(
       'no-console': 'off',
       'prefer-const': 'error',
     },
+  },
+  {
+    extends: [js.configs.recommended],
+    files: ['public/sw.js'],
+    languageOptions: {
+      ecmaVersion: 2020,
+      sourceType: 'script',
+      globals: globals.serviceworker,
+    },
+    rules: {
+      'no-console': 'error',
+      'prefer-const': 'error',
+      'no-unused-vars': [
+        'error',
+        {
+          caughtErrorsIgnorePattern: '^_',
+        },
+      ],
+    },
   }
 )

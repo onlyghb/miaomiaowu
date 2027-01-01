@@ -5,13 +5,18 @@ import (
 	"testing"
 )
 
+func nodeProbeSnapshot(s *NodeProbeStore, nodeID int64) (NodeProbeState, bool) {
+	st, ok := s.All()[nodeID]
+	return st, ok
+}
+
 // ring 必须真的封顶:探测每 5 分钟一轮跑很久,不封顶的话内存只增不减。
 func TestNodeProbeRingIsBounded(t *testing.T) {
 	s := NewNodeProbeStore(3)
 	for i := range 10 {
 		s.Record(1, int64(i), true, "master")
 	}
-	st, ok := s.Snapshot(1)
+	st, ok := nodeProbeSnapshot(s, 1)
 	if !ok {
 		t.Fatal("没记录到")
 	}
@@ -48,10 +53,10 @@ func TestNodeProbeRetainOnly(t *testing.T) {
 
 	s.RetainOnly(map[int64]struct{}{1: {}, 3: {}})
 
-	if _, ok := s.Snapshot(2); ok {
+	if _, ok := nodeProbeSnapshot(s, 2); ok {
 		t.Error("节点 2 已不在待探测清单,历史却还在")
 	}
-	if _, ok := s.Snapshot(1); !ok {
+	if _, ok := nodeProbeSnapshot(s, 1); !ok {
 		t.Error("节点 1 仍在清单里,历史不该被清")
 	}
 	if len(s.All()) != 2 {
@@ -75,7 +80,7 @@ func TestNodeProbeCheckpointRoundTrip(t *testing.T) {
 	if err := s2.loadCheckpoint(path); err != nil {
 		t.Fatalf("读取: %v", err)
 	}
-	st, ok := s2.Snapshot(7)
+	st, ok := nodeProbeSnapshot(s2, 7)
 	if !ok {
 		t.Fatal("恢复后拿不到节点 7")
 	}
@@ -90,16 +95,16 @@ func TestNodeProbeCheckpointRoundTrip(t *testing.T) {
 	}
 }
 
-// Snapshot / All 必须返回副本:否则调用方拿到的是内部切片,
+// All 必须返回副本:否则调用方拿到的是内部切片,
 // 下一轮 Record 追加时会在调用方背后改数据(甚至并发读写崩溃)。
 func TestNodeProbeSnapshotIsCopy(t *testing.T) {
 	s := NewNodeProbeStore(10)
 	s.Record(1, 10, true, "master")
-	st, _ := s.Snapshot(1)
+	st, _ := nodeProbeSnapshot(s, 1)
 	st.Samples[0].LatencyMs = 999
 
-	again, _ := s.Snapshot(1)
+	again, _ := nodeProbeSnapshot(s, 1)
 	if again.Samples[0].LatencyMs != 10 {
-		t.Fatal("Snapshot 返回的是内部切片 —— 调用方改一下就污染了 store")
+		t.Fatal("All 返回的是内部切片 —— 调用方改一下就污染了 store")
 	}
 }

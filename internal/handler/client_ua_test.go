@@ -100,3 +100,39 @@ func TestDetectClientTypeFromUAFamilies(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeClientTypeParityWithResolveClientType(t *testing.T) {
+	cases := map[string]string{
+		"":             "sing-box",
+		"   ":          "sing-box",
+		"auto":         "sing-box",
+		"AUTO":         "sing-box",
+		"singbox":      "sing-box",
+		"SING-BOX":     "sing-box",
+		"  singbox  ":  "sing-box",
+		"clash":        "clash",
+		"MiHoMo":       "clash",
+		"meowx":        "clash",
+		"clashmeta":    "clashmeta",
+		"CLASH-META":   "clashmeta",
+		"shadowrocket": "shadowrocket",
+		"SR":           "shadowrocket",
+		"v2ray":        "v2ray",
+		"V2RayN":       "v2ray",
+		"Surge":        "surge",
+		"LOON":         "loon",
+		"CustomClient": "customclient",
+	}
+
+	for raw, want := range cases {
+		gotNorm := normalizeClientType(raw)
+		if gotNorm != want {
+			t.Errorf("normalizeClientType(%q) = %q, want %q", raw, gotNorm, want)
+		}
+		req := httptest.NewRequest(http.MethodGet, "/sub?t="+url.QueryEscape(raw), nil)
+		gotResolved := resolveClientType(req)
+		if gotResolved != gotNorm {
+			t.Errorf("parity mismatch for %q: resolveClientType=%q, normalizeClientType=%q", raw, gotResolved, gotNorm)
+		}
+	}
+}

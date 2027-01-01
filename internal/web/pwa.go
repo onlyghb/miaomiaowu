@@ -153,15 +153,6 @@ func computeSWVersion(fsys fs.FS, index []byte) string {
 	return hex.EncodeToString(sum[:6])
 }
 
-// swVersion 返回本次构建的 SW 指纹(覆盖 index.html 与 images/、fonts/ 下的静态资源)。
-func swVersion() string {
-	initOnce.Do(initialize)
-	apprMu.RLock()
-	version := currentSWVersion
-	apprMu.RUnlock()
-	return version
-}
-
 func serveServiceWorker(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)

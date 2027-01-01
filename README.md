@@ -77,7 +77,7 @@ Go 单二进制服务 (cmd/server)
 ```yaml
 services:
   miaomiaowu:
-    image: ghcr.io/onlyghb/pandahouse:latest
+    image: ${MMW_IMAGE:-ghcr.io/onlyghb/pandahouse:latest}
     container_name: miaomiaowu
     restart: unless-stopped
     user: root
@@ -91,7 +91,7 @@ services:
       - ./data:/app/data
 
     healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8080/"]
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider \"http://localhost:$${PORT:-8080}/\""]
       interval: 30s
       timeout: 3s
       start_period: 5s

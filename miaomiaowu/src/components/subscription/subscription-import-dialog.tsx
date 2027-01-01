@@ -29,13 +29,15 @@ import {
 } from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
-import { isSubscriptionImportDirty } from '@/components/subscription/subscription-dialog-guards'
+import {
+  NEW_UPLOAD_TARGET,
+  isSubscriptionImportDirty,
+  resolveUploadTargetSelection,
+} from '@/components/subscription/subscription-dialog-guards'
 import { type AdminSubscribeFile } from '@/components/subscription/subscription-form-dialog'
 import { UnsavedChangesAlertDialog } from '@/components/subscription/unsaved-changes-alert-dialog'
 
 export type ImportDialogTab = 'import' | 'upload' | 'config'
-
-const NEW_UPLOAD_TARGET = '__new__'
 
 type SubscriptionImportDialogProps = {
   open: boolean
@@ -395,15 +397,12 @@ function SubscriptionImportInner({
               disabled={isPending}
               onValueChange={(value) => {
                 setFormError(null)
-                setOverwriteId(value)
-                if (value !== NEW_UPLOAD_TARGET) {
-                  const target = existingFiles.find(
-                    (f) => String(f.id) === value
-                  )
-                  if (target) {
-                    setRawOutput(Boolean(target.raw_output))
-                  }
-                }
+                const nextTarget = resolveUploadTargetSelection(
+                  value,
+                  existingFiles
+                )
+                setOverwriteId(nextTarget.overwriteId)
+                setRawOutput(nextTarget.rawOutput)
               }}
             >
               <SelectTrigger id='upload-overwrite' className='w-full'>

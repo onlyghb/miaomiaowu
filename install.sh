@@ -6,7 +6,9 @@
 set -e
 
 # 配置
-VERSION="v0.10.1"
+DEFAULT_VERSION="v0.10.1"
+VERSION="${VERSION:-}"
+UPDATE_CHANNEL="${UPDATE_CHANNEL:-stable}"
 GITHUB_REPO="${GITHUB_REPO:-onlyghb/pandahouse}"
 BINARY_NAME=""  # 将根据架构自动设置
 INSTALL_DIR="/usr/local/bin"
@@ -77,6 +79,88 @@ cleanup_download_tmp() {
     fi
 }
 trap cleanup_download_tmp EXIT
+
+# 校验端口号必须为 1-65535 的纯数字
+validate_port() {
+    local port="$1"
+    if [[ ! "$port" =~ ^[0-9]+$ ]] || [ "$((10#$port))" -lt 1 ] || [ "$((10#$port))" -gt 65535 ]; then
+        echo_error "无效端口号: ${port}（必须为 1-65535 之间的整数）"
+        exit 1
+    fi
+}
+
+# 通过 HTTP 重定向探测最新稳定版 tag（避免触发未认证 GitHub API 限流）
+probe_latest_stable_tag() {
+    local latest_url="https://github.com/${GITHUB_REPO}/releases/latest"
+    local location=""
+
+    if command -v curl >/dev/null 2>&1; then
+        location=$(curl -sI --connect-timeout 10 --max-time 20 "$latest_url" 2>/dev/null \
+            | awk 'BEGIN{IGNORECASE=1} /^location:/ {sub(/\r$/, "", $2); print $2; exit}')
+    elif command -v wget >/dev/null 2>&1; then
+        location=$(wget --spider --max-redirect=0 --timeout=20 -S "$latest_url" 2>&1 \
+            | awk 'BEGIN{IGNORECASE=1} /^[[:space:]]*location:/ {sub(/\r$/, "", $2); print $2; exit}')
+    fi
+
+    if [[ "$location" =~ /releases/tag/([^/?#]+)$ ]]; then
+        printf '%s\n' "${BASH_REMATCH[1]}"
+        return 0
+    fi
+    return 1
+}
+
+# 检查指定 tag 的 checksums.txt 是否可访问
+release_tag_exists() {
+    local tag="$1"
+    local check_url="https://github.com/${GITHUB_REPO}/releases/download/${tag}/checksums.txt"
+
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsIL --connect-timeout 10 --max-time 20 "$check_url" >/dev/null 2>&1
+    elif command -v wget >/dev/null 2>&1; then
+        wget --spider --timeout=20 -q "$check_url" >/dev/null 2>&1
+    else
+        return 1
+    fi
+}
+
+# 根据 VERSION / UPDATE_CHANNEL 解析目标发布标签
+resolve_version() {
+    if [ -n "$VERSION" ]; then
+        echo_info "使用指定版本: $VERSION"
+        return 0
+    fi
+
+    local channel
+    channel=$(printf '%s' "$UPDATE_CHANNEL" | tr '[:upper:]' '[:lower:]')
+    case "$channel" in
+        rolling)
+            VERSION="latest-main"
+            echo_info "使用滚动通道 (rolling): $VERSION"
+            return 0
+            ;;
+        stable|"")
+            ;;
+        *)
+            echo_warn "未知更新通道 '${UPDATE_CHANNEL}'，将回退到 stable 通道"
+            ;;
+    esac
+
+    local resolved=""
+    if resolved=$(probe_latest_stable_tag); then
+        VERSION="$resolved"
+        echo_info "已解析最新稳定版本: $VERSION"
+        return 0
+    fi
+
+    if [ -n "$DEFAULT_VERSION" ] && release_tag_exists "$DEFAULT_VERSION"; then
+        VERSION="$DEFAULT_VERSION"
+        echo_info "使用默认稳定版本: $VERSION"
+        return 0
+    fi
+
+    VERSION="latest-main"
+    echo_warn "仓库 ${GITHUB_REPO} 尚未发布正式稳定版（v*），已自动回退到滚动预发布版本: ${VERSION}"
+}
 
 # 校验已下载文件的 SHA-256
 verify_checksum() {
@@ -187,6 +271,7 @@ create_systemd_service() {
         PORT_INPUT="${PORT:-8080}"
         echo_info "使用端口: $PORT_INPUT"
     fi
+    validate_port "$PORT_INPUT"
 
     cat > "/etc/systemd/system/${SERVICE_NAME}.service" <<EOF
 [Unit]
@@ -280,31 +365,11 @@ update_service() {
         CURRENT_VERSION=$(cat "$DATA_DIR/.version")
         echo_info "当前版本: $CURRENT_VERSION"
     fi
-    echo_info "目标版本: $VERSION"
-    echo ""
-
-    # 停止服务
-    echo_info "停止服务..."
-    systemctl stop "${SERVICE_NAME}.service" || true
-
-    # 备份当前二进制文件
-    if [ -f "$INSTALL_DIR/$SERVICE_NAME" ]; then
-        echo_info "备份当前版本..."
-        cp "$INSTALL_DIR/$SERVICE_NAME" "$INSTALL_DIR/${SERVICE_NAME}.bak"
-    fi
-
-    # 下载并安装新版本
-    download_binary
-    install_binary
-
-    # 保存版本信息
-    echo "$VERSION" > "$DATA_DIR/.version"
-
-    # 询问是否修改端口（支持非交互式环境）
-    CURRENT_PORT=$(grep "Environment=\"PORT=" "/etc/systemd/system/${SERVICE_NAME}.service" 2>/dev/null | sed 's/.*PORT=\([0-9]*\).*/\1/')
+    # 询问并校验端口号（在停止服务前完成校验，避免非法端口导致服务中断或损坏 systemd 配置）
+    CURRENT_PORT=$(grep "Environment=\"PORT=" "/etc/systemd/system/${SERVICE_NAME}.service" 2>/dev/null | sed 's/.*PORT=\([0-9]*\).*/\1/' || true)
     CURRENT_PORT="${CURRENT_PORT:-8080}"
     echo ""
-    if [ -e /dev/tty ]; then
+    if [ -t 0 ]; then
         # 交互式环境
         read -r -p "请输入端口号（默认 $CURRENT_PORT，直接回车使用默认值）: " PORT_INPUT
         if [ -z "$PORT_INPUT" ]; then
@@ -315,6 +380,29 @@ update_service() {
         PORT_INPUT="${PORT:-$CURRENT_PORT}"
         echo_info "使用端口: $PORT_INPUT"
     fi
+    validate_port "$PORT_INPUT"
+
+    # 解析目标版本并在临时目录中下载与校验（服务继续保持运行）
+    resolve_version
+    echo_info "目标版本: $VERSION"
+    echo ""
+    download_binary
+
+    # 仅在下载和 SHA-256 校验通过后再停止服务并替换二进制
+    echo_info "停止服务..."
+    systemctl stop "${SERVICE_NAME}.service" || true
+
+    # 备份当前二进制文件
+    if [ -f "$INSTALL_DIR/$SERVICE_NAME" ]; then
+        echo_info "备份当前版本..."
+        cp "$INSTALL_DIR/$SERVICE_NAME" "$INSTALL_DIR/${SERVICE_NAME}.bak"
+    fi
+
+    # 替换已校验的新版本
+    install_binary
+
+    # 保存版本信息
+    echo "$VERSION" > "$DATA_DIR/.version"
 
     # 更新 systemd 服务文件中的端口
     sed -i "s/Environment=\"PORT=[0-9]*\"/Environment=\"PORT=$PORT_INPUT\"/" "/etc/systemd/system/${SERVICE_NAME}.service"
@@ -454,6 +542,7 @@ main() {
         check_root
         check_architecture
         install_dependencies
+        resolve_version
         download_binary
         install_binary
         create_directories
