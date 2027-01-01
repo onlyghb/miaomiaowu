@@ -6,12 +6,12 @@
 
 ## 1. 首次推送
 
-先在 GitHub 打开作者仓库，点击 **Fork**，创建 `你的用户名/miaomiaowu`。下方命令假定你仍在现有 clone 中，当前 `origin` 指向作者，分支为 `main`。
+先在 GitHub 打开作者仓库，点击 **Fork**，创建 `你的用户名/pandahouse`。下方命令假定你仍在现有 clone 中，当前 `origin` 指向作者，分支为 `main`。
 
 ```bash
 # 原作者仓库改叫 upstream，自己的仓库叫 origin
 git remote rename origin upstream
-git remote add origin https://github.com/YOUR_GITHUB_NAME/miaomiaowu.git
+git remote add origin https://github.com/YOUR_GITHUB_NAME/pandahouse.git
 git remote -v
 
 # 提交本次定制；环境文件和运行数据无需加入 Git
@@ -28,7 +28,7 @@ git merge origin/main
 git push -u origin main
 ```
 
-将 `YOUR_GITHUB_NAME` 替换成你的 GitHub 用户名。HTTPS 推送使用 GitHub 的令牌或凭据管理器认证，不是账户密码；若你已配置 SSH，也可以使用 `git@github.com:YOUR_GITHUB_NAME/miaomiaowu.git`。
+将 `YOUR_GITHUB_NAME` 替换成你的 GitHub 用户名。HTTPS 推送使用 GitHub 的令牌或凭据管理器认证，不是账户密码；若你已配置 SSH，也可以使用 `git@github.com:YOUR_GITHUB_NAME/pandahouse.git`。
 
 如果 origin/main 的合并产生冲突，按下一节解决后再推送。以上设置只做一次：已有 `upstream` 时不要再次 rename；可以用 `git remote set-url origin ...` 修改自己的目标地址。
 
