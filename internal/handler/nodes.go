@@ -1323,6 +1323,7 @@ func (h *nodesHandler) handleFetchSubscription(w http.ResponseWriter, r *http.Re
 	// 如果需要跳过证书验证（仅影响拉取订阅的 HTTP client，不影响节点配置）
 	if fetchSkip {
 		client.Transport = &http.Transport{
+			// #nosec G402 -- admin explicitly opts in via fetch_skip_cert_verify for self-hosted/LAN subscription sources
 			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
 		}
 	}
