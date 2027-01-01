@@ -885,3 +885,69 @@ func TestBuiltinAndStarterTemplates_ZeroErrorsZeroDeprecations(t *testing.T) {
 		}
 	}
 }
+
+func TestRuleTemplatesHandler_ListSummaries(t *testing.T) {
+	tmpDir := t.TempDir()
+	origDir, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("Getwd: %v", err)
+	}
+	if err := os.Chdir(tmpDir); err != nil {
+		t.Fatalf("Chdir: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = os.Chdir(origDir)
+	})
+
+	if err := os.MkdirAll(storage.RuleTemplatesDir(), 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(storage.RuleTemplatesDir(), "valid.json"), []byte(builtinSingboxTemplate), 0o644); err != nil {
+		t.Fatalf("WriteFile valid: %v", err)
+	}
+	invalidTpl := `{"outbounds":[{"type":"block","tag":"blk"}],"route":{"rule_set":[{"type":"remote","tag":"cn","format":"binary","url":"https://example.com/cn.srs","download_detour":"blk"}]}}`
+	if err := os.WriteFile(filepath.Join(storage.RuleTemplatesDir(), "legacy.json"), []byte(invalidTpl), 0o644); err != nil {
+		t.Fatalf("WriteFile legacy: %v", err)
+	}
+
+	h := NewRuleTemplatesHandler(nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/admin/rule-templates", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var payload struct {
+		Templates []string                 `json:"templates"`
+		Summaries []SingboxTemplateSummary `json:"summaries"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+	if len(payload.Templates) != 2 || len(payload.Summaries) != 2 {
+		t.Fatalf("expected 2 templates and 2 summaries, got %+v", payload)
+	}
+
+	byName := make(map[string]SingboxTemplateSummary)
+	for _, s := range payload.Summaries {
+		byName[s.Name] = s
+	}
+	validSum, ok := byName["valid.json"]
+	if !ok || !validSum.Valid || validSum.OutboundCount == 0 || validSum.RuleCount == 0 || validSum.ErrorCount != 0 {
+		t.Fatalf("unexpected valid.json summary: %+v", validSum)
+	}
+	legacySum, ok := byName["legacy.json"]
+	if !ok || legacySum.Valid || legacySum.ErrorCount == 0 || legacySum.DeprecatedCount == 0 {
+		t.Fatalf("unexpected legacy.json summary: %+v", legacySum)
+	}
+}
+
+func TestInferSingboxSectionFromMessage_ExtraSections(t *testing.T) {
+	if got := inferSingboxSectionFromMessage("decode experimental.cache_file: unknown field"); got != "experimental" {
+		t.Fatalf("expected experimental, got %q", got)
+	}
+	if got := inferSingboxSectionFromMessage("decode log.level: invalid level"); got != "log" {
+		t.Fatalf("expected log, got %q", got)
+	}
+}

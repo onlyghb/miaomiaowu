@@ -1,10 +1,29 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { BRAND_SLUG } from '@/config/brand'
 import {
+  DndContext,
+  type DragEndEvent,
+  KeyboardSensor,
+  PointerSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+} from '@dnd-kit/core'
+import {
+  SortableContext,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from '@dnd-kit/sortable'
+import { CSS } from '@dnd-kit/utilities'
+import {
   AlertTriangle,
+  ArrowDown,
   ArrowRight,
+  ArrowUp,
   Filter,
   Globe,
+  GripVertical,
   Plus,
   Trash2,
   X,
@@ -15,6 +34,11 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover'
+import {
   Select,
   SelectContent,
   SelectItem,
@@ -22,6 +46,18 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
+import {
+  ROUTE_MATCHER_OPTIONS,
+  type RouteMatcherKey,
+  VALID_STUDIO_OUTBOUND_TYPES,
+  addRouteRuleMatcherValue,
+  collectTemplateTags,
+  getDeprecatedOutboundHint,
+  getRouteRuleMatcherChips,
+  isDeprecatedOutboundType,
+  removeRouteRuleMatcherValue,
+  reorderList,
+} from './singbox-studio-helpers'
 import {
   type SingboxDNS,
   type SingboxDNSRule,
@@ -38,6 +74,7 @@ import {
   type StudioSection,
   toStringArray,
 } from './singbox-template-types'
+import { TagCombobox } from './tag-combobox'
 
 interface SectionProps {
   doc: SingboxTemplateDoc
@@ -138,17 +175,24 @@ export function OutboundsSection({
     <div className='space-y-4'>
       {outbounds.map((ob, idx) => {
         const isGroup = ob.type === 'selector' || ob.type === 'urltest'
+        const isDeprecated = isDeprecatedOutboundType(ob.type)
+        const deprecatedHint = getDeprecatedOutboundHint(ob.type)
+        const isValidPickerType = (
+          VALID_STUDIO_OUTBOUND_TYPES as readonly string[]
+        ).includes(ob.type)
         const members = Array.isArray(ob.outbounds) ? ob.outbounds : []
         const filters = Array.isArray(ob.filter) ? ob.filter : []
 
         return (
           <div
             key={`${ob.tag}-${idx}`}
-            className='bg-card space-y-3 rounded-xl border p-4 shadow-xs'
+            className={`bg-card space-y-3 rounded-xl border p-4 shadow-xs ${
+              isDeprecated ? 'border-amber-500/50 bg-amber-500/5' : ''
+            }`}
           >
             {/* Card Header */}
             <div className='flex flex-wrap items-center justify-between gap-2'>
-              <div className='flex min-w-0 flex-1 items-center gap-2'>
+              <div className='flex min-w-0 flex-1 flex-wrap items-center gap-2'>
                 <Input
                   value={ob.tag ?? ''}
                   onChange={(e) =>
@@ -161,7 +205,7 @@ export function OutboundsSection({
                   placeholder='分组标签 (tag)'
                 />
                 <Select
-                  value={ob.type || 'selector'}
+                  value={isValidPickerType ? ob.type : ''}
                   onValueChange={(val) =>
                     updateOutbound(idx, (cur) => {
                       const next: SingboxOutbound = { ...cur, type: val }
@@ -182,16 +226,25 @@ export function OutboundsSection({
                   }
                 >
                   <SelectTrigger className='bg-primary/10 text-primary h-7 w-28 border-none font-mono text-xs'>
-                    <SelectValue />
+                    <SelectValue placeholder={ob.type || 'selector'} />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value='selector'>selector</SelectItem>
-                    <SelectItem value='urltest'>urltest</SelectItem>
-                    <SelectItem value='direct'>direct</SelectItem>
-                    <SelectItem value='block'>block</SelectItem>
-                    <SelectItem value='dns'>dns</SelectItem>
+                    {VALID_STUDIO_OUTBOUND_TYPES.map((typeOption) => (
+                      <SelectItem key={typeOption} value={typeOption}>
+                        {typeOption}
+                      </SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
+                {isDeprecated && (
+                  <Badge
+                    variant='secondary'
+                    className='gap-1 bg-amber-500/20 text-[11px] text-amber-800 dark:text-amber-200'
+                  >
+                    <AlertTriangle className='size-3' />
+                    已弃用 (1.14)
+                  </Badge>
+                )}
               </div>
               <Button
                 type='button'
@@ -204,6 +257,27 @@ export function OutboundsSection({
                 <Trash2 className='size-4' />
               </Button>
             </div>
+
+            {isDeprecated && deprecatedHint && (
+              <div className='flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200'>
+                <div className='flex min-w-0 flex-1 items-start gap-2'>
+                  <AlertTriangle className='mt-0.5 size-3.5 shrink-0 text-amber-600 dark:text-amber-400' />
+                  <p className='leading-snug'>{deprecatedHint}</p>
+                </div>
+                <div className='flex shrink-0 items-center gap-1.5'>
+                  <Button
+                    type='button'
+                    size='sm'
+                    variant='outline'
+                    className='h-6 px-2 text-[11px]'
+                    onClick={() => onNavigateSection('route')}
+                  >
+                    前往路由规则
+                    <ArrowRight className='ml-1 size-3' />
+                  </Button>
+                </div>
+              </div>
+            )}
 
             {/* Selector / Urltest Members */}
             {isGroup && (
@@ -1206,11 +1280,356 @@ export function EndpointsSection({ doc, onChange }: SectionProps) {
 /* 3. Route & RuleSet Section (路由与规则集)                                    */
 /* -------------------------------------------------------------------------- */
 
+function AddMatcherPopover({
+  ruleSetTags,
+  onAdd,
+}: {
+  ruleSetTags: string[]
+  onAdd: (key: RouteMatcherKey, value: string) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [field, setField] = useState<RouteMatcherKey>('rule_set')
+  const [value, setValue] = useState('')
+  const [boolValue, setBoolValue] = useState<'true' | 'false'>('true')
+
+  const fieldMeta =
+    ROUTE_MATCHER_OPTIONS.find((opt) => opt.key === field) ??
+    ROUTE_MATCHER_OPTIONS[0]
+
+  const commit = () => {
+    if (field === 'ip_is_private') {
+      onAdd('ip_is_private', boolValue)
+      setOpen(false)
+      return
+    }
+    const trimmed = value.trim()
+    if (!trimmed) return
+    onAdd(field, trimmed)
+    setValue('')
+    setOpen(false)
+  }
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type='button'
+          className='text-muted-foreground hover:text-primary hover:border-primary/60 inline-flex items-center gap-1 rounded-md border border-dashed px-2 py-0.5 text-[11px] transition-colors'
+        >
+          <Plus className='size-3' />
+          添加条件
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align='start' className='w-72 space-y-2.5 p-3'>
+        <div className='text-xs font-medium'>添加路由匹配条件</div>
+        <div className='space-y-1.5'>
+          <Label className='text-muted-foreground text-[11px]'>字段</Label>
+          <Select
+            value={field}
+            onValueChange={(val) => {
+              setField(val as RouteMatcherKey)
+              setValue('')
+            }}
+          >
+            <SelectTrigger className='h-8 font-mono text-xs'>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {ROUTE_MATCHER_OPTIONS.map((opt) => (
+                <SelectItem
+                  key={opt.key}
+                  value={opt.key}
+                  className='font-mono text-xs'
+                >
+                  {opt.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+
+        {field === 'ip_is_private' ? (
+          <div className='space-y-1.5'>
+            <Label className='text-muted-foreground text-[11px]'>布尔值</Label>
+            <Select
+              value={boolValue}
+              onValueChange={(val) => setBoolValue(val as 'true' | 'false')}
+            >
+              <SelectTrigger className='h-8 font-mono text-xs'>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value='true'>true</SelectItem>
+                <SelectItem value='false'>false</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        ) : (
+          <div className='space-y-1.5'>
+            <Label className='text-muted-foreground text-[11px]'>
+              匹配值（多个可用逗号分隔）
+            </Label>
+            <Input
+              value={value}
+              onChange={(e) => setValue(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  commit()
+                }
+              }}
+              placeholder={fieldMeta.placeholder}
+              className='h-8 font-mono text-xs'
+              autoFocus
+            />
+            {field === 'rule_set' && ruleSetTags.length > 0 && (
+              <div className='flex flex-wrap gap-1 pt-1'>
+                {ruleSetTags.map((tag) => (
+                  <button
+                    key={tag}
+                    type='button'
+                    onClick={() => {
+                      onAdd('rule_set', tag)
+                      setOpen(false)
+                    }}
+                    className='bg-muted hover:bg-primary/15 hover:text-primary rounded px-1.5 py-0.5 font-mono text-[10px] transition-colors'
+                  >
+                    + {tag}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className='flex justify-end gap-1.5 pt-1'>
+          <Button
+            type='button'
+            variant='ghost'
+            size='sm'
+            className='h-7 px-2 text-xs'
+            onClick={() => setOpen(false)}
+          >
+            取消
+          </Button>
+          <Button
+            type='button'
+            size='sm'
+            className='h-7 px-2.5 text-xs'
+            disabled={field !== 'ip_is_private' && !value.trim()}
+            onClick={commit}
+          >
+            添加
+          </Button>
+        </div>
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+function SortableRouteRuleCard({
+  id,
+  rule,
+  index,
+  total,
+  outboundTags,
+  ruleSetTags,
+  onMoveUp,
+  onMoveDown,
+  onUpdateRule,
+  onDelete,
+}: {
+  id: string
+  rule: SingboxRouteRule
+  index: number
+  total: number
+  outboundTags: string[]
+  ruleSetTags: string[]
+  onMoveUp: () => void
+  onMoveDown: () => void
+  onUpdateRule: (updater: (cur: SingboxRouteRule) => SingboxRouteRule) => void
+  onDelete: () => void
+}) {
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id })
+
+  const style = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+  }
+
+  const chips = getRouteRuleMatcherChips(rule)
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={style}
+      className={`bg-card flex items-start gap-2.5 rounded-lg border p-3 shadow-xs transition-shadow ${
+        isDragging ? 'ring-primary/40 z-20 opacity-90 shadow-md ring-2' : ''
+      }`}
+    >
+      {/* Drag Handle & Up/Down Reorder Controls */}
+      <div className='flex shrink-0 flex-col items-center gap-1 pt-0.5'>
+        <button
+          type='button'
+          className='text-muted-foreground hover:text-foreground cursor-grab touch-none rounded p-0.5 active:cursor-grabbing'
+          title='拖拽排序'
+          aria-label={`拖拽排序规则 #${index + 1}`}
+          {...attributes}
+          {...listeners}
+        >
+          <GripVertical className='size-3.5' />
+        </button>
+        <div className='flex flex-col overflow-hidden rounded border'>
+          <button
+            type='button'
+            disabled={index === 0}
+            onClick={onMoveUp}
+            title='上移'
+            aria-label={`上移规则 #${index + 1}`}
+            className='text-muted-foreground hover:bg-muted hover:text-foreground px-1 py-0.5 disabled:opacity-30'
+          >
+            <ArrowUp className='size-2.5' />
+          </button>
+          <button
+            type='button'
+            disabled={index === total - 1}
+            onClick={onMoveDown}
+            title='下移'
+            aria-label={`下移规则 #${index + 1}`}
+            className='text-muted-foreground hover:bg-muted hover:text-foreground border-t px-1 py-0.5 disabled:opacity-30'
+          >
+            <ArrowDown className='size-2.5' />
+          </button>
+        </div>
+      </div>
+
+      {/* Rule Body */}
+      <div className='min-w-0 flex-1 space-y-2.5'>
+        <div className='flex flex-wrap items-center justify-between gap-2'>
+          <div className='flex items-center gap-2'>
+            <span className='bg-muted text-muted-foreground rounded px-1.5 py-0.5 font-mono text-[11px] font-semibold'>
+              #{index + 1}
+            </span>
+            <Select
+              value={rule.action || '__route__'}
+              onValueChange={(val) =>
+                onUpdateRule((cur) => {
+                  const updated = { ...cur }
+                  if (val === '__route__') {
+                    delete updated.action
+                  } else {
+                    updated.action = val
+                  }
+                  return updated
+                })
+              }
+            >
+              <SelectTrigger className='bg-primary/10 text-primary border-primary/25 h-7 w-32 font-mono text-xs'>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value='__route__'>route</SelectItem>
+                <SelectItem value='sniff'>sniff</SelectItem>
+                <SelectItem value='hijack-dns'>hijack-dns</SelectItem>
+                <SelectItem value='reject'>reject</SelectItem>
+                <SelectItem value='resolve'>resolve</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className='flex items-center gap-1.5'>
+            <span className='text-muted-foreground shrink-0 text-[11px]'>
+              目标出站
+            </span>
+            <div className='w-40'>
+              <TagCombobox
+                value={rule.outbound ?? ''}
+                options={outboundTags}
+                placeholder='🎯 直连'
+                allowClear
+                ariaLabel={`规则 #${index + 1} 目标出站`}
+                className='h-7'
+                onChange={(val) =>
+                  onUpdateRule((cur) => {
+                    const updated = { ...cur }
+                    if (val) {
+                      updated.outbound = val
+                    } else {
+                      delete updated.outbound
+                    }
+                    return updated
+                  })
+                }
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Structured Multi-Matcher Chips */}
+        <div className='flex flex-wrap items-center gap-1.5'>
+          {chips.map((chip, chipIdx) => (
+            <span
+              key={`${chip.key}-${chip.value}-${chipIdx}`}
+              className='bg-muted/70 text-foreground inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px]'
+            >
+              {chip.display}
+              <button
+                type='button'
+                aria-label={`移除条件 ${chip.display}`}
+                className='text-muted-foreground hover:text-destructive ml-0.5'
+                onClick={() =>
+                  onUpdateRule((cur) =>
+                    removeRouteRuleMatcherValue(cur, chip.key, chip.value)
+                  )
+                }
+              >
+                <X className='size-3' />
+              </button>
+            </span>
+          ))}
+          <AddMatcherPopover
+            ruleSetTags={ruleSetTags}
+            onAdd={(key, val) =>
+              onUpdateRule((cur) => addRouteRuleMatcherValue(cur, key, val))
+            }
+          />
+        </div>
+      </div>
+
+      {/* Delete Rule */}
+      <Button
+        type='button'
+        variant='ghost'
+        size='icon'
+        className='text-muted-foreground hover:text-destructive size-7 shrink-0'
+        title='删除规则'
+        onClick={onDelete}
+      >
+        <Trash2 className='size-3.5' />
+      </Button>
+    </div>
+  )
+}
+
 export function RouteSection({ doc, onChange }: SectionProps) {
   const route: SingboxRoute = doc.route ?? {}
   const rules = Array.isArray(route.rules) ? route.rules : []
   const ruleSets = Array.isArray(route.rule_set) ? route.rule_set : []
-  const httpClients = Array.isArray(doc.http_clients) ? doc.http_clients : []
+  const tags = useMemo(() => collectTemplateTags(doc), [doc])
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
+  )
+
+  const ruleIds = rules.map((_, i) => `route-rule-${i}`)
 
   const updateRoute = (updater: (r: SingboxRoute) => SingboxRoute) => {
     onChange((prev) => ({
@@ -1219,75 +1638,90 @@ export function RouteSection({ doc, onChange }: SectionProps) {
     }))
   }
 
+  const handleRuleDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event
+    if (!over || active.id === over.id) return
+    const oldIndex = ruleIds.indexOf(String(active.id))
+    const newIndex = ruleIds.indexOf(String(over.id))
+    if (oldIndex === -1 || newIndex === -1) return
+    updateRoute((r) => ({
+      ...r,
+      rules: reorderList(r.rules ?? [], oldIndex, newIndex),
+    }))
+  }
+
   return (
     <div className='space-y-4'>
       {/* Global Route Settings */}
       <div className='bg-card space-y-3 rounded-xl border p-4 shadow-xs'>
-        <div className='text-sm font-semibold'>全局路由参数</div>
+        <div className='flex items-center justify-between'>
+          <div className='text-sm font-semibold'>全局路由参数</div>
+          <span className='text-muted-foreground font-mono text-xs'>route</span>
+        </div>
         <div className='grid grid-cols-1 gap-3 sm:grid-cols-2'>
           <div>
             <Label className='text-muted-foreground mb-1 block text-[11px]'>
               默认出站 (final)
             </Label>
-            <Input
+            <TagCombobox
               value={route.final ?? ''}
-              onChange={(e) =>
-                updateRoute((r) => ({ ...r, final: e.target.value }))
-              }
-              className='h-8 text-xs'
+              options={tags.outboundTags}
               placeholder='🚀 节点选择'
+              ariaLabel='默认出站 (final)'
+              onChange={(val) => updateRoute((r) => ({ ...r, final: val }))}
             />
-          </div>
-          <div>
-            <Label className='text-muted-foreground mb-1 block text-[11px]'>
-              默认 HTTP 客户端 (default_http_client)
-            </Label>
-            <Input
-              value={route.default_http_client ?? ''}
-              onChange={(e) =>
-                updateRoute((r) => {
-                  const next = { ...r }
-                  if (e.target.value) {
-                    next.default_http_client = e.target.value
-                  } else {
-                    delete next.default_http_client
-                  }
-                  return next
-                })
-              }
-              list='mmw-http-client-tags'
-              className='h-8 font-mono text-xs'
-              placeholder='default_http_client'
-            />
-            <datalist id='mmw-http-client-tags'>
-              {httpClients.map((hc) => (
-                <option key={hc.tag} value={hc.tag} />
-              ))}
-            </datalist>
           </div>
           <div>
             <Label className='text-muted-foreground mb-1 block text-[11px]'>
               默认域名解析器 (default_domain_resolver)
             </Label>
-            <Input
+            <TagCombobox
               value={
                 typeof route.default_domain_resolver === 'string'
                   ? route.default_domain_resolver
                   : ''
               }
-              onChange={(e) =>
+              options={tags.dnsServerTags}
+              placeholder='dns-direct'
+              allowClear
+              mono
+              ariaLabel='默认域名解析器 (default_domain_resolver)'
+              onChange={(val) =>
                 updateRoute((r) => {
                   const next = { ...r }
-                  if (e.target.value) {
-                    next.default_domain_resolver = e.target.value
+                  if (val) {
+                    next.default_domain_resolver = val
                   } else {
                     delete next.default_domain_resolver
                   }
                   return next
                 })
               }
-              className='h-8 font-mono text-xs'
-              placeholder='dns-direct'
+            />
+          </div>
+          <div>
+            <Label className='text-muted-foreground mb-1 block text-[11px]'>
+              默认 HTTP 客户端 (default_http_client)
+            </Label>
+            <TagCombobox
+              id='mmw-http-client-tags'
+              value={route.default_http_client ?? ''}
+              options={tags.httpClientTags}
+              placeholder='default_http_client'
+              allowClear
+              mono
+              ariaLabel='默认 HTTP 客户端 (default_http_client)'
+              onChange={(val) =>
+                updateRoute((r) => {
+                  const next = { ...r }
+                  if (val) {
+                    next.default_http_client = val
+                  } else {
+                    delete next.default_http_client
+                  }
+                  return next
+                })
+              }
             />
           </div>
           <div className='flex items-center justify-between rounded-lg border px-3 py-2'>
@@ -1316,7 +1750,13 @@ export function RouteSection({ doc, onChange }: SectionProps) {
             onClick={() =>
               updateRoute((r) => ({
                 ...r,
-                rules: [...(r.rules ?? []), { rule_set: [], outbound: '' }],
+                rules: [
+                  ...(r.rules ?? []),
+                  {
+                    rule_set: [],
+                    outbound: tags.outboundTags[0] ?? '',
+                  },
+                ],
               }))
             }
           >
@@ -1324,123 +1764,56 @@ export function RouteSection({ doc, onChange }: SectionProps) {
             添加规则
           </Button>
         </div>
-        {rules.map((rule: SingboxRouteRule, idx: number) => (
-          <div
-            key={idx}
-            className='bg-card grid grid-cols-12 items-center gap-2 rounded-lg border p-3'
+
+        <DndContext
+          sensors={sensors}
+          collisionDetection={closestCenter}
+          onDragEnd={handleRuleDragEnd}
+        >
+          <SortableContext
+            items={ruleIds}
+            strategy={verticalListSortingStrategy}
           >
-            <div className='col-span-4 sm:col-span-3'>
-              <Label className='text-muted-foreground mb-1 block text-[10px]'>
-                动作 (action)
-              </Label>
-              <Select
-                value={rule.action || '__route__'}
-                onValueChange={(val) =>
-                  updateRoute((r) => {
-                    const nextRules = [...(r.rules ?? [])]
-                    const updated = { ...nextRules[idx] }
-                    if (val === '__route__') {
-                      delete updated.action
-                    } else {
-                      updated.action = val
-                    }
-                    nextRules[idx] = updated
-                    return { ...r, rules: nextRules }
-                  })
-                }
-              >
-                <SelectTrigger className='h-7 font-mono text-xs'>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value='__route__'>route (默认)</SelectItem>
-                  <SelectItem value='sniff'>sniff</SelectItem>
-                  <SelectItem value='hijack-dns'>hijack-dns</SelectItem>
-                  <SelectItem value='reject'>reject</SelectItem>
-                  <SelectItem value='resolve'>resolve</SelectItem>
-                </SelectContent>
-              </Select>
+            <div className='space-y-2.5'>
+              {rules.map((rule: SingboxRouteRule, idx: number) => (
+                <SortableRouteRuleCard
+                  key={ruleIds[idx]}
+                  id={ruleIds[idx]}
+                  rule={rule}
+                  index={idx}
+                  total={rules.length}
+                  outboundTags={tags.outboundTags}
+                  ruleSetTags={tags.ruleSetTags}
+                  onMoveUp={() =>
+                    updateRoute((r) => ({
+                      ...r,
+                      rules: reorderList(r.rules ?? [], idx, idx - 1),
+                    }))
+                  }
+                  onMoveDown={() =>
+                    updateRoute((r) => ({
+                      ...r,
+                      rules: reorderList(r.rules ?? [], idx, idx + 1),
+                    }))
+                  }
+                  onUpdateRule={(updater) =>
+                    updateRoute((r) => {
+                      const nextRules = [...(r.rules ?? [])]
+                      nextRules[idx] = updater(nextRules[idx])
+                      return { ...r, rules: nextRules }
+                    })
+                  }
+                  onDelete={() =>
+                    updateRoute((r) => ({
+                      ...r,
+                      rules: (r.rules ?? []).filter((_, i) => i !== idx),
+                    }))
+                  }
+                />
+              ))}
             </div>
-            <div className='col-span-4 sm:col-span-4'>
-              <Label className='text-muted-foreground mb-1 block text-[10px]'>
-                rule_set / protocol
-              </Label>
-              <Input
-                value={
-                  rule.protocol
-                    ? `protocol:${toStringArray(rule.protocol).join(',')}`
-                    : rule.ip_is_private
-                      ? 'ip_is_private'
-                      : toStringArray(rule.rule_set).join(', ')
-                }
-                onChange={(e) => {
-                  const raw = e.target.value.trim()
-                  updateRoute((r) => {
-                    const nextRules = [...(r.rules ?? [])]
-                    const updated = { ...nextRules[idx] }
-                    delete updated.protocol
-                    delete updated.ip_is_private
-                    delete updated.rule_set
-                    if (raw === 'ip_is_private') {
-                      updated.ip_is_private = true
-                    } else if (raw.startsWith('protocol:')) {
-                      const val = raw.slice('protocol:'.length).trim()
-                      if (val) updated.protocol = val
-                    } else if (raw) {
-                      updated.rule_set = raw
-                        .split(',')
-                        .map((s) => s.trim())
-                        .filter(Boolean)
-                    }
-                    nextRules[idx] = updated
-                    return { ...r, rules: nextRules }
-                  })
-                }}
-                className='h-7 font-mono text-xs'
-                placeholder='geosite-cn, geoip-cn'
-              />
-            </div>
-            <div className='col-span-3 sm:col-span-4'>
-              <Label className='text-muted-foreground mb-1 block text-[10px]'>
-                目标出站 (outbound)
-              </Label>
-              <Input
-                value={rule.outbound ?? ''}
-                onChange={(e) =>
-                  updateRoute((r) => {
-                    const nextRules = [...(r.rules ?? [])]
-                    const updated = { ...nextRules[idx] }
-                    if (e.target.value) {
-                      updated.outbound = e.target.value
-                    } else {
-                      delete updated.outbound
-                    }
-                    nextRules[idx] = updated
-                    return { ...r, rules: nextRules }
-                  })
-                }
-                className='h-7 text-xs'
-                placeholder='🎯 直连'
-              />
-            </div>
-            <div className='col-span-1 flex justify-end pt-4'>
-              <Button
-                type='button'
-                variant='ghost'
-                size='icon'
-                className='text-muted-foreground hover:text-destructive size-7'
-                onClick={() =>
-                  updateRoute((r) => ({
-                    ...r,
-                    rules: (r.rules ?? []).filter((_, i) => i !== idx),
-                  }))
-                }
-              >
-                <Trash2 className='size-3.5' />
-              </Button>
-            </div>
-          </div>
-        ))}
+          </SortableContext>
+        </DndContext>
       </div>
 
       {/* Rule Sets */}
@@ -1583,15 +1956,177 @@ export function RouteSection({ doc, onChange }: SectionProps) {
 /* 4. DNS Section (DNS)                                                        */
 /* -------------------------------------------------------------------------- */
 
+function SortableDnsRuleCard({
+  id,
+  rule,
+  index,
+  total,
+  dnsServerTags,
+  onMoveUp,
+  onMoveDown,
+  onUpdateRule,
+  onDelete,
+}: {
+  id: string
+  rule: SingboxDNSRule
+  index: number
+  total: number
+  dnsServerTags: string[]
+  onMoveUp: () => void
+  onMoveDown: () => void
+  onUpdateRule: (updater: (cur: SingboxDNSRule) => SingboxDNSRule) => void
+  onDelete: () => void
+}) {
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id })
+
+  const style = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+  }
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={style}
+      className={`bg-card flex items-start gap-2.5 rounded-lg border p-3 shadow-xs transition-shadow ${
+        isDragging ? 'ring-primary/40 z-20 opacity-90 shadow-md ring-2' : ''
+      }`}
+    >
+      {/* Drag Handle & Up/Down Reorder Controls */}
+      <div className='flex shrink-0 flex-col items-center gap-1 pt-0.5'>
+        <button
+          type='button'
+          className='text-muted-foreground hover:text-foreground cursor-grab touch-none rounded p-0.5 active:cursor-grabbing'
+          title='拖拽排序'
+          aria-label={`拖拽排序 DNS 规则 #${index + 1}`}
+          {...attributes}
+          {...listeners}
+        >
+          <GripVertical className='size-3.5' />
+        </button>
+        <div className='flex flex-col overflow-hidden rounded border'>
+          <button
+            type='button'
+            disabled={index === 0}
+            onClick={onMoveUp}
+            title='上移'
+            aria-label={`上移 DNS 规则 #${index + 1}`}
+            className='text-muted-foreground hover:bg-muted hover:text-foreground px-1 py-0.5 disabled:opacity-30'
+          >
+            <ArrowUp className='size-2.5' />
+          </button>
+          <button
+            type='button'
+            disabled={index === total - 1}
+            onClick={onMoveDown}
+            title='下移'
+            aria-label={`下移 DNS 规则 #${index + 1}`}
+            className='text-muted-foreground hover:bg-muted hover:text-foreground border-t px-1 py-0.5 disabled:opacity-30'
+          >
+            <ArrowDown className='size-2.5' />
+          </button>
+        </div>
+      </div>
+
+      <div className='grid min-w-0 flex-1 grid-cols-12 items-center gap-2'>
+        <div className='col-span-12 sm:col-span-6'>
+          <Label className='text-muted-foreground mb-1 flex items-center gap-1.5 text-[10px]'>
+            <span className='bg-muted text-muted-foreground rounded px-1 py-0.5 font-mono text-[10px] font-semibold'>
+              #{index + 1}
+            </span>
+            rule_set (逗号分隔)
+          </Label>
+          <Input
+            value={toStringArray(rule.rule_set).join(', ')}
+            onChange={(e) =>
+              onUpdateRule((cur) => ({
+                ...cur,
+                rule_set: e.target.value
+                  .split(',')
+                  .map((s) => s.trim())
+                  .filter(Boolean),
+              }))
+            }
+            className='h-7 font-mono text-xs'
+            placeholder='geosite-cn'
+          />
+        </div>
+        <div className='col-span-12 sm:col-span-6'>
+          <Label className='text-muted-foreground mb-1 block text-[10px]'>
+            目标服务器 (server)
+          </Label>
+          <TagCombobox
+            value={rule.server ?? ''}
+            options={dnsServerTags}
+            placeholder='dns-direct'
+            allowClear
+            mono
+            ariaLabel={`DNS 规则 #${index + 1} 目标服务器`}
+            className='h-7'
+            onChange={(val) =>
+              onUpdateRule((cur) => {
+                const next = { ...cur }
+                if (val) {
+                  next.server = val
+                } else {
+                  delete next.server
+                }
+                return next
+              })
+            }
+          />
+        </div>
+      </div>
+
+      <Button
+        type='button'
+        variant='ghost'
+        size='icon'
+        className='text-muted-foreground hover:text-destructive size-7 shrink-0'
+        title='删除 DNS 规则'
+        onClick={onDelete}
+      >
+        <Trash2 className='size-3.5' />
+      </Button>
+    </div>
+  )
+}
+
 export function DnsSection({ doc, onChange }: SectionProps) {
   const dns: SingboxDNS = doc.dns ?? {}
   const servers = Array.isArray(dns.servers) ? dns.servers : []
   const rules = Array.isArray(dns.rules) ? dns.rules : []
+  const tags = useMemo(() => collectTemplateTags(doc), [doc])
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
+  )
+  const dnsRuleIds = rules.map((_, i) => `dns-rule-${i}`)
 
   const updateDns = (updater: (d: SingboxDNS) => SingboxDNS) => {
     onChange((prev) => ({
       ...prev,
       dns: updater(prev.dns ?? {}),
+    }))
+  }
+
+  const handleDnsRuleDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event
+    if (!over || active.id === over.id) return
+    const oldIndex = dnsRuleIds.indexOf(String(active.id))
+    const newIndex = dnsRuleIds.indexOf(String(over.id))
+    if (oldIndex === -1 || newIndex === -1) return
+    updateDns((d) => ({
+      ...d,
+      rules: reorderList(d.rules ?? [], oldIndex, newIndex),
     }))
   }
 
@@ -1602,13 +2137,14 @@ export function DnsSection({ doc, onChange }: SectionProps) {
           <Label className='text-muted-foreground mb-1 block text-[11px]'>
             默认 DNS 服务器 (final)
           </Label>
-          <Input
+          <TagCombobox
             value={dns.final ?? ''}
-            onChange={(e) =>
-              updateDns((d) => ({ ...d, final: e.target.value }))
-            }
-            className='h-8 font-mono text-xs'
+            options={tags.dnsServerTags}
             placeholder='dns-remote'
+            allowClear
+            mono
+            ariaLabel='默认 DNS 服务器 (final)'
+            onChange={(val) => updateDns((d) => ({ ...d, final: val }))}
           />
         </div>
         <div>
@@ -1803,69 +2339,54 @@ export function DnsSection({ doc, onChange }: SectionProps) {
           </Button>
         </div>
 
-        {rules.map((rule: SingboxDNSRule, idx: number) => (
-          <div
-            key={idx}
-            className='bg-card grid grid-cols-12 items-center gap-2 rounded-lg border p-3'
+        <DndContext
+          sensors={sensors}
+          collisionDetection={closestCenter}
+          onDragEnd={handleDnsRuleDragEnd}
+        >
+          <SortableContext
+            items={dnsRuleIds}
+            strategy={verticalListSortingStrategy}
           >
-            <div className='col-span-6'>
-              <Label className='text-muted-foreground mb-1 block text-[10px]'>
-                rule_set (逗号分隔)
-              </Label>
-              <Input
-                value={toStringArray(rule.rule_set).join(', ')}
-                onChange={(e) =>
-                  updateDns((d) => {
-                    const list = [...(d.rules ?? [])]
-                    list[idx] = {
-                      ...list[idx],
-                      rule_set: e.target.value
-                        .split(',')
-                        .map((s) => s.trim())
-                        .filter(Boolean),
-                    }
-                    return { ...d, rules: list }
-                  })
-                }
-                className='h-7 font-mono text-xs'
-                placeholder='geosite-cn'
-              />
+            <div className='space-y-2.5'>
+              {rules.map((rule: SingboxDNSRule, idx: number) => (
+                <SortableDnsRuleCard
+                  key={dnsRuleIds[idx]}
+                  id={dnsRuleIds[idx]}
+                  rule={rule}
+                  index={idx}
+                  total={rules.length}
+                  dnsServerTags={tags.dnsServerTags}
+                  onMoveUp={() =>
+                    updateDns((d) => ({
+                      ...d,
+                      rules: reorderList(d.rules ?? [], idx, idx - 1),
+                    }))
+                  }
+                  onMoveDown={() =>
+                    updateDns((d) => ({
+                      ...d,
+                      rules: reorderList(d.rules ?? [], idx, idx + 1),
+                    }))
+                  }
+                  onUpdateRule={(updater) =>
+                    updateDns((d) => {
+                      const list = [...(d.rules ?? [])]
+                      list[idx] = updater(list[idx])
+                      return { ...d, rules: list }
+                    })
+                  }
+                  onDelete={() =>
+                    updateDns((d) => ({
+                      ...d,
+                      rules: (d.rules ?? []).filter((_, i) => i !== idx),
+                    }))
+                  }
+                />
+              ))}
             </div>
-            <div className='col-span-5'>
-              <Label className='text-muted-foreground mb-1 block text-[10px]'>
-                目标服务器 (server)
-              </Label>
-              <Input
-                value={rule.server ?? ''}
-                onChange={(e) =>
-                  updateDns((d) => {
-                    const list = [...(d.rules ?? [])]
-                    list[idx] = { ...list[idx], server: e.target.value }
-                    return { ...d, rules: list }
-                  })
-                }
-                className='h-7 font-mono text-xs'
-                placeholder='dns-direct'
-              />
-            </div>
-            <div className='col-span-1 flex justify-end pt-4'>
-              <Button
-                type='button'
-                variant='ghost'
-                size='icon'
-                className='text-muted-foreground hover:text-destructive size-7'
-                onClick={() =>
-                  updateDns((d) => ({
-                    ...d,
-                    rules: (d.rules ?? []).filter((_, i) => i !== idx),
-                  }))
-                }
-              >
-                <Trash2 className='size-3.5' />
-              </Button>
-            </div>
-          </div>
-        ))}
+          </SortableContext>
+        </DndContext>
       </div>
     </div>
   )
@@ -1878,6 +2399,7 @@ export function DnsSection({ doc, onChange }: SectionProps) {
 export function HttpClientsSection({ doc, onChange }: SectionProps) {
   const clients = Array.isArray(doc.http_clients) ? doc.http_clients : []
   const defaultClient = doc.route?.default_http_client ?? ''
+  const tags = useMemo(() => collectTemplateTags(doc), [doc])
 
   const updateClient = (
     idx: number,
@@ -1969,21 +2491,23 @@ export function HttpClientsSection({ doc, onChange }: SectionProps) {
                 <Label className='text-muted-foreground mb-1 block text-[11px]'>
                   出站代理 (detour)
                 </Label>
-                <Input
+                <TagCombobox
                   value={hc.detour ?? ''}
-                  onChange={(e) =>
+                  options={tags.outboundTags}
+                  placeholder='🎯 直连'
+                  allowClear
+                  ariaLabel={`HTTP 客户端 ${hc.tag || idx + 1} 出站代理 (detour)`}
+                  onChange={(val) =>
                     updateClient(idx, (cur) => {
                       const next = { ...cur }
-                      if (e.target.value) {
-                        next.detour = e.target.value
+                      if (val) {
+                        next.detour = val
                       } else {
                         delete next.detour
                       }
                       return next
                     })
                   }
-                  className='h-8 text-xs'
-                  placeholder='🎯 直连'
                 />
               </div>
               <div className='col-span-6 sm:col-span-4'>

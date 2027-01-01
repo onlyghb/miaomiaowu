@@ -9,7 +9,6 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, useNavigate, useSearch } from '@tanstack/react-router'
 import { type DragEndEvent, type DragStartEvent } from '@dnd-kit/core'
-import { arrayMove } from '@dnd-kit/sortable'
 import { Gauge } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuthStore } from '@/stores/auth-store'
@@ -23,7 +22,6 @@ import { getApiErrorMessage } from '@/lib/handle-server-error'
 import { useProfileQuery } from '@/lib/profile'
 import { type ProxyNode, type SingboxProxy } from '@/lib/proxy-types'
 import { requireAuth } from '@/lib/route-guards'
-import URI_Producer from '@/lib/substore/producers/uri'
 import { stripSearchParam, useOneShotUrlAction } from '@/lib/url-actions'
 import { useExternalSyncSelection } from '@/hooks/use-external-sync-selection'
 import {
@@ -38,7 +36,24 @@ import { HideNodesDialog } from '@/components/hide-nodes-dialog'
 import { NodeProbeDialog } from '@/components/node-probe-dialog'
 import { NodeQrCodeDialog } from '@/components/node-qr-code-dialog'
 import { NodeBulkActionBar } from '@/components/nodes/node-bulk-action-bar'
-import { NodeInspectorSheet } from '@/components/nodes/node-inspector-sheet'
+import {
+  NodeInspectorSheet,
+  type DetourOption,
+} from '@/components/nodes/node-inspector-sheet'
+import {
+  computeOperationalFacetCounts,
+  cycleSortState,
+  getNodeLatencyStatus,
+  isNodeRelayed,
+  reorderNodeIds,
+  sortNodes,
+  type LatencyStatusFilter,
+  type RelayStatusFilter,
+  type ResourceKindFilter,
+  type SortField,
+  type SortState,
+  type VisibilityFilter,
+} from '@/components/nodes/node-list-utils'
 import { NodeSecondaryDialogs } from '@/components/nodes/node-secondary-dialogs'
 import { NodeTable } from '@/components/nodes/node-table'
 import { NodeWorkbenchToolbar } from '@/components/nodes/node-workbench-toolbar'
@@ -72,11 +87,14 @@ export const Route = createFileRoute('/nodes/')({
   component: NodesPage,
 })
 
-function getNodeUri(node: ParsedNode): string {
-  const config = JSON.parse(node.singbox_config)
-  const uri = URI_Producer().produce(config)
+async function exportNodeUri(node: ParsedNode): Promise<string> {
+  const response = await api.post('/api/admin/nodes/export-uri', {
+    singbox_config: node.singbox_config,
+    node_name: node.node_name,
+  })
+  const uri = (response.data as { uri?: string })?.uri
   if (!uri) {
-    throw new Error(`不支持将 ${config.type} 节点转换为 URI`)
+    throw new Error('后端未返回有效的分享 URI')
   }
   return uri
 }
@@ -237,12 +255,24 @@ function NodesPage() {
   const searchParams = useSearch({ from: '/nodes/' })
   const externalSyncSelection = useExternalSyncSelection()
 
-  // Search & multi-facet filter state
+  // Search, multi-facet filter & sort state
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedProtocols, setSelectedProtocols] = useState<Set<string>>(
     () => new Set()
   )
   const [selectedTags, setSelectedTags] = useState<Set<string>>(() => new Set())
+  const [selectedKinds, setSelectedKinds] = useState<Set<ResourceKindFilter>>(
+    () => new Set()
+  )
+  const [selectedStatuses, setSelectedStatuses] = useState<
+    Set<LatencyStatusFilter>
+  >(() => new Set())
+  const [selectedRelays, setSelectedRelays] = useState<Set<RelayStatusFilter>>(
+    () => new Set()
+  )
+  const [visibilityFilter, setVisibilityFilter] =
+    useState<VisibilityFilter>('visible_only')
+  const [sortState, setSortState] = useState<SortState>(null)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(50)
 
@@ -251,8 +281,10 @@ function NodesPage() {
     () => new Set()
   )
   const [inspectNodeId, setInspectNodeId] = useState<string | null>(null)
+  const [createInspectorOpen, setCreateInspectorOpen] = useState(false)
   const [editingNode, setEditingNode] = useState<EditingNodeState | null>(null)
   const [activeDragId, setActiveDragId] = useState<string | null>(null)
+  const uriExportInFlightRef = useRef<Set<number>>(new Set())
 
   // Dialog states
   const [importDialogOpen, setImportDialogOpen] = useState(false)
@@ -260,8 +292,8 @@ function NodesPage() {
   const [speedDialogMin, setSpeedDialogMin] = useState(false)
   const [nodeProbeOpen, setNodeProbeOpen] = useState(false)
   const [hideDialogOpen, setHideDialogOpen] = useState(false)
-  const [showHiddenNodes, setShowHiddenNodes] = useState(false)
   const [clearAllOpen, setClearAllOpen] = useState(false)
+  const showHiddenNodes = visibilityFilter !== 'visible_only'
 
   const [qrNode, setQrNode] = useState<{ name: string; uri: string } | null>(
     null
@@ -450,20 +482,60 @@ function NodesPage() {
     })
   }, [savedNodes, nodeOrder])
 
-  const visibleListNodes = useMemo(
-    () =>
-      showHiddenNodes || hiddenNodeIds.size === 0
-        ? displayNodes
-        : displayNodes.filter(
-            (n) => !(n.isSaved && n.dbId && hiddenNodeIds.has(n.dbId))
-          ),
-    [displayNodes, hiddenNodeIds, showHiddenNodes]
-  )
+  const visibleListNodes = useMemo(() => {
+    if (visibilityFilter === 'only_hidden') {
+      return displayNodes.filter((n) =>
+        Boolean(n.isSaved && n.dbId && hiddenNodeIds.has(n.dbId))
+      )
+    }
+    if (visibilityFilter === 'include_hidden' || hiddenNodeIds.size === 0) {
+      return displayNodes
+    }
+    return displayNodes.filter(
+      (n) => !(n.isSaved && n.dbId && hiddenNodeIds.has(n.dbId))
+    )
+  }, [displayNodes, hiddenNodeIds, visibilityFilter])
 
   const hiddenCount = useMemo(
     () => savedNodes.filter((n) => hiddenNodeIds.has(n.id)).length,
     [savedNodes, hiddenNodeIds]
   )
+
+  const facetCounts = useMemo(
+    () =>
+      computeOperationalFacetCounts(
+        visibleListNodes,
+        tcpingResults,
+        hiddenCount
+      ),
+    [visibleListNodes, tcpingResults, hiddenCount]
+  )
+
+  const detourOptions = useMemo<DetourOption[]>(() => {
+    const options: DetourOption[] = []
+    const seen = new Set<string>()
+    for (const n of savedNodes) {
+      if (n.relay_group_name && !seen.has(n.relay_group_name)) {
+        seen.add(n.relay_group_name)
+        options.push({
+          value: n.relay_group_name,
+          label: `[中转组] ${n.relay_group_name}`,
+          kind: 'relay_group',
+        })
+      }
+    }
+    for (const n of savedNodes) {
+      if (n.node_name && !seen.has(n.node_name)) {
+        seen.add(n.node_name)
+        options.push({
+          value: n.node_name,
+          label: n.node_name,
+          kind: 'node',
+        })
+      }
+    }
+    return options
+  }, [savedNodes])
 
   // Available protocols & tags for multi-facet chips
   const availableProtocols = useMemo(() => {
@@ -502,6 +574,23 @@ function NodesPage() {
 
   const filteredNodes = useMemo(() => {
     return visibleListNodes.filter((node) => {
+      if (selectedKinds.size > 0) {
+        const { resourceKind } = extractNodeEndpoint(node)
+        if (!selectedKinds.has(resourceKind)) return false
+      }
+
+      if (selectedStatuses.size > 0) {
+        const status = getNodeLatencyStatus(node, tcpingResults)
+        if (!selectedStatuses.has(status)) return false
+      }
+
+      if (selectedRelays.size > 0) {
+        const relayStatus: RelayStatusFilter = isNodeRelayed(node)
+          ? 'relay'
+          : 'direct'
+        if (!selectedRelays.has(relayStatus)) return false
+      }
+
       if (selectedProtocols.size > 0) {
         const proto = (
           node.parsed?.type ||
@@ -532,26 +621,55 @@ function NodesPage() {
 
       return true
     })
-  }, [visibleListNodes, selectedProtocols, selectedTags, deferredSearch])
+  }, [
+    visibleListNodes,
+    selectedKinds,
+    selectedStatuses,
+    selectedRelays,
+    selectedProtocols,
+    selectedTags,
+    deferredSearch,
+    tcpingResults,
+  ])
+
+  const sortedNodes = useMemo(
+    () => sortNodes(filteredNodes, sortState, tcpingResults),
+    [filteredNodes, sortState, tcpingResults]
+  )
 
   const hasActiveFilters =
     searchQuery.trim().length > 0 ||
     selectedProtocols.size > 0 ||
-    selectedTags.size > 0
+    selectedTags.size > 0 ||
+    selectedKinds.size > 0 ||
+    selectedStatuses.size > 0 ||
+    selectedRelays.size > 0 ||
+    visibilityFilter !== 'visible_only'
+
+  const isDragDisabled = hasActiveFilters || sortState !== null
 
   useEffect(() => {
     setPage(1)
-  }, [deferredSearch, selectedProtocols, selectedTags])
+  }, [
+    deferredSearch,
+    selectedProtocols,
+    selectedTags,
+    selectedKinds,
+    selectedStatuses,
+    selectedRelays,
+    visibilityFilter,
+    sortState,
+  ])
 
-  const totalPages = Math.max(1, Math.ceil(filteredNodes.length / pageSize))
+  const totalPages = Math.max(1, Math.ceil(sortedNodes.length / pageSize))
   useEffect(() => {
     if (page > totalPages) setPage(totalPages)
   }, [page, totalPages])
 
   const paginatedNodes = useMemo(() => {
     const start = (page - 1) * pageSize
-    return filteredNodes.slice(start, start + pageSize)
-  }, [filteredNodes, page, pageSize])
+    return sortedNodes.slice(start, start + pageSize)
+  }, [sortedNodes, page, pageSize])
 
   const inspectedNode = useMemo(
     () => displayNodes.find((n) => n.id === inspectNodeId) ?? null,
@@ -584,6 +702,39 @@ function NodesPage() {
   )
 
   // Mutations
+  const createNodeMutation = useMutation({
+    mutationFn: async (payload: {
+      nodeName: string
+      protocol: string
+      singboxConfig: string
+      resourceKind: 'outbound' | 'endpoint'
+    }) => {
+      const response = await api.post('/api/admin/nodes', {
+        raw_url: '',
+        node_name: payload.nodeName,
+        protocol: payload.protocol,
+        parsed_config: payload.singboxConfig,
+        singbox_config: payload.singboxConfig,
+        resource_kind: payload.resourceKind,
+        enabled: true,
+        tag: '手动创建',
+        tags: ['手动创建'],
+      })
+      return response.data as { node?: ParsedNode }
+    },
+    onSuccess: (data) => {
+      if (data.node?.id) {
+        debouncedSaveNodeOrder([data.node.id, ...nodeOrder])
+      }
+      queryClient.invalidateQueries({ queryKey: ['nodes'] })
+      toast.success('节点创建成功')
+      setCreateInspectorOpen(false)
+    },
+    onError: (error: unknown) => {
+      toast.error(getApiErrorMessage(error, '节点创建失败'))
+    },
+  })
+
   const updateConfigMutation = useMutation({
     mutationFn: async (payload: {
       nodeId: number
@@ -1037,15 +1188,44 @@ function NodesPage() {
     setSelectedTags((prev) => toggleSetItem(prev, tag))
   }, [])
 
+  const handleToggleKind = useCallback((kind: ResourceKindFilter) => {
+    setSelectedKinds((prev) => toggleSetItem(prev, kind))
+  }, [])
+
+  const handleToggleStatus = useCallback((status: LatencyStatusFilter) => {
+    setSelectedStatuses((prev) => toggleSetItem(prev, status))
+  }, [])
+
+  const handleToggleRelay = useCallback((relay: RelayStatusFilter) => {
+    setSelectedRelays((prev) => toggleSetItem(prev, relay))
+  }, [])
+
+  const handleToggleVisibility = useCallback(
+    (target: 'include_hidden' | 'only_hidden') => {
+      setVisibilityFilter((prev) => (prev === target ? 'visible_only' : target))
+    },
+    []
+  )
+
+  const handleToggleSort = useCallback((field: SortField) => {
+    setSortState((prev) => cycleSortState(prev, field))
+  }, [])
+
   const handleClearFilters = useCallback(() => {
     setSearchQuery('')
     setSelectedProtocols(new Set())
     setSelectedTags(new Set())
+    setSelectedKinds(new Set())
+    setSelectedStatuses(new Set())
+    setSelectedRelays(new Set())
+    setVisibilityFilter('visible_only')
   }, [])
 
   const handleCopyUri = useCallback(async (node: ParsedNode) => {
+    if (uriExportInFlightRef.current.has(node.id)) return
+    uriExportInFlightRef.current.add(node.id)
     try {
-      const uri = getNodeUri(node)
+      const uri = await exportNodeUri(node)
       try {
         await navigator.clipboard.writeText(uri)
         toast.success('已复制节点分享 URI')
@@ -1053,15 +1233,22 @@ function NodesPage() {
         setUriDialogText(uri)
       }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : '生成 URI 失败')
+      toast.error(getApiErrorMessage(err, '生成 URI 失败'))
+    } finally {
+      uriExportInFlightRef.current.delete(node.id)
     }
   }, [])
 
-  const handleShowQrCode = useCallback((node: ParsedNode) => {
+  const handleShowQrCode = useCallback(async (node: ParsedNode) => {
+    if (uriExportInFlightRef.current.has(node.id)) return
+    uriExportInFlightRef.current.add(node.id)
     try {
-      setQrNode({ name: node.node_name, uri: getNodeUri(node) })
+      const uri = await exportNodeUri(node)
+      setQrNode({ name: node.node_name, uri })
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : '生成二维码失败')
+      toast.error(getApiErrorMessage(err, '生成二维码失败'))
+    } finally {
+      uriExportInFlightRef.current.delete(node.id)
     }
   }, [])
 
@@ -1377,6 +1564,7 @@ function NodesPage() {
   const handleDragEnd = useCallback(
     (event: DragEndEvent) => {
       setActiveDragId(null)
+      if (isDragDisabled) return
       const { active, over } = event
       if (!over || active.id === over.id) return
 
@@ -1388,14 +1576,16 @@ function NodesPage() {
       const overNode = displayNodes.find((n) => n.id === over.id)
       if (!activeNode?.dbId || !overNode?.dbId) return
 
-      const oldIdx = currentOrder.indexOf(activeNode.dbId)
-      const newIdx = currentOrder.indexOf(overNode.dbId)
-      if (oldIdx === -1 || newIdx === -1) return
-
-      const nextOrder = arrayMove(currentOrder, oldIdx, newIdx)
+      const nextOrder = reorderNodeIds(
+        currentOrder,
+        activeNode.dbId,
+        overNode.dbId,
+        selectedNodeIds
+      )
+      if (nextOrder === currentOrder) return
       debouncedSaveNodeOrder(nextOrder)
     },
-    [displayNodes, debouncedSaveNodeOrder]
+    [displayNodes, selectedNodeIds, isDragDisabled, debouncedSaveNodeOrder]
   )
 
   const dragOverlayNodes = useMemo(() => {
@@ -1453,7 +1643,7 @@ function NodesPage() {
       <main className='mx-auto w-full max-w-7xl space-y-4 px-4 py-8 pt-24 pb-24 sm:px-6'>
         <NodeWorkbenchToolbar
           totalNodes={visibleListNodes.length}
-          filteredNodesCount={filteredNodes.length}
+          filteredNodesCount={sortedNodes.length}
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
           availableProtocols={availableProtocols}
@@ -1462,11 +1652,24 @@ function NodesPage() {
           availableTags={availableTags}
           selectedTags={selectedTags}
           onToggleTag={handleToggleTag}
+          selectedKinds={selectedKinds}
+          onToggleKind={handleToggleKind}
+          selectedStatuses={selectedStatuses}
+          onToggleStatus={handleToggleStatus}
+          selectedRelays={selectedRelays}
+          onToggleRelay={handleToggleRelay}
+          visibilityFilter={visibilityFilter}
+          onToggleVisibility={handleToggleVisibility}
+          facetCounts={facetCounts}
           hasActiveFilters={hasActiveFilters}
           onClearFilters={handleClearFilters}
           hiddenCount={hiddenCount}
           showHiddenNodes={showHiddenNodes}
-          onToggleShowHidden={() => setShowHiddenNodes((prev) => !prev)}
+          onToggleShowHidden={() =>
+            setVisibilityFilter((prev) =>
+              prev === 'visible_only' ? 'include_hidden' : 'visible_only'
+            )
+          }
           onOpenHideDialog={() => setHideDialogOpen(true)}
           onOpenSpeedTest={() => {
             setSpeedDialogOpen(true)
@@ -1484,6 +1687,10 @@ function NodesPage() {
               },
               error: (error) => getApiErrorMessage(error, '同步失败'),
             })
+          }}
+          onOpenCreate={() => {
+            setInspectNodeId(null)
+            setCreateInspectorOpen(true)
           }}
           onOpenImport={() => setImportDialogOpen(true)}
           onCreateSubscriptionFromTags={() => {
@@ -1518,7 +1725,7 @@ function NodesPage() {
         ) : (
           <NodeTable
             nodes={paginatedNodes}
-            totalFilteredNodes={filteredNodes.length}
+            totalFilteredNodes={sortedNodes.length}
             selectedNodeIds={selectedNodeIds}
             activeInspectNodeId={inspectNodeId}
             hiddenNodeIds={hiddenNodeIds}
@@ -1532,6 +1739,11 @@ function NodesPage() {
             isDeletingNode={deleteMutation.isPending}
             activeDragId={activeDragId}
             dragOverlayNodes={dragOverlayNodes}
+            sortState={sortState}
+            isDragDisabled={isDragDisabled}
+            onToggleSort={handleToggleSort}
+            onSetSortState={setSortState}
+            onResetSort={() => setSortState(null)}
             page={page}
             pageSize={pageSize}
             totalPages={totalPages}
@@ -1562,10 +1774,13 @@ function NodesPage() {
                 return next
               })
             }}
-            onInspectNode={(node) => setInspectNodeId(node.id)}
+            onInspectNode={(node) => {
+              setCreateInspectorOpen(false)
+              setInspectNodeId(node.id)
+            }}
             onTcping={(node) => void handleTcping(node)}
             onCopyUri={(dbNode) => void handleCopyUri(dbNode)}
-            onShowQrCode={handleShowQrCode}
+            onShowQrCode={(dbNode) => void handleShowQrCode(dbNode)}
             onOpenTempSub={(dbId) => {
               setTempSubSingleNodeId(dbId)
               setTempSubUrl('')
@@ -1661,24 +1876,32 @@ function NodesPage() {
         onBatchDelete={handleBatchDelete}
       />
 
-      {/* Right Slide-Over sing-box 1.14 Sheet Inspector */}
+      {/* Right Slide-Over sing-box 1.14 Sheet Inspector (Create & Edit) */}
       <NodeInspectorSheet
-        node={inspectedNode}
-        open={Boolean(inspectedNode)}
+        mode={createInspectorOpen ? 'create' : 'edit'}
+        node={createInspectorOpen ? null : inspectedNode}
+        open={createInspectorOpen || Boolean(inspectedNode)}
         onOpenChange={(open) => {
           if (!open) {
+            setCreateInspectorOpen(false)
             setInspectNodeId(null)
             if (searchParams.inspect) {
               clearNodeSearchParam('inspect')
             }
           }
         }}
-        isSaving={updateConfigMutation.isPending}
+        isSaving={
+          createInspectorOpen
+            ? createNodeMutation.isPending
+            : updateConfigMutation.isPending
+        }
         tcpingResult={
-          inspectedNode?.dbId
+          !createInspectorOpen && inspectedNode?.dbId
             ? tcpingResults[String(inspectedNode.dbId)]
             : undefined
         }
+        detourOptions={detourOptions}
+        onCreate={(payload) => createNodeMutation.mutate(payload)}
         onSave={({ node, singboxConfig, resourceKind }) => {
           if (!node.dbId) return
           updateConfigMutation.mutate({
@@ -1689,7 +1912,7 @@ function NodesPage() {
         }}
         onTcping={(node) => void handleTcping(node)}
         onCopyUri={(dbNode) => void handleCopyUri(dbNode)}
-        onShowQrCode={handleShowQrCode}
+        onShowQrCode={(dbNode) => void handleShowQrCode(dbNode)}
         onOpenTempSub={(dbId) => {
           setTempSubSingleNodeId(dbId)
           setTempSubUrl('')

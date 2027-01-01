@@ -1,9 +1,26 @@
 export type StudioSection =
   | 'outbounds'
+  | 'inbounds'
   | 'endpoints'
   | 'route'
   | 'dns'
   | 'http_clients'
+  | 'log'
+  | 'services'
+  | 'experimental'
+
+export interface SingboxTemplateSummary {
+  name: string
+  outbound_count: number
+  endpoint_count: number
+  rule_count: number
+  dns_server_count: number
+  valid: boolean
+  error_count: number
+  deprecated_count: number
+  size_bytes: number
+  updated_at?: string
+}
 
 export interface SingboxTemplateDiagnostic {
   level: 'error' | 'warning' | string
@@ -118,7 +135,60 @@ export interface SingboxRouteRule {
   ip_is_private?: boolean
   rule_set?: string[] | string
   domain_suffix?: string[] | string
+  ip_cidr?: string[] | string
+  port?: number | number[]
   outbound?: string
+  [key: string]: unknown
+}
+
+export interface SingboxInbound {
+  type: string
+  tag?: string
+  listen?: string
+  listen_port?: number
+  address?: string[]
+  auto_route?: boolean
+  strict_route?: boolean
+  stack?: string
+  [key: string]: unknown
+}
+
+export interface SingboxLog {
+  disabled?: boolean
+  level?: string
+  output?: string
+  timestamp?: boolean
+  [key: string]: unknown
+}
+
+export interface SingboxService {
+  type: string
+  tag?: string
+  listen?: string
+  listen_port?: number
+  [key: string]: unknown
+}
+
+export interface SingboxCacheFile {
+  enabled?: boolean
+  path?: string
+  cache_id?: string
+  store_fakeip?: boolean
+  store_rdrc?: boolean
+  [key: string]: unknown
+}
+
+export interface SingboxClashAPI {
+  external_controller?: string
+  external_ui?: string
+  secret?: string
+  default_mode?: string
+  [key: string]: unknown
+}
+
+export interface SingboxExperimental {
+  cache_file?: SingboxCacheFile
+  clash_api?: SingboxClashAPI
   [key: string]: unknown
 }
 
@@ -145,11 +215,15 @@ export interface SingboxRoute {
 
 export interface SingboxTemplateDoc {
   $schema?: string
+  log?: SingboxLog
   http_clients?: SingboxHTTPClient[]
   dns?: SingboxDNS
+  inbounds?: SingboxInbound[]
   endpoints?: SingboxEndpoint[]
   outbounds?: SingboxOutbound[]
   route?: SingboxRoute
+  services?: SingboxService[]
+  experimental?: SingboxExperimental
   [key: string]: unknown
 }
 

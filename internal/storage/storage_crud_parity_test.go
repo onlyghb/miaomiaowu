@@ -318,7 +318,7 @@ func TestExternalSubscriptionWriteValidationParityAndScanning(t *testing.T) {
 		if got.Username != "alice" || got.Name != "Sub A" || got.URL != "https://example.com/sub-a" {
 			t.Fatalf("trimmed fields mismatch: %+v", got)
 		}
-		if got.UserAgent != "clash-meta/2.4.0" || got.TrafficMode != "both" {
+		if got.UserAgent != DefaultExternalSubscriptionUserAgent || got.TrafficMode != "both" {
 			t.Fatalf("defaults mismatch: ua=%q mode=%q", got.UserAgent, got.TrafficMode)
 		}
 		if !got.AutoUpdate || got.UpdateIntervalMinutes != 0 {
@@ -374,9 +374,38 @@ func TestExternalSubscriptionWriteValidationParityAndScanning(t *testing.T) {
 		t.Fatalf("GetExternalSubscription after update: %v", err)
 	}
 	if afterUpdate.Name != "Sub A2" || afterUpdate.URL != "https://example.com/sub-a2" ||
-		afterUpdate.UserAgent != "clash-meta/2.4.0" || afterUpdate.TrafficMode != "both" ||
+		afterUpdate.UserAgent != DefaultExternalSubscriptionUserAgent || afterUpdate.TrafficMode != "both" ||
 		afterUpdate.AutoUpdate || afterUpdate.UpdateIntervalMinutes != 0 {
 		t.Fatalf("updated fields mismatch: %+v", afterUpdate)
+	}
+
+	// Custom User-Agent values (including explicit clash-meta/2.4.0) are preserved on create, read, and update.
+	customID, err := repo.CreateExternalSubscription(ctx, ExternalSubscription{
+		Username:  "alice",
+		Name:      "Sub Custom UA",
+		URL:       "https://example.com/sub-custom",
+		UserAgent: "  clash-meta/2.4.0  ",
+	})
+	if err != nil {
+		t.Fatalf("CreateExternalSubscription custom UA: %v", err)
+	}
+	gotCustom, err := repo.GetExternalSubscription(ctx, customID, "alice")
+	if err != nil {
+		t.Fatalf("GetExternalSubscription custom UA: %v", err)
+	}
+	if gotCustom.UserAgent != "clash-meta/2.4.0" {
+		t.Fatalf("custom UserAgent = %q, want %q", gotCustom.UserAgent, "clash-meta/2.4.0")
+	}
+	gotCustom.UserAgent = "my-custom-client/1.0"
+	if err := repo.UpdateExternalSubscription(ctx, gotCustom); err != nil {
+		t.Fatalf("UpdateExternalSubscription custom UA: %v", err)
+	}
+	gotCustomUpdated, err := repo.GetExternalSubscription(ctx, customID, "alice")
+	if err != nil {
+		t.Fatalf("GetExternalSubscription custom UA updated: %v", err)
+	}
+	if gotCustomUpdated.UserAgent != "my-custom-client/1.0" {
+		t.Fatalf("updated custom UserAgent = %q, want %q", gotCustomUpdated.UserAgent, "my-custom-client/1.0")
 	}
 
 	cases := []struct {

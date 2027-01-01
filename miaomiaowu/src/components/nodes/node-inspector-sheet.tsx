@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { BRAND_SLUG } from '@/config/brand'
 import {
   AlertCircle,
@@ -7,12 +7,14 @@ import {
   Copy,
   Link2,
   Loader2,
+  Plus,
   QrCode,
   SlidersHorizontal,
+  Trash2,
   Wand2,
   Zap,
 } from 'lucide-react'
-import { tokenizeJson, type JsonTokenType } from '@/lib/json-highlight'
+import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { useGuardedDialogClose } from '@/hooks/use-guarded-dialog-close'
 import { Badge } from '@/components/ui/badge'
@@ -36,9 +38,9 @@ import {
 } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Textarea } from '@/components/ui/textarea'
 import { UnsavedChangesAlertDialog } from '@/components/subscription/unsaved-changes-alert-dialog'
 import { Twemoji } from '@/components/twemoji'
+import { JsonCodeEditor } from './json-code-editor'
 import {
   applyJsonTextDraft,
   applyResourceKindDraft,
@@ -50,11 +52,13 @@ import {
 } from './node-inspector-state'
 import { NodeProtocolBadge } from './node-protocol-badge'
 import {
+  createDefaultSingboxTemplate,
   inferResourceKind,
   parseNodeSingboxConfig,
   reorderSingboxConfig,
   validateSingboxJson,
   type SingboxNodeConfig,
+  type WireGuardPeerConfig,
 } from './singbox-utils'
 import { type ParsedNode, type TcpingResult, type TempNode } from './types'
 
@@ -72,6 +76,30 @@ const SINGBOX_PROTOCOL_TYPES = [
   'tailscale',
   'socks',
   'http',
+]
+
+const VMESS_SECURITIES = [
+  { value: 'auto', label: 'auto' },
+  { value: 'aes-128-gcm', label: 'aes-128-gcm' },
+  { value: 'chacha20-poly1305', label: 'chacha20-poly1305' },
+  { value: 'none', label: 'none' },
+  { value: 'zero', label: 'zero' },
+]
+
+const HY2_OBFS_TYPES = [
+  { value: 'none', label: '无 (none)' },
+  { value: 'salamander', label: 'salamander' },
+]
+
+const TUIC_CONGESTION_CONTROLS = [
+  { value: 'cubic', label: 'cubic' },
+  { value: 'new_reno', label: 'new_reno' },
+  { value: 'bbr', label: 'bbr' },
+]
+
+const TUIC_UDP_RELAY_MODES = [
+  { value: 'native', label: 'native' },
+  { value: 'quic', label: 'quic' },
 ]
 
 const SNELL_OBFS_MODES = [
@@ -100,14 +128,36 @@ const TRANSPORT_TYPES = [
   { value: 'httpupgrade', label: 'HTTPUpgrade (httpupgrade)' },
 ]
 
+const MLKEM_CURVE = 'X25519MLKEM768'
+
+type BackendValidationState =
+  | { status: 'idle' }
+  | { status: 'validating' }
+  | { status: 'valid' }
+  | { status: 'invalid'; error: string }
+
+export interface DetourOption {
+  value: string
+  label: string
+  kind: 'node' | 'relay_group'
+}
+
 interface NodeInspectorSheetProps {
+  mode: 'create' | 'edit'
   node: TempNode | null
   open: boolean
   onOpenChange: (open: boolean) => void
   isSaving: boolean
   tcpingResult?: TcpingResult
+  detourOptions?: DetourOption[]
   onSave: (payload: {
     node: TempNode
+    singboxConfig: string
+    resourceKind: 'outbound' | 'endpoint'
+  }) => void
+  onCreate?: (payload: {
+    nodeName: string
+    protocol: string
     singboxConfig: string
     resourceKind: 'outbound' | 'endpoint'
   }) => void
@@ -117,27 +167,20 @@ interface NodeInspectorSheetProps {
   onOpenTempSub: (dbId: number) => void
 }
 
-function getTokenColorClass(type: JsonTokenType): string {
-  switch (type) {
-    case 'key':
-      return 'text-sky-600 dark:text-sky-400'
-    case 'string':
-      return 'text-emerald-600 dark:text-emerald-400'
-    case 'number':
-      return 'text-amber-600 dark:text-amber-400'
-    case 'boolean':
-      return 'text-purple-600 dark:text-purple-400'
-    case 'null':
-      return 'text-rose-500 dark:text-rose-400'
-    default:
-      return 'text-muted-foreground'
-  }
-}
-
-function getInitialInspectorState(node: TempNode | null): {
+function getInitialInspectorState(
+  mode: 'create' | 'edit',
+  node: TempNode | null
+): {
   jsonText: string
   resourceKind: 'outbound' | 'endpoint'
 } {
+  if (mode === 'create') {
+    const template = createDefaultSingboxTemplate('vless', '新节点')
+    return {
+      resourceKind: 'outbound',
+      jsonText: JSON.stringify(template, null, 2),
+    }
+  }
   if (!node) return { jsonText: '', resourceKind: 'outbound' }
   const parsed = parseNodeSingboxConfig(node)
   if (parsed) {
@@ -153,25 +196,46 @@ function getInitialInspectorState(node: TempNode | null): {
   }
 }
 
+function isAbortError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false
+  const e = err as { name?: string; code?: string }
+  return (
+    e.name === 'CanceledError' ||
+    e.name === 'AbortError' ||
+    e.code === 'ERR_CANCELED'
+  )
+}
+
 export function NodeInspectorSheet({
+  mode,
   node,
   open,
   onOpenChange,
   isSaving,
   tcpingResult,
+  detourOptions = [],
   onSave,
+  onCreate,
   onTcping,
   onCopyUri,
   onShowQrCode,
   onOpenTempSub,
 }: NodeInspectorSheetProps) {
   const [activeTab, setActiveTab] = useState<'form' | 'json'>('form')
-  const initialState = useMemo(() => getInitialInspectorState(node), [node])
+  const initialState = useMemo(
+    () => getInitialInspectorState(mode, node),
+    [mode, node]
+  )
   const [draft, setDraft] = useState<InspectorDraft | null>(null)
   const [rawFieldEdits, setRawFieldEdits] = useState<{
     node: TempNode | null
     values: Record<string, string>
   }>({ node: null, values: {} })
+  const [backendValidationResult, setBackendValidationResult] = useState<{
+    key: string
+    status: 'valid' | 'invalid'
+    error?: string
+  } | null>(null)
 
   const activeDraft = draft && draft.node === node ? draft : null
   const jsonText = activeDraft ? activeDraft.jsonText : initialState.jsonText
@@ -218,6 +282,7 @@ export function NodeInspectorSheet({
       if (!nextOpen) {
         setDraft(null)
         setRawFieldEdits({ node: null, values: {} })
+        setBackendValidationResult(null)
       }
       onOpenChange(nextOpen)
     },
@@ -237,29 +302,126 @@ export function NodeInspectorSheet({
     isPending: isSaving,
   })
 
-  const validation = useMemo(() => validateSingboxJson(jsonText), [jsonText])
-  const config: SingboxNodeConfig = validation.parsed ?? {}
+  const localValidation = useMemo(
+    () => validateSingboxJson(jsonText),
+    [jsonText]
+  )
+  const config: SingboxNodeConfig = localValidation.parsed ?? {}
+
+  const validationKey = `${resourceKind}:${jsonText}`
+
+  const backendValidation: BackendValidationState = useMemo(() => {
+    if (!open) return { status: 'idle' }
+    if (!localValidation.valid) {
+      return {
+        status: 'invalid',
+        error: localValidation.error || 'sing-box JSON 格式错误',
+      }
+    }
+    if (
+      backendValidationResult &&
+      backendValidationResult.key === validationKey
+    ) {
+      if (backendValidationResult.status === 'valid') {
+        return { status: 'valid' }
+      }
+      return {
+        status: 'invalid',
+        error: backendValidationResult.error || 'sing-box 1.14 配置校验失败',
+      }
+    }
+    return { status: 'validating' }
+  }, [
+    open,
+    localValidation.valid,
+    localValidation.error,
+    backendValidationResult,
+    validationKey,
+  ])
+
+  // Debounced live sing-box 1.14 backend validation with AbortController cancellation
+  useEffect(() => {
+    if (!open || !localValidation.valid) return
+
+    const controller = new AbortController()
+    const currentKey = validationKey
+
+    const timer = setTimeout(() => {
+      api
+        .post(
+          '/api/admin/nodes/validate',
+          {
+            singbox_config: jsonText,
+            resource_kind: resourceKind,
+          },
+          { signal: controller.signal }
+        )
+        .then((res) => {
+          const data = res.data as { valid?: boolean; error?: string }
+          if (data.valid) {
+            setBackendValidationResult({ key: currentKey, status: 'valid' })
+          } else {
+            setBackendValidationResult({
+              key: currentKey,
+              status: 'invalid',
+              error: data.error || 'sing-box 1.14 配置校验失败',
+            })
+          }
+        })
+        .catch((err) => {
+          if (isAbortError(err)) return
+          setBackendValidationResult({
+            key: currentKey,
+            status: 'invalid',
+            error: '无法连接后端校验服务，请稍后重试',
+          })
+        })
+    }, 300)
+
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [open, jsonText, resourceKind, localValidation.valid, validationKey])
 
   const updateConfig = (
     updater: (draft: SingboxNodeConfig) => SingboxNodeConfig
   ) => {
-    const base: SingboxNodeConfig = validation.parsed
-      ? structuredClone(validation.parsed)
+    const base: SingboxNodeConfig = localValidation.parsed
+      ? structuredClone(localValidation.parsed)
       : {}
     const next = reorderSingboxConfig(updater(base))
     setJsonText(JSON.stringify(next, null, 2))
   }
 
   const handleFormatJson = () => {
-    if (!validation.valid || !validation.parsed) return
+    if (!localValidation.valid || !localValidation.parsed) return
     setJsonText(
-      JSON.stringify(reorderSingboxConfig(validation.parsed), null, 2)
+      JSON.stringify(reorderSingboxConfig(localValidation.parsed), null, 2)
     )
   }
 
+  const isValidationReady =
+    localValidation.valid && backendValidation.status === 'valid'
+
   const handleSaveClick = () => {
-    if (!node || !validation.valid || !validation.parsed) return
-    const normalized = JSON.stringify(reorderSingboxConfig(validation.parsed))
+    if (!isValidationReady || !localValidation.parsed) return
+    const normalized = JSON.stringify(
+      reorderSingboxConfig(localValidation.parsed)
+    )
+    if (mode === 'create') {
+      if (!onCreate) return
+      const tag = (localValidation.parsed.tag || '').trim()
+      const proto = (localValidation.parsed.type || '').trim().toLowerCase()
+      onCreate({
+        nodeName: tag,
+        protocol: proto,
+        singboxConfig: normalized,
+        resourceKind,
+      })
+      return
+    }
+    if (!node) return
     onSave({
       node,
       singboxConfig: normalized,
@@ -267,17 +429,29 @@ export function NodeInspectorSheet({
     })
   }
 
-  const highlightedTokens = useMemo(() => tokenizeJson(jsonText), [jsonText])
+  if (mode === 'edit' && !node) return null
 
-  if (!node) return null
-
-  const protocol = (config.type || node.parsed?.type || '').toLowerCase()
+  const protocol = (config.type || node?.parsed?.type || 'vless').toLowerCase()
   const isWireguard = protocol === 'wireguard'
   const isTailscale = protocol === 'tailscale'
   const isSnell = protocol === 'snell'
-  const firstPeer = Array.isArray(config.peers) ? config.peers[0] : undefined
+  const isHysteria2 = protocol === 'hysteria2'
+  const isHysteria = protocol === 'hysteria'
+  const isTuic = protocol === 'tuic'
+  const isAnytls = protocol === 'anytls'
+  const isVmess = protocol === 'vmess'
+  const isSocksOrHttp = protocol === 'socks' || protocol === 'http'
+
+  const peers: WireGuardPeerConfig[] = Array.isArray(config.peers)
+    ? config.peers
+    : []
   const tlsEnabled = Boolean(config.tls?.enabled)
   const realityEnabled = Boolean(config.tls?.reality?.enabled)
+  const mlkemEnabled = Array.isArray(config.tls?.curve_preferences)
+    ? config.tls.curve_preferences.some(
+        (c) => c.toLowerCase() === MLKEM_CURVE.toLowerCase()
+      )
+    : false
   const utlsFingerprint = config.tls?.utls?.enabled
     ? config.tls?.utls?.fingerprint || 'chrome'
     : 'none'
@@ -285,12 +459,147 @@ export function NodeInspectorSheet({
   const supportsTransport = ['vless', 'vmess', 'trojan'].includes(protocol)
   const snellObfsMode = config.obfs_mode || 'none'
 
+  const hy2ObfsObj =
+    config.obfs && typeof config.obfs === 'object' ? config.obfs : undefined
+  const hy2ObfsType = hy2ObfsObj?.type || 'none'
+
+  // Detour selector options (excluding self tag)
+  const currentTag = (config.tag || node?.name || '').trim()
+  const filteredDetourOptions = detourOptions.filter(
+    (opt) => opt.value !== currentTag
+  )
+  const currentDetour =
+    typeof config.detour === 'string' ? config.detour.trim() : ''
+  const hasCustomDetour =
+    Boolean(currentDetour) &&
+    !filteredDetourOptions.some((opt) => opt.value === currentDetour)
+
+  // Transport headers entries
+  const transportHeadersObj =
+    config.transport?.headers && typeof config.transport.headers === 'object'
+      ? config.transport.headers
+      : {}
+  const transportHeaderEntries = Object.entries(transportHeadersObj)
+
+  const transportHostValue = Array.isArray(config.transport?.host)
+    ? config.transport.host.join(', ')
+    : typeof config.transport?.host === 'string'
+      ? config.transport.host
+      : ''
+
+  const badgeNode: TempNode = node ?? {
+    id: 'create-draft',
+    rawUrl: '',
+    name: config.tag || '新节点',
+    parsed: {
+      name: config.tag || '新节点',
+      type: protocol,
+      server: '',
+      port: 0,
+    },
+    singbox: null,
+    enabled: true,
+  }
+
+  const updatePeer = (
+    index: number,
+    updater: (peer: WireGuardPeerConfig) => WireGuardPeerConfig
+  ) => {
+    updateConfig((draft) => {
+      const nextPeers = Array.isArray(draft.peers) ? [...draft.peers] : []
+      nextPeers[index] = updater({ ...(nextPeers[index] ?? {}) })
+      return { ...draft, peers: nextPeers }
+    })
+  }
+
+  const handleAddPeer = () => {
+    updateConfig((draft) => {
+      const nextPeers = Array.isArray(draft.peers) ? [...draft.peers] : []
+      nextPeers.push({
+        address: '',
+        port: 51820,
+        public_key: '',
+        allowed_ips: ['0.0.0.0/0', '::/0'],
+      })
+      return { ...draft, peers: nextPeers }
+    })
+  }
+
+  const handleRemovePeer = (index: number) => {
+    setRawFieldEdits({ node, values: {} })
+    updateConfig((draft) => {
+      const nextPeers = Array.isArray(draft.peers) ? [...draft.peers] : []
+      nextPeers.splice(index, 1)
+      return { ...draft, peers: nextPeers }
+    })
+  }
+
+  const updateHeaderEntry = (
+    oldKey: string,
+    newKey: string,
+    newValue: string
+  ) => {
+    updateConfig((draft) => {
+      const nextTransport = {
+        ...(draft.transport ?? { type: transportType }),
+      }
+      const nextHeaders: Record<string, string> = {}
+      for (const [k, v] of Object.entries(nextTransport.headers ?? {})) {
+        if (k === oldKey) {
+          nextHeaders[newKey] = newValue
+        } else {
+          nextHeaders[k] = v
+        }
+      }
+      if (Object.keys(nextHeaders).length > 0) {
+        nextTransport.headers = nextHeaders
+      } else {
+        delete nextTransport.headers
+      }
+      return { ...draft, transport: nextTransport }
+    })
+  }
+
+  const handleAddHeader = () => {
+    updateConfig((draft) => {
+      const nextTransport = {
+        ...(draft.transport ?? { type: transportType }),
+      }
+      const existing = { ...(nextTransport.headers ?? {}) }
+      let idx = 1
+      let candidate = 'X-Header'
+      while (candidate in existing) {
+        idx += 1
+        candidate = `X-Header-${idx}`
+      }
+      existing[candidate] = ''
+      nextTransport.headers = existing
+      return { ...draft, transport: nextTransport }
+    })
+  }
+
+  const handleRemoveHeader = (keyToRemove: string) => {
+    updateConfig((draft) => {
+      const nextTransport = {
+        ...(draft.transport ?? { type: transportType }),
+      }
+      const existing = { ...(nextTransport.headers ?? {}) }
+      delete existing[keyToRemove]
+      if (Object.keys(existing).length > 0) {
+        nextTransport.headers = existing
+      } else {
+        delete nextTransport.headers
+      }
+      return { ...draft, transport: nextTransport }
+    })
+  }
+
   return (
     <>
       <Sheet open={open} onOpenChange={handleOpenChange}>
         <SheetContent
           side='right'
-          className='flex w-full flex-col gap-0 p-0 sm:max-w-[480px]'
+          className='flex w-full flex-col gap-0 p-0 sm:max-w-[640px]'
         >
           {/* Header */}
           <SheetHeader className='border-border border-b px-5 py-4 pr-12 text-left'>
@@ -298,12 +607,28 @@ export function NodeInspectorSheet({
               <div className='min-w-0 space-y-1'>
                 <SheetTitle className='flex items-center gap-2 text-base'>
                   <span className='truncate'>
-                    <Twemoji>{node.name || '未命名节点'}</Twemoji>
+                    {mode === 'create' ? (
+                      config.tag ? (
+                        <Twemoji>{config.tag}</Twemoji>
+                      ) : (
+                        '新建 sing-box 节点'
+                      )
+                    ) : (
+                      <Twemoji>{node?.name || '未命名节点'}</Twemoji>
+                    )}
                   </span>
                 </SheetTitle>
                 <div className='flex flex-wrap items-center gap-1.5'>
+                  {mode === 'create' && (
+                    <Badge
+                      variant='secondary'
+                      className='text-[10px] font-medium'
+                    >
+                      新建模式
+                    </Badge>
+                  )}
                   <NodeProtocolBadge
-                    node={node}
+                    node={badgeNode}
                     protocolOverride={protocol || undefined}
                   />
                   <Badge
@@ -312,81 +637,86 @@ export function NodeInspectorSheet({
                   >
                     {resourceKind}
                   </Badge>
-                  {tcpingResult?.loading ? (
-                    <Badge variant='secondary' className='gap-1 text-[10px]'>
-                      <Loader2 className='size-3 animate-spin' />
-                      测速中
-                    </Badge>
-                  ) : tcpingResult?.success && tcpingResult.latency ? (
-                    <Badge
-                      variant='secondary'
-                      className='font-mono text-[10px] tabular-nums'
-                    >
-                      {tcpingResult.latency} ms
-                    </Badge>
-                  ) : null}
+                  {mode === 'edit' &&
+                    (tcpingResult?.loading ? (
+                      <Badge variant='secondary' className='gap-1 text-[10px]'>
+                        <Loader2 className='size-3 animate-spin' />
+                        测速中
+                      </Badge>
+                    ) : tcpingResult?.success && tcpingResult.latency ? (
+                      <Badge
+                        variant='secondary'
+                        className='font-mono text-[10px] tabular-nums'
+                      >
+                        {tcpingResult.latency} ms
+                      </Badge>
+                    ) : null)}
                 </div>
               </div>
 
-              {/* Quick Icon Actions with full aria-label & title */}
-              <div className='flex shrink-0 items-center gap-1'>
-                <Button
-                  type='button'
-                  variant='ghost'
-                  size='icon'
-                  className='h-8 w-8'
-                  aria-label='测试节点 TCPing 延迟'
-                  title='测试节点 TCPing 延迟'
-                  disabled={tcpingResult?.loading}
-                  onClick={() => onTcping(node)}
-                >
-                  {tcpingResult?.loading ? (
-                    <Loader2 className='size-4 animate-spin' />
-                  ) : (
-                    <Zap className='size-4' />
+              {/* Quick Icon Actions (edit mode only) */}
+              {mode === 'edit' && node && (
+                <div className='flex shrink-0 items-center gap-1'>
+                  <Button
+                    type='button'
+                    variant='ghost'
+                    size='icon'
+                    className='h-8 w-8'
+                    aria-label='测试节点 TCPing 延迟'
+                    title='测试节点 TCPing 延迟'
+                    disabled={tcpingResult?.loading}
+                    onClick={() => onTcping(node)}
+                  >
+                    {tcpingResult?.loading ? (
+                      <Loader2 className='size-4 animate-spin' />
+                    ) : (
+                      <Zap className='size-4' />
+                    )}
+                  </Button>
+                  {node.isSaved && node.dbNode && (
+                    <>
+                      <Button
+                        type='button'
+                        variant='ghost'
+                        size='icon'
+                        className='h-8 w-8'
+                        aria-label='复制节点 URI'
+                        title='复制节点 URI'
+                        onClick={() => node.dbNode && onCopyUri(node.dbNode)}
+                      >
+                        <Copy className='size-4' />
+                      </Button>
+                      <Button
+                        type='button'
+                        variant='ghost'
+                        size='icon'
+                        className='h-8 w-8'
+                        aria-label='显示节点二维码'
+                        title='显示节点二维码'
+                        onClick={() => node.dbNode && onShowQrCode(node.dbNode)}
+                      >
+                        <QrCode className='size-4' />
+                      </Button>
+                      <Button
+                        type='button'
+                        variant='ghost'
+                        size='icon'
+                        className='h-8 w-8'
+                        aria-label='生成临时订阅'
+                        title='生成临时订阅'
+                        onClick={() => node.dbId && onOpenTempSub(node.dbId)}
+                      >
+                        <Link2 className='size-4' />
+                      </Button>
+                    </>
                   )}
-                </Button>
-                {node.isSaved && node.dbNode && (
-                  <>
-                    <Button
-                      type='button'
-                      variant='ghost'
-                      size='icon'
-                      className='h-8 w-8'
-                      aria-label='复制节点 URI'
-                      title='复制节点 URI'
-                      onClick={() => node.dbNode && onCopyUri(node.dbNode)}
-                    >
-                      <Copy className='size-4' />
-                    </Button>
-                    <Button
-                      type='button'
-                      variant='ghost'
-                      size='icon'
-                      className='h-8 w-8'
-                      aria-label='显示节点二维码'
-                      title='显示节点二维码'
-                      onClick={() => node.dbNode && onShowQrCode(node.dbNode)}
-                    >
-                      <QrCode className='size-4' />
-                    </Button>
-                    <Button
-                      type='button'
-                      variant='ghost'
-                      size='icon'
-                      className='h-8 w-8'
-                      aria-label='生成临时订阅'
-                      title='生成临时订阅'
-                      onClick={() => node.dbId && onOpenTempSub(node.dbId)}
-                    >
-                      <Link2 className='size-4' />
-                    </Button>
-                  </>
-                )}
-              </div>
+                </div>
+              )}
             </div>
             <SheetDescription className='sr-only'>
-              编辑 sing-box 1.14 节点配置
+              {mode === 'create'
+                ? '新建 sing-box 1.14 节点配置'
+                : '编辑 sing-box 1.14 节点配置'}
             </SheetDescription>
           </SheetHeader>
 
@@ -412,12 +742,49 @@ export function NodeInspectorSheet({
               </TabsList>
             </div>
 
+            {/* Live sing-box 1.14 Validation Diagnostic Bar (shared across Form & JSON tabs) */}
+            <div
+              role='status'
+              aria-live='polite'
+              className={cn(
+                'border-border flex items-center gap-2 border-b px-5 py-2 text-xs',
+                backendValidation.status === 'valid' &&
+                  'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+                backendValidation.status === 'invalid' &&
+                  'bg-destructive/10 text-destructive',
+                (backendValidation.status === 'validating' ||
+                  backendValidation.status === 'idle') &&
+                  'bg-muted/40 text-muted-foreground'
+              )}
+            >
+              {backendValidation.status === 'validating' ? (
+                <>
+                  <Loader2 className='size-3.5 shrink-0 animate-spin' />
+                  <span>正在校验 sing-box 1.14 Schema...</span>
+                </>
+              ) : backendValidation.status === 'valid' ? (
+                <>
+                  <CheckCircle2 className='size-3.5 shrink-0' />
+                  <span className='font-medium'>sing-box 1.14 校验通过</span>
+                </>
+              ) : backendValidation.status === 'invalid' ? (
+                <>
+                  <AlertCircle className='size-3.5 shrink-0' />
+                  <span className='min-w-0 flex-1 break-words'>
+                    {backendValidation.error}
+                  </span>
+                </>
+              ) : (
+                <span>等待校验...</span>
+              )}
+            </div>
+
             {/* Structured sing-box 1.14 Form Tab */}
             <TabsContent
               value='form'
               className='m-0 flex-1 space-y-4 overflow-y-auto px-5 py-4'
             >
-              {!validation.valid && (
+              {!localValidation.valid && (
                 <div className='bg-destructive/10 text-destructive border-destructive/30 flex items-start gap-2 rounded-lg border p-3 text-xs'>
                   <AlertCircle className='mt-0.5 size-4 shrink-0' />
                   <span>
@@ -449,7 +816,19 @@ export function NodeInspectorSheet({
                   <Select
                     value={protocol || 'vless'}
                     onValueChange={(value) => {
-                      updateConfig((draft) => ({ ...draft, type: value }))
+                      if (mode === 'create') {
+                        const nextTemplate = createDefaultSingboxTemplate(
+                          value,
+                          config.tag || '新节点'
+                        )
+                        if (currentDetour) {
+                          nextTemplate.detour = currentDetour
+                        }
+                        setRawFieldEdits({ node: null, values: {} })
+                        setJsonText(JSON.stringify(nextTemplate, null, 2))
+                      } else {
+                        updateConfig((draft) => ({ ...draft, type: value }))
+                      }
                       if (value === 'wireguard' || value === 'tailscale') {
                         setResourceKind('endpoint')
                       } else {
@@ -508,6 +887,53 @@ export function NodeInspectorSheet({
                 </div>
               </div>
 
+              {/* Detour (chain proxy) selector */}
+              <div className='space-y-1.5'>
+                <Label htmlFor='sb-detour' className='text-xs'>
+                  前置代理 (detour)
+                </Label>
+                <Select
+                  value={currentDetour || '__none__'}
+                  onValueChange={(value) =>
+                    updateConfig((draft) => {
+                      const next = { ...draft }
+                      if (value === '__none__') {
+                        delete next.detour
+                      } else {
+                        next.detour = value
+                      }
+                      return next
+                    })
+                  }
+                >
+                  <SelectTrigger id='sb-detour' className='text-xs'>
+                    <SelectValue placeholder='无 (直连)' />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value='__none__' className='text-xs'>
+                      无 (直连)
+                    </SelectItem>
+                    {hasCustomDetour && (
+                      <SelectItem
+                        value={currentDetour}
+                        className='font-mono text-xs'
+                      >
+                        {currentDetour} (自定义)
+                      </SelectItem>
+                    )}
+                    {filteredDetourOptions.map((opt) => (
+                      <SelectItem
+                        key={`${opt.kind}-${opt.value}`}
+                        value={opt.value}
+                        className='text-xs'
+                      >
+                        {opt.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
               {isWireguard ? (
                 <div className='bg-muted/30 border-border space-y-3 rounded-xl border p-3.5'>
                   <div className='text-xs font-semibold'>
@@ -544,50 +970,6 @@ export function NodeInspectorSheet({
                       onBlur={() => clearRawFieldEdit('wg-address')}
                     />
                   </div>
-                  <div className='grid grid-cols-3 gap-3'>
-                    <div className='col-span-2 space-y-1.5'>
-                      <Label htmlFor='wg-peer-addr' className='text-xs'>
-                        对端服务器 (peer.address)
-                      </Label>
-                      <Input
-                        id='wg-peer-addr'
-                        className='font-mono text-xs'
-                        value={firstPeer?.address ?? config.server ?? ''}
-                        onChange={(e) =>
-                          updateConfig((draft) => {
-                            const peers = Array.isArray(draft.peers)
-                              ? [...draft.peers]
-                              : [{}]
-                            peers[0] = { ...peers[0], address: e.target.value }
-                            return { ...draft, peers }
-                          })
-                        }
-                      />
-                    </div>
-                    <div className='space-y-1.5'>
-                      <Label htmlFor='wg-peer-port' className='text-xs'>
-                        端口
-                      </Label>
-                      <Input
-                        id='wg-peer-port'
-                        type='number'
-                        className='font-mono text-xs tabular-nums'
-                        value={firstPeer?.port ?? config.server_port ?? ''}
-                        onChange={(e) =>
-                          updateConfig((draft) => {
-                            const peers = Array.isArray(draft.peers)
-                              ? [...draft.peers]
-                              : [{}]
-                            peers[0] = {
-                              ...peers[0],
-                              port: Number(e.target.value) || 0,
-                            }
-                            return { ...draft, peers }
-                          })
-                        }
-                      />
-                    </div>
-                  </div>
                   <div className='space-y-1.5'>
                     <Label htmlFor='wg-private-key' className='text-xs'>
                       私钥 (private_key)
@@ -604,122 +986,288 @@ export function NodeInspectorSheet({
                       }
                     />
                   </div>
-                  <div className='space-y-1.5'>
-                    <Label htmlFor='wg-peer-pubkey' className='text-xs'>
-                      对端公钥 (peer.public_key)
-                    </Label>
-                    <Input
-                      id='wg-peer-pubkey'
-                      className='font-mono text-xs'
-                      value={firstPeer?.public_key ?? ''}
-                      onChange={(e) =>
-                        updateConfig((draft) => {
-                          const peers = Array.isArray(draft.peers)
-                            ? [...draft.peers]
-                            : [{}]
-                          peers[0] = { ...peers[0], public_key: e.target.value }
-                          return { ...draft, peers }
-                        })
-                      }
-                    />
-                  </div>
-                  <div className='space-y-1.5'>
-                    <Label htmlFor='wg-peer-allowed-ips' className='text-xs'>
-                      允许网段 (peer.allowed_ips)
-                    </Label>
-                    <Input
-                      id='wg-peer-allowed-ips'
-                      className='font-mono text-xs'
-                      placeholder='0.0.0.0/0, ::/0'
-                      value={
-                        activeRawEdits['wg-peer-allowed-ips'] ??
-                        (Array.isArray(firstPeer?.allowed_ips)
-                          ? firstPeer.allowed_ips.join(', ')
-                          : '')
-                      }
-                      onChange={(e) => {
-                        const raw = e.target.value
-                        setRawFieldEdit('wg-peer-allowed-ips', raw)
-                        const items = parseCommaSeparatedList(raw)
-                        updateConfig((draft) => {
-                          const peers = Array.isArray(draft.peers)
-                            ? [...draft.peers]
-                            : [{}]
-                          const nextPeer = { ...peers[0] }
-                          if (items.length > 0) {
-                            nextPeer.allowed_ips = items
-                          } else {
-                            delete nextPeer.allowed_ips
-                          }
-                          peers[0] = nextPeer
-                          return { ...draft, peers }
-                        })
-                      }}
-                      onBlur={() => clearRawFieldEdit('wg-peer-allowed-ips')}
-                    />
-                  </div>
-                  <div className='grid grid-cols-2 gap-3'>
+                  <div className='grid grid-cols-3 gap-3'>
                     <div className='space-y-1.5'>
-                      <Label htmlFor='wg-peer-psk' className='text-xs'>
-                        预共享密钥 (peer.pre_shared_key)
+                      <Label htmlFor='wg-mtu' className='text-xs'>
+                        MTU (mtu)
                       </Label>
                       <Input
-                        id='wg-peer-psk'
-                        className='font-mono text-xs'
-                        placeholder='可选'
-                        value={firstPeer?.pre_shared_key ?? ''}
+                        id='wg-mtu'
+                        type='number'
+                        className='font-mono text-xs tabular-nums'
+                        placeholder='1408'
+                        value={config.mtu ?? ''}
                         onChange={(e) =>
                           updateConfig((draft) => {
-                            const peers = Array.isArray(draft.peers)
-                              ? [...draft.peers]
-                              : [{}]
-                            const nextPeer = { ...peers[0] }
-                            if (e.target.value.trim()) {
-                              nextPeer.pre_shared_key = e.target.value.trim()
+                            const next = { ...draft }
+                            const num = Number(e.target.value)
+                            if (e.target.value.trim() && num > 0) {
+                              next.mtu = num
                             } else {
-                              delete nextPeer.pre_shared_key
+                              delete next.mtu
                             }
-                            peers[0] = nextPeer
-                            return { ...draft, peers }
+                            return next
                           })
                         }
                       />
                     </div>
                     <div className='space-y-1.5'>
-                      <Label htmlFor='wg-peer-reserved' className='text-xs'>
-                        保留字节 (peer.reserved)
+                      <Label htmlFor='wg-listen-port' className='text-xs'>
+                        监听端口 (listen_port)
                       </Label>
                       <Input
-                        id='wg-peer-reserved'
-                        className='font-mono text-xs'
-                        placeholder='0, 0, 0'
-                        value={
-                          activeRawEdits['wg-peer-reserved'] ??
-                          (Array.isArray(firstPeer?.reserved)
-                            ? firstPeer.reserved.join(', ')
-                            : '')
-                        }
-                        onChange={(e) => {
-                          const raw = e.target.value
-                          setRawFieldEdit('wg-peer-reserved', raw)
-                          const bytes = parseWireGuardReserved(raw)
+                        id='wg-listen-port'
+                        type='number'
+                        className='font-mono text-xs tabular-nums'
+                        placeholder='可选'
+                        value={config.listen_port ?? ''}
+                        onChange={(e) =>
                           updateConfig((draft) => {
-                            const peers = Array.isArray(draft.peers)
-                              ? [...draft.peers]
-                              : [{}]
-                            const nextPeer = { ...peers[0] }
-                            if (bytes.length > 0) {
-                              nextPeer.reserved = bytes
+                            const next = { ...draft }
+                            const num = Number(e.target.value)
+                            if (e.target.value.trim() && num > 0) {
+                              next.listen_port = num
                             } else {
-                              delete nextPeer.reserved
+                              delete next.listen_port
                             }
-                            peers[0] = nextPeer
-                            return { ...draft, peers }
+                            return next
                           })
-                        }}
-                        onBlur={() => clearRawFieldEdit('wg-peer-reserved')}
+                        }
                       />
                     </div>
+                    <div className='flex items-end justify-between rounded-lg border px-3 py-2'>
+                      <Label
+                        htmlFor='wg-system'
+                        className='cursor-pointer text-xs'
+                      >
+                        系统接口 (system)
+                      </Label>
+                      <Switch
+                        id='wg-system'
+                        checked={Boolean(config.system)}
+                        onCheckedChange={(checked) =>
+                          updateConfig((draft) => {
+                            const next = { ...draft }
+                            if (checked) {
+                              next.system = true
+                            } else {
+                              delete next.system
+                            }
+                            return next
+                          })
+                        }
+                      />
+                    </div>
+                  </div>
+
+                  {/* Multi-Peer Cards */}
+                  <div className='border-border/60 space-y-2.5 border-t pt-3'>
+                    <div className='flex items-center justify-between'>
+                      <span className='text-xs font-semibold'>
+                        对端节点列表 (peers: {peers.length})
+                      </span>
+                      <Button
+                        type='button'
+                        variant='outline'
+                        size='sm'
+                        className='h-7 gap-1 px-2 text-xs'
+                        onClick={handleAddPeer}
+                      >
+                        <Plus className='size-3.5' />
+                        <span>添加对端</span>
+                      </Button>
+                    </div>
+
+                    {peers.length === 0 ? (
+                      <div className='text-muted-foreground rounded-lg border border-dashed p-3 text-center text-xs'>
+                        暂无对端节点，点击「添加对端」添加 WireGuard Peer。
+                      </div>
+                    ) : (
+                      peers.map((peer, idx) => {
+                        const allowedKey = `wg-peer-${idx}-allowed`
+                        const reservedKey = `wg-peer-${idx}-reserved`
+                        return (
+                          <div
+                            key={idx}
+                            className='bg-background/60 border-border space-y-2.5 rounded-lg border p-3'
+                          >
+                            <div className='flex items-center justify-between'>
+                              <span className='font-mono text-xs font-medium'>
+                                Peer #{idx + 1}
+                              </span>
+                              <Button
+                                type='button'
+                                variant='ghost'
+                                size='sm'
+                                className='text-destructive hover:text-destructive h-6 gap-1 px-2 text-xs'
+                                aria-label={`删除 Peer ${idx + 1}`}
+                                onClick={() => handleRemovePeer(idx)}
+                              >
+                                <Trash2 className='size-3' />
+                                <span>删除</span>
+                              </Button>
+                            </div>
+
+                            <div className='grid grid-cols-3 gap-2.5'>
+                              <div className='col-span-2 space-y-1'>
+                                <Label
+                                  htmlFor={`wg-peer-${idx}-addr`}
+                                  className='text-xs'
+                                >
+                                  对端地址 (address)
+                                </Label>
+                                <Input
+                                  id={`wg-peer-${idx}-addr`}
+                                  className='font-mono text-xs'
+                                  value={peer.address ?? ''}
+                                  onChange={(e) =>
+                                    updatePeer(idx, (p) => ({
+                                      ...p,
+                                      address: e.target.value,
+                                    }))
+                                  }
+                                />
+                              </div>
+                              <div className='space-y-1'>
+                                <Label
+                                  htmlFor={`wg-peer-${idx}-port`}
+                                  className='text-xs'
+                                >
+                                  端口 (port)
+                                </Label>
+                                <Input
+                                  id={`wg-peer-${idx}-port`}
+                                  type='number'
+                                  className='font-mono text-xs tabular-nums'
+                                  value={peer.port ?? ''}
+                                  onChange={(e) =>
+                                    updatePeer(idx, (p) => ({
+                                      ...p,
+                                      port: Number(e.target.value) || 0,
+                                    }))
+                                  }
+                                />
+                              </div>
+                            </div>
+
+                            <div className='space-y-1'>
+                              <Label
+                                htmlFor={`wg-peer-${idx}-pubkey`}
+                                className='text-xs'
+                              >
+                                对端公钥 (public_key)
+                              </Label>
+                              <Input
+                                id={`wg-peer-${idx}-pubkey`}
+                                className='font-mono text-xs'
+                                value={peer.public_key ?? ''}
+                                onChange={(e) =>
+                                  updatePeer(idx, (p) => ({
+                                    ...p,
+                                    public_key: e.target.value,
+                                  }))
+                                }
+                              />
+                            </div>
+
+                            <div className='space-y-1'>
+                              <Label htmlFor={allowedKey} className='text-xs'>
+                                允许网段 (allowed_ips)
+                              </Label>
+                              <Input
+                                id={allowedKey}
+                                className='font-mono text-xs'
+                                placeholder='0.0.0.0/0, ::/0'
+                                value={
+                                  activeRawEdits[allowedKey] ??
+                                  (Array.isArray(peer.allowed_ips)
+                                    ? peer.allowed_ips.join(', ')
+                                    : '')
+                                }
+                                onChange={(e) => {
+                                  const raw = e.target.value
+                                  setRawFieldEdit(allowedKey, raw)
+                                  const items = parseCommaSeparatedList(raw)
+                                  updatePeer(idx, (p) => {
+                                    const nextPeer = { ...p }
+                                    if (items.length > 0) {
+                                      nextPeer.allowed_ips = items
+                                    } else {
+                                      delete nextPeer.allowed_ips
+                                    }
+                                    return nextPeer
+                                  })
+                                }}
+                                onBlur={() => clearRawFieldEdit(allowedKey)}
+                              />
+                            </div>
+
+                            <div className='grid grid-cols-2 gap-2.5'>
+                              <div className='space-y-1'>
+                                <Label
+                                  htmlFor={`wg-peer-${idx}-psk`}
+                                  className='text-xs'
+                                >
+                                  预共享密钥 (pre_shared_key)
+                                </Label>
+                                <Input
+                                  id={`wg-peer-${idx}-psk`}
+                                  className='font-mono text-xs'
+                                  placeholder='可选'
+                                  value={peer.pre_shared_key ?? ''}
+                                  onChange={(e) =>
+                                    updatePeer(idx, (p) => {
+                                      const nextPeer = { ...p }
+                                      if (e.target.value.trim()) {
+                                        nextPeer.pre_shared_key =
+                                          e.target.value.trim()
+                                      } else {
+                                        delete nextPeer.pre_shared_key
+                                      }
+                                      return nextPeer
+                                    })
+                                  }
+                                />
+                              </div>
+                              <div className='space-y-1'>
+                                <Label
+                                  htmlFor={reservedKey}
+                                  className='text-xs'
+                                >
+                                  保留字节 (reserved)
+                                </Label>
+                                <Input
+                                  id={reservedKey}
+                                  className='font-mono text-xs'
+                                  placeholder='0, 0, 0'
+                                  value={
+                                    activeRawEdits[reservedKey] ??
+                                    (Array.isArray(peer.reserved)
+                                      ? peer.reserved.join(', ')
+                                      : '')
+                                  }
+                                  onChange={(e) => {
+                                    const raw = e.target.value
+                                    setRawFieldEdit(reservedKey, raw)
+                                    const bytes = parseWireGuardReserved(raw)
+                                    updatePeer(idx, (p) => {
+                                      const nextPeer = { ...p }
+                                      if (bytes.length > 0) {
+                                        nextPeer.reserved = bytes
+                                      } else {
+                                        delete nextPeer.reserved
+                                      }
+                                      return nextPeer
+                                    })
+                                  }}
+                                  onBlur={() => clearRawFieldEdit(reservedKey)}
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        )
+                      })
+                    )}
                   </div>
                 </div>
               ) : isTailscale ? (
@@ -930,6 +1478,7 @@ export function NodeInspectorSheet({
                 </div>
               )}
 
+              {/* Snell fields */}
               {isSnell && (
                 <div className='bg-muted/30 border-border space-y-3 rounded-xl border p-3.5'>
                   <div className='text-xs font-semibold'>Snell 出站参数</div>
@@ -1066,9 +1615,7 @@ export function NodeInspectorSheet({
               )}
 
               {/* Protocol-specific credentials */}
-              {(protocol === 'vless' ||
-                protocol === 'vmess' ||
-                protocol === 'tuic') && (
+              {(protocol === 'vless' || isVmess || isTuic) && (
                 <div className='space-y-1.5'>
                   <Label htmlFor='sb-uuid' className='text-xs'>
                     UUID
@@ -1084,6 +1631,59 @@ export function NodeInspectorSheet({
                       }))
                     }
                   />
+                </div>
+              )}
+
+              {isVmess && (
+                <div className='grid grid-cols-2 gap-3'>
+                  <div className='space-y-1.5'>
+                    <Label htmlFor='vmess-security' className='text-xs'>
+                      加密方式 (security)
+                    </Label>
+                    <Select
+                      value={config.security || 'auto'}
+                      onValueChange={(value) =>
+                        updateConfig((draft) => ({ ...draft, security: value }))
+                      }
+                    >
+                      <SelectTrigger
+                        id='vmess-security'
+                        className='font-mono text-xs'
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {VMESS_SECURITIES.map((s) => (
+                          <SelectItem
+                            key={s.value}
+                            value={s.value}
+                            className='font-mono text-xs'
+                          >
+                            {s.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className='space-y-1.5'>
+                    <Label htmlFor='vmess-alter-id' className='text-xs'>
+                      Alter ID (alter_id)
+                    </Label>
+                    <Input
+                      id='vmess-alter-id'
+                      type='number'
+                      min={0}
+                      className='font-mono text-xs tabular-nums'
+                      placeholder='0'
+                      value={config.alter_id ?? 0}
+                      onChange={(e) =>
+                        updateConfig((draft) => ({
+                          ...draft,
+                          alter_id: Math.max(0, Number(e.target.value) || 0),
+                        }))
+                      }
+                    />
+                  </div>
                 </div>
               )}
 
@@ -1132,13 +1732,37 @@ export function NodeInspectorSheet({
                 </div>
               )}
 
+              {isSocksOrHttp && (
+                <div className='space-y-1.5'>
+                  <Label htmlFor='sb-username' className='text-xs'>
+                    用户名 (username)
+                  </Label>
+                  <Input
+                    id='sb-username'
+                    className='font-mono text-xs'
+                    placeholder='可选'
+                    value={config.username ?? ''}
+                    onChange={(e) =>
+                      updateConfig((draft) => {
+                        const next = { ...draft }
+                        if (e.target.value) {
+                          next.username = e.target.value
+                        } else {
+                          delete next.username
+                        }
+                        return next
+                      })
+                    }
+                  />
+                </div>
+              )}
+
               {(protocol === 'trojan' ||
-                protocol === 'hysteria2' ||
-                protocol === 'tuic' ||
-                protocol === 'anytls' ||
+                isHysteria2 ||
+                isTuic ||
+                isAnytls ||
                 protocol === 'shadowsocks' ||
-                protocol === 'socks' ||
-                protocol === 'http') && (
+                isSocksOrHttp) && (
                 <div className='space-y-1.5'>
                   <Label htmlFor='sb-password' className='text-xs'>
                     密码 (password)
@@ -1148,12 +1772,484 @@ export function NodeInspectorSheet({
                     className='font-mono text-xs'
                     value={config.password ?? ''}
                     onChange={(e) =>
-                      updateConfig((draft) => ({
-                        ...draft,
-                        password: e.target.value,
-                      }))
+                      updateConfig((draft) => {
+                        const next = { ...draft }
+                        if (e.target.value || !isSocksOrHttp) {
+                          next.password = e.target.value
+                        } else {
+                          delete next.password
+                        }
+                        return next
+                      })
                     }
                   />
+                </div>
+              )}
+
+              {/* Hysteria2 extra fields */}
+              {isHysteria2 && (
+                <div className='bg-muted/30 border-border space-y-3 rounded-xl border p-3.5'>
+                  <div className='text-xs font-semibold'>
+                    Hysteria2 带宽与混淆参数
+                  </div>
+                  <div className='grid grid-cols-2 gap-3'>
+                    <div className='space-y-1.5'>
+                      <Label htmlFor='hy2-up-mbps' className='text-xs'>
+                        上行带宽 Mbps (up_mbps)
+                      </Label>
+                      <Input
+                        id='hy2-up-mbps'
+                        type='number'
+                        min={0}
+                        className='font-mono text-xs tabular-nums'
+                        placeholder='可选'
+                        value={config.up_mbps ?? ''}
+                        onChange={(e) =>
+                          updateConfig((draft) => {
+                            const next = { ...draft }
+                            const num = Number(e.target.value)
+                            if (e.target.value.trim() && num > 0) {
+                              next.up_mbps = num
+                            } else {
+                              delete next.up_mbps
+                            }
+                            return next
+                          })
+                        }
+                      />
+                    </div>
+                    <div className='space-y-1.5'>
+                      <Label htmlFor='hy2-down-mbps' className='text-xs'>
+                        下行带宽 Mbps (down_mbps)
+                      </Label>
+                      <Input
+                        id='hy2-down-mbps'
+                        type='number'
+                        min={0}
+                        className='font-mono text-xs tabular-nums'
+                        placeholder='可选'
+                        value={config.down_mbps ?? ''}
+                        onChange={(e) =>
+                          updateConfig((draft) => {
+                            const next = { ...draft }
+                            const num = Number(e.target.value)
+                            if (e.target.value.trim() && num > 0) {
+                              next.down_mbps = num
+                            } else {
+                              delete next.down_mbps
+                            }
+                            return next
+                          })
+                        }
+                      />
+                    </div>
+                  </div>
+                  <div className='grid grid-cols-2 gap-3'>
+                    <div className='space-y-1.5'>
+                      <Label htmlFor='hy2-obfs-type' className='text-xs'>
+                        混淆类型 (obfs.type)
+                      </Label>
+                      <Select
+                        value={hy2ObfsType}
+                        onValueChange={(value) =>
+                          updateConfig((draft) => {
+                            const next = { ...draft }
+                            if (value === 'none') {
+                              delete next.obfs
+                            } else {
+                              const prevObfs =
+                                draft.obfs && typeof draft.obfs === 'object'
+                                  ? draft.obfs
+                                  : {}
+                              next.obfs = { ...prevObfs, type: value }
+                            }
+                            return next
+                          })
+                        }
+                      >
+                        <SelectTrigger
+                          id='hy2-obfs-type'
+                          className='font-mono text-xs'
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {HY2_OBFS_TYPES.map((t) => (
+                            <SelectItem
+                              key={t.value}
+                              value={t.value}
+                              className='font-mono text-xs'
+                            >
+                              {t.label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    {hy2ObfsType !== 'none' && (
+                      <div className='space-y-1.5'>
+                        <Label htmlFor='hy2-obfs-password' className='text-xs'>
+                          混淆密码 (obfs.password)
+                        </Label>
+                        <Input
+                          id='hy2-obfs-password'
+                          className='font-mono text-xs'
+                          value={hy2ObfsObj?.password ?? ''}
+                          onChange={(e) =>
+                            updateConfig((draft) => {
+                              const prevObfs =
+                                draft.obfs && typeof draft.obfs === 'object'
+                                  ? draft.obfs
+                                  : { type: hy2ObfsType }
+                              return {
+                                ...draft,
+                                obfs: {
+                                  ...prevObfs,
+                                  password: e.target.value,
+                                },
+                              }
+                            })
+                          }
+                        />
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Hysteria v1 fields */}
+              {isHysteria && (
+                <div className='bg-muted/30 border-border space-y-3 rounded-xl border p-3.5'>
+                  <div className='text-xs font-semibold'>Hysteria 出站参数</div>
+                  <div className='grid grid-cols-2 gap-3'>
+                    <div className='space-y-1.5'>
+                      <Label htmlFor='hy1-up-mbps' className='text-xs'>
+                        上行带宽 Mbps (up_mbps)
+                      </Label>
+                      <Input
+                        id='hy1-up-mbps'
+                        type='number'
+                        min={0}
+                        className='font-mono text-xs tabular-nums'
+                        value={config.up_mbps ?? ''}
+                        onChange={(e) =>
+                          updateConfig((draft) => {
+                            const next = { ...draft }
+                            const num = Number(e.target.value)
+                            if (e.target.value.trim() && num > 0) {
+                              next.up_mbps = num
+                            } else {
+                              delete next.up_mbps
+                            }
+                            return next
+                          })
+                        }
+                      />
+                    </div>
+                    <div className='space-y-1.5'>
+                      <Label htmlFor='hy1-down-mbps' className='text-xs'>
+                        下行带宽 Mbps (down_mbps)
+                      </Label>
+                      <Input
+                        id='hy1-down-mbps'
+                        type='number'
+                        min={0}
+                        className='font-mono text-xs tabular-nums'
+                        value={config.down_mbps ?? ''}
+                        onChange={(e) =>
+                          updateConfig((draft) => {
+                            const next = { ...draft }
+                            const num = Number(e.target.value)
+                            if (e.target.value.trim() && num > 0) {
+                              next.down_mbps = num
+                            } else {
+                              delete next.down_mbps
+                            }
+                            return next
+                          })
+                        }
+                      />
+                    </div>
+                  </div>
+                  <div className='grid grid-cols-2 gap-3'>
+                    <div className='space-y-1.5'>
+                      <Label htmlFor='hy1-auth-str' className='text-xs'>
+                        认证密钥 (auth_str)
+                      </Label>
+                      <Input
+                        id='hy1-auth-str'
+                        className='font-mono text-xs'
+                        value={config.auth_str ?? ''}
+                        onChange={(e) =>
+                          updateConfig((draft) => {
+                            const next = { ...draft }
+                            if (e.target.value) {
+                              next.auth_str = e.target.value
+                            } else {
+                              delete next.auth_str
+                            }
+                            return next
+                          })
+                        }
+                      />
+                    </div>
+                    <div className='space-y-1.5'>
+                      <Label htmlFor='hy1-obfs' className='text-xs'>
+                        混淆密钥 (obfs)
+                      </Label>
+                      <Input
+                        id='hy1-obfs'
+                        className='font-mono text-xs'
+                        placeholder='可选'
+                        value={
+                          typeof config.obfs === 'string' ? config.obfs : ''
+                        }
+                        onChange={(e) =>
+                          updateConfig((draft) => {
+                            const next = { ...draft }
+                            if (e.target.value) {
+                              next.obfs = e.target.value
+                            } else {
+                              delete next.obfs
+                            }
+                            return next
+                          })
+                        }
+                      />
+                    </div>
+                  </div>
+                  <div className='grid grid-cols-2 gap-3'>
+                    <div className='space-y-1.5'>
+                      <Label htmlFor='hy1-recv-window-conn' className='text-xs'>
+                        单流接收窗口 (recv_window_conn)
+                      </Label>
+                      <Input
+                        id='hy1-recv-window-conn'
+                        type='number'
+                        min={0}
+                        className='font-mono text-xs tabular-nums'
+                        placeholder='可选'
+                        value={config.recv_window_conn ?? ''}
+                        onChange={(e) =>
+                          updateConfig((draft) => {
+                            const next = { ...draft }
+                            const num = Number(e.target.value)
+                            if (e.target.value.trim() && num > 0) {
+                              next.recv_window_conn = num
+                            } else {
+                              delete next.recv_window_conn
+                            }
+                            return next
+                          })
+                        }
+                      />
+                    </div>
+                    <div className='space-y-1.5'>
+                      <Label htmlFor='hy1-recv-window' className='text-xs'>
+                        连接接收窗口 (recv_window)
+                      </Label>
+                      <Input
+                        id='hy1-recv-window'
+                        type='number'
+                        min={0}
+                        className='font-mono text-xs tabular-nums'
+                        placeholder='可选'
+                        value={config.recv_window ?? ''}
+                        onChange={(e) =>
+                          updateConfig((draft) => {
+                            const next = { ...draft }
+                            const num = Number(e.target.value)
+                            if (e.target.value.trim() && num > 0) {
+                              next.recv_window = num
+                            } else {
+                              delete next.recv_window
+                            }
+                            return next
+                          })
+                        }
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* TUIC fields */}
+              {isTuic && (
+                <div className='bg-muted/30 border-border space-y-3 rounded-xl border p-3.5'>
+                  <div className='text-xs font-semibold'>TUIC 出站参数</div>
+                  <div className='grid grid-cols-2 gap-3'>
+                    <div className='space-y-1.5'>
+                      <Label htmlFor='tuic-cc' className='text-xs'>
+                        拥塞控制 (congestion_control)
+                      </Label>
+                      <Select
+                        value={config.congestion_control || 'cubic'}
+                        onValueChange={(value) =>
+                          updateConfig((draft) => ({
+                            ...draft,
+                            congestion_control: value,
+                          }))
+                        }
+                      >
+                        <SelectTrigger
+                          id='tuic-cc'
+                          className='font-mono text-xs'
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {TUIC_CONGESTION_CONTROLS.map((c) => (
+                            <SelectItem
+                              key={c.value}
+                              value={c.value}
+                              className='font-mono text-xs'
+                            >
+                              {c.label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className='space-y-1.5'>
+                      <Label htmlFor='tuic-udp-relay' className='text-xs'>
+                        UDP 中继模式 (udp_relay_mode)
+                      </Label>
+                      <Select
+                        value={config.udp_relay_mode || 'native'}
+                        onValueChange={(value) =>
+                          updateConfig((draft) => ({
+                            ...draft,
+                            udp_relay_mode: value,
+                          }))
+                        }
+                      >
+                        <SelectTrigger
+                          id='tuic-udp-relay'
+                          className='font-mono text-xs'
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {TUIC_UDP_RELAY_MODES.map((m) => (
+                            <SelectItem
+                              key={m.value}
+                              value={m.value}
+                              className='font-mono text-xs'
+                            >
+                              {m.label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+                  <div className='flex items-center justify-between rounded-lg border px-3 py-2'>
+                    <Label
+                      htmlFor='tuic-zero-rtt'
+                      className='cursor-pointer text-xs'
+                    >
+                      0-RTT 握手 (zero_rtt_handshake)
+                    </Label>
+                    <Switch
+                      id='tuic-zero-rtt'
+                      checked={Boolean(config.zero_rtt_handshake)}
+                      onCheckedChange={(checked) =>
+                        updateConfig((draft) => {
+                          const next = { ...draft }
+                          if (checked) {
+                            next.zero_rtt_handshake = true
+                          } else {
+                            delete next.zero_rtt_handshake
+                          }
+                          return next
+                        })
+                      }
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* AnyTLS idle session fields */}
+              {isAnytls && (
+                <div className='bg-muted/30 border-border space-y-3 rounded-xl border p-3.5'>
+                  <div className='text-xs font-semibold'>
+                    AnyTLS 空闲会话参数
+                  </div>
+                  <div className='grid grid-cols-3 gap-3'>
+                    <div className='space-y-1.5'>
+                      <Label
+                        htmlFor='anytls-check-interval'
+                        className='text-xs'
+                      >
+                        检查间隔 (idle_session_check_interval)
+                      </Label>
+                      <Input
+                        id='anytls-check-interval'
+                        className='font-mono text-xs'
+                        placeholder='30s'
+                        value={config.idle_session_check_interval ?? ''}
+                        onChange={(e) =>
+                          updateConfig((draft) => {
+                            const next = { ...draft }
+                            if (e.target.value.trim()) {
+                              next.idle_session_check_interval =
+                                e.target.value.trim()
+                            } else {
+                              delete next.idle_session_check_interval
+                            }
+                            return next
+                          })
+                        }
+                      />
+                    </div>
+                    <div className='space-y-1.5'>
+                      <Label htmlFor='anytls-timeout' className='text-xs'>
+                        会话超时 (idle_session_timeout)
+                      </Label>
+                      <Input
+                        id='anytls-timeout'
+                        className='font-mono text-xs'
+                        placeholder='30s'
+                        value={config.idle_session_timeout ?? ''}
+                        onChange={(e) =>
+                          updateConfig((draft) => {
+                            const next = { ...draft }
+                            if (e.target.value.trim()) {
+                              next.idle_session_timeout = e.target.value.trim()
+                            } else {
+                              delete next.idle_session_timeout
+                            }
+                            return next
+                          })
+                        }
+                      />
+                    </div>
+                    <div className='space-y-1.5'>
+                      <Label htmlFor='anytls-min-idle' className='text-xs'>
+                        最小空闲数 (min_idle_session)
+                      </Label>
+                      <Input
+                        id='anytls-min-idle'
+                        type='number'
+                        min={0}
+                        className='font-mono text-xs tabular-nums'
+                        placeholder='0'
+                        value={config.min_idle_session ?? ''}
+                        onChange={(e) =>
+                          updateConfig((draft) => {
+                            const next = { ...draft }
+                            const num = Number(e.target.value)
+                            if (e.target.value.trim() && num >= 0) {
+                              next.min_idle_session = num
+                            } else {
+                              delete next.min_idle_session
+                            }
+                            return next
+                          })
+                        }
+                      />
+                    </div>
+                  </div>
                 </div>
               )}
 
@@ -1307,55 +2403,105 @@ export function NodeInspectorSheet({
                         </div>
 
                         {realityEnabled && (
-                          <div className='grid grid-cols-1 gap-2.5 sm:grid-cols-2'>
-                            <div className='space-y-1'>
-                              <Label htmlFor='sb-pbk' className='text-xs'>
-                                Public Key
-                              </Label>
-                              <Input
-                                id='sb-pbk'
-                                className='font-mono text-xs'
-                                value={config.tls?.reality?.public_key ?? ''}
-                                onChange={(e) =>
-                                  updateConfig((draft) => ({
-                                    ...draft,
-                                    tls: {
-                                      ...(draft.tls ?? { enabled: true }),
-                                      reality: {
-                                        ...(draft.tls?.reality ?? {
-                                          enabled: true,
-                                        }),
-                                        public_key: e.target.value,
+                          <div className='space-y-2.5'>
+                            <div className='grid grid-cols-1 gap-2.5 sm:grid-cols-2'>
+                              <div className='space-y-1'>
+                                <Label htmlFor='sb-pbk' className='text-xs'>
+                                  Public Key
+                                </Label>
+                                <Input
+                                  id='sb-pbk'
+                                  className='font-mono text-xs'
+                                  value={config.tls?.reality?.public_key ?? ''}
+                                  onChange={(e) =>
+                                    updateConfig((draft) => ({
+                                      ...draft,
+                                      tls: {
+                                        ...(draft.tls ?? { enabled: true }),
+                                        reality: {
+                                          ...(draft.tls?.reality ?? {
+                                            enabled: true,
+                                          }),
+                                          public_key: e.target.value,
+                                        },
                                       },
-                                    },
-                                  }))
-                                }
-                              />
-                            </div>
-                            <div className='space-y-1'>
-                              <Label htmlFor='sb-sid' className='text-xs'>
-                                Short ID
-                              </Label>
-                              <Input
-                                id='sb-sid'
-                                className='font-mono text-xs'
-                                value={config.tls?.reality?.short_id ?? ''}
-                                onChange={(e) =>
-                                  updateConfig((draft) => ({
-                                    ...draft,
-                                    tls: {
-                                      ...(draft.tls ?? { enabled: true }),
-                                      reality: {
-                                        ...(draft.tls?.reality ?? {
-                                          enabled: true,
-                                        }),
-                                        short_id: e.target.value,
+                                    }))
+                                  }
+                                />
+                              </div>
+                              <div className='space-y-1'>
+                                <Label htmlFor='sb-sid' className='text-xs'>
+                                  Short ID
+                                </Label>
+                                <Input
+                                  id='sb-sid'
+                                  className='font-mono text-xs'
+                                  value={config.tls?.reality?.short_id ?? ''}
+                                  onChange={(e) =>
+                                    updateConfig((draft) => ({
+                                      ...draft,
+                                      tls: {
+                                        ...(draft.tls ?? { enabled: true }),
+                                        reality: {
+                                          ...(draft.tls?.reality ?? {
+                                            enabled: true,
+                                          }),
+                                          short_id: e.target.value,
+                                        },
                                       },
-                                    },
-                                  }))
-                                }
-                              />
+                                    }))
+                                  }
+                                />
+                              </div>
                             </div>
+
+                            {protocol === 'vless' && (
+                              <div className='flex items-center justify-between gap-2 rounded-lg border px-3 py-2'>
+                                <div>
+                                  <Label
+                                    htmlFor='sb-mlkem768'
+                                    className='cursor-pointer text-xs font-medium'
+                                  >
+                                    启用 ML-KEM-768 抗量子协商
+                                  </Label>
+                                  <div className='text-muted-foreground text-[11px]'>
+                                    在 tls.curve_preferences 中写入
+                                    X25519MLKEM768
+                                  </div>
+                                </div>
+                                <Switch
+                                  id='sb-mlkem768'
+                                  checked={mlkemEnabled}
+                                  onCheckedChange={(checked) =>
+                                    updateConfig((draft) => {
+                                      const nextTls = {
+                                        ...(draft.tls ?? { enabled: true }),
+                                      }
+                                      const existing = Array.isArray(
+                                        nextTls.curve_preferences
+                                      )
+                                        ? nextTls.curve_preferences.filter(
+                                            (c) =>
+                                              c.toLowerCase() !==
+                                              MLKEM_CURVE.toLowerCase()
+                                          )
+                                        : []
+                                      if (checked) {
+                                        nextTls.curve_preferences = [
+                                          ...existing,
+                                          MLKEM_CURVE,
+                                        ]
+                                      } else if (existing.length > 0) {
+                                        nextTls.curve_preferences = existing
+                                      } else {
+                                        delete nextTls.curve_preferences
+                                      }
+                                      return { ...draft, tls: nextTls }
+                                    })
+                                  }
+                                />
+                              </div>
+                            )}
                           </div>
                         )}
                       </div>
@@ -1436,59 +2582,160 @@ export function NodeInspectorSheet({
                   {(transportType === 'ws' ||
                     transportType === 'http' ||
                     transportType === 'httpupgrade') && (
-                    <div className='space-y-1.5'>
-                      <Label htmlFor='sb-transport-path' className='text-xs'>
-                        路径 (path)
-                      </Label>
-                      <Input
-                        id='sb-transport-path'
-                        className='font-mono text-xs'
-                        value={config.transport?.path ?? ''}
-                        placeholder='/'
-                        onChange={(e) =>
-                          updateConfig((draft) => ({
-                            ...draft,
-                            transport: {
-                              ...(draft.transport ?? { type: transportType }),
-                              path: e.target.value,
-                            },
-                          }))
-                        }
-                      />
-                    </div>
+                    <>
+                      <div className='grid grid-cols-2 gap-3'>
+                        <div className='space-y-1.5'>
+                          <Label
+                            htmlFor='sb-transport-path'
+                            className='text-xs'
+                          >
+                            路径 (path)
+                          </Label>
+                          <Input
+                            id='sb-transport-path'
+                            className='font-mono text-xs'
+                            value={config.transport?.path ?? ''}
+                            placeholder='/'
+                            onChange={(e) =>
+                              updateConfig((draft) => ({
+                                ...draft,
+                                transport: {
+                                  ...(draft.transport ?? {
+                                    type: transportType,
+                                  }),
+                                  path: e.target.value,
+                                },
+                              }))
+                            }
+                          />
+                        </div>
+                        <div className='space-y-1.5'>
+                          <Label
+                            htmlFor='sb-transport-host'
+                            className='text-xs'
+                          >
+                            主机 (host)
+                          </Label>
+                          <Input
+                            id='sb-transport-host'
+                            className='font-mono text-xs'
+                            placeholder={
+                              transportType === 'http'
+                                ? 'a.example.com, b.example.com'
+                                : 'cdn.example.com'
+                            }
+                            value={
+                              activeRawEdits['sb-transport-host'] ??
+                              transportHostValue
+                            }
+                            onChange={(e) => {
+                              const raw = e.target.value
+                              setRawFieldEdit('sb-transport-host', raw)
+                              updateConfig((draft) => {
+                                const nextTransport = {
+                                  ...(draft.transport ?? {
+                                    type: transportType,
+                                  }),
+                                }
+                                if (transportType === 'http') {
+                                  const hosts = parseCommaSeparatedList(raw)
+                                  if (hosts.length > 0) {
+                                    nextTransport.host = hosts
+                                  } else {
+                                    delete nextTransport.host
+                                  }
+                                } else {
+                                  if (raw.trim()) {
+                                    nextTransport.host = raw.trim()
+                                  } else {
+                                    delete nextTransport.host
+                                  }
+                                }
+                                return { ...draft, transport: nextTransport }
+                              })
+                            }}
+                            onBlur={() =>
+                              clearRawFieldEdit('sb-transport-host')
+                            }
+                          />
+                        </div>
+                      </div>
+
+                      {/* Key-value headers */}
+                      <div className='space-y-2'>
+                        <div className='flex items-center justify-between'>
+                          <Label className='text-xs'>请求头 (headers)</Label>
+                          <Button
+                            type='button'
+                            variant='outline'
+                            size='sm'
+                            className='h-6 gap-1 px-2 text-xs'
+                            onClick={handleAddHeader}
+                          >
+                            <Plus className='size-3' />
+                            <span>添加 Header</span>
+                          </Button>
+                        </div>
+                        {transportHeaderEntries.length > 0 && (
+                          <div className='space-y-1.5'>
+                            {transportHeaderEntries.map(([key, val], idx) => (
+                              <div
+                                key={`${idx}-${key}`}
+                                className='flex items-center gap-1.5'
+                              >
+                                <Input
+                                  aria-label={`Header 名称 ${idx + 1}`}
+                                  className='h-8 font-mono text-xs'
+                                  placeholder='Host'
+                                  value={key}
+                                  onChange={(e) =>
+                                    updateHeaderEntry(key, e.target.value, val)
+                                  }
+                                />
+                                <Input
+                                  aria-label={`Header 值 ${idx + 1}`}
+                                  className='h-8 font-mono text-xs'
+                                  placeholder='cdn.example.com'
+                                  value={val}
+                                  onChange={(e) =>
+                                    updateHeaderEntry(key, key, e.target.value)
+                                  }
+                                />
+                                <Button
+                                  type='button'
+                                  variant='ghost'
+                                  size='icon'
+                                  className='text-destructive hover:text-destructive h-8 w-8 shrink-0'
+                                  aria-label={`删除 Header ${key}`}
+                                  onClick={() => handleRemoveHeader(key)}
+                                >
+                                  <Trash2 className='size-3.5' />
+                                </Button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </>
                   )}
                 </div>
               )}
             </TabsContent>
 
-            {/* Syntax-Highlighted JSON Editor Tab */}
+            {/* Single Line-Numbered, Syntax-Highlighted JSON Code Editor Tab */}
             <TabsContent
               value='json'
-              className='m-0 flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 py-4'
+              className='m-0 flex min-h-0 flex-1 flex-col gap-3 overflow-hidden px-5 py-4'
             >
               <div className='flex items-center justify-between gap-2'>
-                <div className='flex items-center gap-1.5 text-xs'>
-                  {validation.valid ? (
-                    <>
-                      <CheckCircle2 className='size-4 text-emerald-500' />
-                      <span className='text-emerald-600 dark:text-emerald-400'>
-                        sing-box JSON 有效
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <AlertCircle className='text-destructive size-4' />
-                      <span className='text-destructive truncate'>
-                        {validation.error}
-                      </span>
-                    </>
-                  )}
-                </div>
+                <Label htmlFor='sb-raw-json' className='text-xs font-medium'>
+                  sing-box 1.14 原始 JSON 配置
+                </Label>
                 <Button
                   type='button'
                   variant='outline'
                   size='sm'
-                  disabled={!validation.valid}
+                  disabled={!localValidation.valid}
                   onClick={handleFormatJson}
                   className='h-7 gap-1 px-2 text-xs'
                 >
@@ -1497,41 +2744,15 @@ export function NodeInspectorSheet({
                 </Button>
               </div>
 
-              <div className='space-y-1.5'>
-                <Label htmlFor='sb-raw-json' className='text-xs'>
-                  编辑 JSON 配置
-                </Label>
-                <Textarea
-                  id='sb-raw-json'
-                  value={jsonText}
-                  onChange={(e) => setJsonText(e.target.value)}
-                  spellCheck={false}
-                  className={cn(
-                    'min-h-[240px] font-mono text-xs leading-relaxed',
-                    !validation.valid &&
-                      'border-destructive focus-visible:ring-destructive'
-                  )}
-                />
-              </div>
-
-              {/* Syntax-highlighted read-only preview */}
-              <div className='space-y-1.5'>
-                <div className='text-muted-foreground text-xs font-medium'>
-                  语法高亮预览
-                </div>
-                <pre className='bg-muted/40 border-border max-h-[220px] overflow-auto rounded-lg border p-3 font-mono text-xs leading-relaxed'>
-                  <code>
-                    {highlightedTokens.map((tok, index) => (
-                      <span
-                        key={index}
-                        className={getTokenColorClass(tok.type)}
-                      >
-                        {tok.value}
-                      </span>
-                    ))}
-                  </code>
-                </pre>
-              </div>
+              <JsonCodeEditor
+                id='sb-raw-json'
+                value={jsonText}
+                onChange={setJsonText}
+                hasError={
+                  !localValidation.valid ||
+                  backendValidation.status === 'invalid'
+                }
+              />
             </TabsContent>
           </Tabs>
 
@@ -1547,14 +2768,16 @@ export function NodeInspectorSheet({
             </Button>
             <Button
               type='button'
-              disabled={!validation.valid || isSaving}
+              disabled={!isValidationReady || isSaving}
               onClick={handleSaveClick}
             >
               {isSaving ? (
                 <>
                   <Loader2 className='mr-1.5 size-4 animate-spin' />
-                  保存中...
+                  {mode === 'create' ? '创建中...' : '保存中...'}
                 </>
+              ) : mode === 'create' ? (
+                '创建节点'
               ) : (
                 '保存配置'
               )}

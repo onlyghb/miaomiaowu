@@ -20,6 +20,7 @@ import (
 	"miaomiaowu/internal/storage"
 
 	"github.com/MMWOrg/mmwX-plugins/proxyparser"
+	"github.com/MMWOrg/mmwX-plugins/proxyparser/substore"
 	"gopkg.in/yaml.v3"
 )
 
@@ -113,7 +114,7 @@ func applyNodeNameFilterToClashProxies(proxies []map[string]any, filterRegex *re
 	return filteredProxies, filteredCount
 }
 
-const defaultSingboxFetchUserAgent = "sing-box/1.14.0"
+const defaultSingboxFetchUserAgent = storage.DefaultExternalSubscriptionUserAgent
 
 func parseFetchedSubscriptionContent(body []byte) ([]map[string]any, string, error) {
 	proxies, kind, decoded, err := proxyparser.Preprocess(body)
@@ -186,6 +187,10 @@ func (h *nodesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.handleFetchSubscription(w, r)
 	case path == "parse-uris" && r.Method == http.MethodPost:
 		h.handleParseURIs(w, r)
+	case path == "export-uri" && r.Method == http.MethodPost:
+		h.handleExportURI(w, r)
+	case path == "validate" && r.Method == http.MethodPost:
+		h.handleValidateNode(w, r)
 	case strings.HasSuffix(path, "/server") && r.Method == http.MethodPut:
 		idSegment := strings.TrimSuffix(path, "/server")
 		h.handleUpdateServer(w, r, idSegment)
@@ -1543,5 +1548,138 @@ func (h *nodesHandler) handleParseURIs(w http.ResponseWriter, r *http.Request) {
 	respondJSON(w, http.StatusOK, map[string]any{
 		"proxies": proxies,
 		"count":   len(proxies),
+	})
+}
+
+// decodeRawSingboxJSON extracts a raw JSON object string from a json.RawMessage
+// that may be either a JSON object ({...}) or a JSON-encoded string ("{...}").
+func decodeRawSingboxJSON(raw json.RawMessage) (string, error) {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return "", errors.New("sing-box 配置不能为空")
+	}
+	if strings.HasPrefix(trimmed, "\"") {
+		var str string
+		if err := json.Unmarshal(raw, &str); err != nil {
+			return "", fmt.Errorf("sing-box 配置字符串格式错误: %w", err)
+		}
+		str = strings.TrimSpace(str)
+		if str == "" {
+			return "", errors.New("sing-box 配置不能为空")
+		}
+		return str, nil
+	}
+	return trimmed, nil
+}
+
+// handleExportURI converts canonical sing-box 1.14 JSON into a standard share URI
+// using singbox.ConvertSingboxToClashProxy and substore.NewURIProducer().ProduceOne.
+// POST /api/admin/nodes/export-uri  body: {singbox_config, node_name?}
+func (h *nodesHandler) handleExportURI(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.requireUsername(w, r); !ok {
+		return
+	}
+
+	var req struct {
+		SingboxConfig json.RawMessage `json:"singbox_config"`
+		NodeName      string          `json:"node_name"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeBadRequest(w, "请求格式不正确")
+		return
+	}
+
+	rawJSON, err := decodeRawSingboxJSON(req.SingboxConfig)
+	if err != nil {
+		writeBadRequest(w, err.Error())
+		return
+	}
+
+	var sbConfig map[string]any
+	if err := json.Unmarshal([]byte(rawJSON), &sbConfig); err != nil || len(sbConfig) == 0 {
+		writeBadRequest(w, "sing-box 配置不是有效的 JSON 对象")
+		return
+	}
+
+	if tag, _ := sbConfig["tag"].(string); strings.TrimSpace(tag) == "" {
+		if fallback := strings.TrimSpace(req.NodeName); fallback != "" {
+			sbConfig["tag"] = fallback
+		}
+	}
+
+	protoType := strings.ToLower(strings.TrimSpace(fmt.Sprint(sbConfig["type"])))
+	if protoType == "" || protoType == "<nil>" {
+		writeBadRequest(w, "sing-box 配置缺少必需字段: type")
+		return
+	}
+
+	switch protoType {
+	case "tailscale", "snell":
+		writeBadRequest(w, fmt.Sprintf("协议 %s 没有标准分享 URI 格式，不支持导出 URI", protoType))
+		return
+	}
+
+	clashProxy, err := singbox.ConvertSingboxToClashProxy(sbConfig)
+	if err != nil {
+		writeBadRequest(w, fmt.Sprintf("转换节点配置失败: %s", err.Error()))
+		return
+	}
+
+	uri, err := substore.NewURIProducer().ProduceOne(substore.Proxy(clashProxy))
+	if err != nil || strings.TrimSpace(uri) == "" {
+		if err != nil {
+			writeBadRequest(w, fmt.Sprintf("协议 %s 不支持导出标准分享 URI: %s", protoType, err.Error()))
+		} else {
+			writeBadRequest(w, fmt.Sprintf("协议 %s 没有标准分享 URI 格式，不支持导出 URI", protoType))
+		}
+		return
+	}
+
+	respondJSON(w, http.StatusOK, map[string]any{
+		"uri": strings.TrimSpace(uri),
+	})
+}
+
+// handleValidateNode performs stateless sing-box 1.14 schema validation via singbox.ValidateNodeJSON.
+// POST /api/admin/nodes/validate  body: {singbox_config, resource_kind?}
+func (h *nodesHandler) handleValidateNode(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.requireUsername(w, r); !ok {
+		return
+	}
+
+	var req struct {
+		SingboxConfig json.RawMessage `json:"singbox_config"`
+		ResourceKind  string          `json:"resource_kind"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeBadRequest(w, "请求格式不正确")
+		return
+	}
+
+	rawJSON, err := decodeRawSingboxJSON(req.SingboxConfig)
+	if err != nil {
+		respondJSON(w, http.StatusOK, map[string]any{
+			"valid": false,
+			"error": err.Error(),
+		})
+		return
+	}
+
+	validated, err := singbox.ValidateNodeJSON(rawJSON, req.ResourceKind)
+	if err != nil {
+		respondJSON(w, http.StatusOK, map[string]any{
+			"valid": false,
+			"error": err.Error(),
+		})
+		return
+	}
+
+	respondJSON(w, http.StatusOK, map[string]any{
+		"valid":         true,
+		"resource_kind": validated.ResourceKind,
+		"protocol":      validated.Protocol,
+		"tag":           validated.Tag,
+		"server":        validated.Server,
+		"server_port":   validated.ServerPort,
 	})
 }

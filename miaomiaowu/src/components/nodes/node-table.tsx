@@ -17,6 +17,9 @@ import {
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -30,9 +33,11 @@ import {
   GripVertical,
   Link2,
   Loader2,
+  Lock,
   MoreHorizontal,
   Pencil,
   QrCode,
+  RotateCcw,
   Route as RouteIcon,
   Tag,
   Trash2,
@@ -68,10 +73,15 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Twemoji } from '@/components/twemoji'
 import { NodeConfigActions } from './node-config-actions'
-import { NodeDeleteDialog } from './node-delete-dialog'
+import { type SortField, type SortState } from './node-list-utils'
 import { NodeProtocolBadge } from './node-protocol-badge'
 import { NodeRelayIndicator } from './node-relay-indicator'
 import { extractNodeEndpoint } from './singbox-utils'
@@ -82,6 +92,18 @@ import {
   type TcpingResult,
   type TempNode,
 } from './types'
+
+const MOBILE_SORT_OPTIONS = [
+  { value: 'manual', label: '自定义顺序' },
+  { value: 'latency:asc', label: '延迟: 低到高' },
+  { value: 'latency:desc', label: '延迟: 高到低' },
+  { value: 'name:asc', label: '名称: A → Z' },
+  { value: 'name:desc', label: '名称: Z → A' },
+  { value: 'protocol:asc', label: '协议: A → Z' },
+  { value: 'protocol:desc', label: '协议: Z → A' },
+  { value: 'server:asc', label: '服务器: A → Z' },
+  { value: 'server:desc', label: '服务器: Z → A' },
+]
 
 interface NodeTableProps {
   nodes: TempNode[]
@@ -99,6 +121,12 @@ interface NodeTableProps {
   isDeletingNode: boolean
   activeDragId: string | null
   dragOverlayNodes: TempNode[]
+  sortState: SortState
+  isDragDisabled: boolean
+  dragDisabledReason?: string
+  onToggleSort: (field: SortField) => void
+  onSetSortState: (next: SortState) => void
+  onResetSort: () => void
   page: number
   pageSize: number
   totalPages: number
@@ -126,6 +154,49 @@ interface NodeTableProps {
   onNameEditCancel: () => void
   onDelete: (dbId: number | undefined) => void
   onDeleteTemp: (id: string) => void
+}
+
+function SortableColumnHeader({
+  label,
+  field,
+  sortState,
+  onToggleSort,
+}: {
+  label: string
+  field: SortField
+  sortState: SortState
+  onToggleSort: (field: SortField) => void
+}) {
+  const isActive = sortState?.field === field
+  const ariaSort: 'ascending' | 'descending' | 'none' = isActive
+    ? sortState.direction === 'asc'
+      ? 'ascending'
+      : 'descending'
+    : 'none'
+
+  return (
+    <TableHead aria-sort={ariaSort} className='text-xs font-medium'>
+      <button
+        type='button'
+        onClick={() => onToggleSort(field)}
+        className={cn(
+          'hover:text-foreground inline-flex items-center gap-1 rounded px-1 py-0.5 transition-colors',
+          isActive ? 'text-primary font-semibold' : 'text-muted-foreground'
+        )}
+      >
+        <span>{label}</span>
+        {isActive ? (
+          sortState.direction === 'asc' ? (
+            <ArrowUp className='size-3.5' />
+          ) : (
+            <ArrowDown className='size-3.5' />
+          )
+        ) : (
+          <ArrowUpDown className='size-3 opacity-50' />
+        )}
+      </button>
+    </TableHead>
+  )
 }
 
 function LatencyPill({
@@ -201,6 +272,7 @@ function RowActionsMenu({
   resolvingIp,
   addingEmoji,
   isDeletingNode,
+  showInspectButton = true,
   onInspectNode,
   onTcping,
   onCopyUri,
@@ -219,6 +291,7 @@ function RowActionsMenu({
   resolvingIp: boolean
   addingEmoji: boolean
   isDeletingNode: boolean
+  showInspectButton?: boolean
   onInspectNode: (node: TempNode) => void
   onTcping: (node: TempNode) => void
   onCopyUri: (dbNode: ParsedNode) => void
@@ -242,17 +315,19 @@ function RowActionsMenu({
       className='flex items-center justify-end gap-0.5'
       onClick={(e) => e.stopPropagation()}
     >
-      <Button
-        type='button'
-        variant='ghost'
-        size='icon'
-        className='h-8 w-8'
-        aria-label={`检查并编辑节点 ${node.name}`}
-        title='检查 / 编辑 sing-box 配置'
-        onClick={() => onInspectNode(node)}
-      >
-        <Eye className='size-4' />
-      </Button>
+      {showInspectButton && (
+        <Button
+          type='button'
+          variant='ghost'
+          size='icon'
+          className='h-8 w-8'
+          aria-label={`检查并编辑节点 ${node.name}`}
+          title='检查 / 编辑 sing-box 配置'
+          onClick={() => onInspectNode(node)}
+        >
+          <Eye className='size-4' />
+        </Button>
+      )}
 
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
@@ -387,6 +462,8 @@ interface SortableDesktopRowProps {
   isSelected: boolean
   isActiveInspector: boolean
   isHidden: boolean
+  isDragDisabled: boolean
+  dragDisabledReason: string
   nodeIdToName: Map<number, string>
   tcpingResult?: TcpingResult
   resolvingIp: boolean
@@ -418,6 +495,8 @@ const SortableDesktopRow = React.memo(function SortableDesktopRow({
   isSelected,
   isActiveInspector,
   isHidden,
+  isDragDisabled,
+  dragDisabledReason,
   nodeIdToName,
   tcpingResult,
   resolvingIp,
@@ -443,6 +522,7 @@ const SortableDesktopRow = React.memo(function SortableDesktopRow({
   onNameEditCancel,
   onRequestDelete,
 }: SortableDesktopRowProps) {
+  const sortableDisabled = !node.isSaved || isDragDisabled
   const {
     attributes,
     listeners,
@@ -452,7 +532,7 @@ const SortableDesktopRow = React.memo(function SortableDesktopRow({
     isDragging,
   } = useSortable({
     id: node.id,
-    disabled: !node.isSaved,
+    disabled: sortableDisabled,
     animateLayoutChanges: () => false,
   })
 
@@ -493,16 +573,33 @@ const SortableDesktopRow = React.memo(function SortableDesktopRow({
         <div className='flex items-center gap-1.5'>
           {node.isSaved && node.dbId ? (
             <>
-              <button
-                type='button'
-                {...attributes}
-                {...listeners}
-                aria-label={`拖拽排序 ${node.name}`}
-                title='拖拽调整节点顺序'
-                className='text-muted-foreground hover:text-foreground cursor-grab touch-none rounded p-0.5 active:cursor-grabbing'
-              >
-                <GripVertical className='size-4' />
-              </button>
+              {isDragDisabled ? (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <span
+                      tabIndex={0}
+                      aria-label={dragDisabledReason}
+                      className='text-muted-foreground/35 inline-flex cursor-not-allowed rounded p-0.5'
+                    >
+                      <GripVertical className='size-4' />
+                    </span>
+                  </TooltipTrigger>
+                  <TooltipContent side='right'>
+                    {dragDisabledReason}
+                  </TooltipContent>
+                </Tooltip>
+              ) : (
+                <button
+                  type='button'
+                  {...attributes}
+                  {...listeners}
+                  aria-label={`拖拽排序 ${node.name}`}
+                  title='拖拽调整节点顺序'
+                  className='text-muted-foreground hover:text-foreground cursor-grab touch-none rounded p-0.5 active:cursor-grabbing'
+                >
+                  <GripVertical className='size-4' />
+                </button>
+              )}
               <Checkbox
                 checked={isSelected}
                 aria-label={`选择节点 ${node.name}`}
@@ -687,6 +784,12 @@ export function NodeTable({
   isDeletingNode,
   activeDragId,
   dragOverlayNodes,
+  sortState,
+  isDragDisabled,
+  dragDisabledReason = '筛选或排序时已锁定拖拽，请清除筛选并恢复自定义排序后再拖拽',
+  onToggleSort,
+  onSetSortState,
+  onResetSort,
   page,
   pageSize,
   totalPages,
@@ -738,8 +841,81 @@ export function NodeTable({
   const startIndex = totalFilteredNodes === 0 ? 0 : (page - 1) * pageSize + 1
   const endIndex = Math.min(page * pageSize, totalFilteredNodes)
 
+  const mobileSortValue = sortState
+    ? `${sortState.field}:${sortState.direction}`
+    : 'manual'
+
+  const handleMobileSortChange = (val: string) => {
+    if (val === 'manual') {
+      onResetSort()
+      return
+    }
+    const [field, direction] = val.split(':') as [SortField, 'asc' | 'desc']
+    onSetSortState({ field, direction })
+  }
+
   return (
     <div className='bg-card border-border overflow-hidden rounded-xl border shadow-xs'>
+      {/* Active sort banner (Desktop) */}
+      {sortState && (
+        <div className='bg-muted/30 border-border hidden items-center justify-between border-b px-4 py-2 text-xs md:flex'>
+          <span className='text-muted-foreground'>
+            当前按列排序中（已临时锁定拖拽排序）
+          </span>
+          <Button
+            type='button'
+            variant='outline'
+            size='sm'
+            onClick={onResetSort}
+            className='h-7 gap-1.5 px-2.5 text-xs'
+          >
+            <RotateCcw className='size-3.5' />
+            <span>恢复自定义排序</span>
+          </Button>
+        </div>
+      )}
+
+      {/* Compact Sort Selector (Mobile < md) */}
+      <div className='bg-muted/30 border-border flex items-center justify-between gap-2 border-b px-3.5 py-2.5 md:hidden'>
+        <div className='flex items-center gap-2 text-xs'>
+          <span className='text-muted-foreground shrink-0'>排序:</span>
+          <Select
+            value={mobileSortValue}
+            onValueChange={handleMobileSortChange}
+          >
+            <SelectTrigger
+              aria-label='移动端节点排序方式'
+              className='h-7 w-[148px] text-xs'
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {MOBILE_SORT_OPTIONS.map((opt) => (
+                <SelectItem
+                  key={opt.value}
+                  value={opt.value}
+                  className='text-xs'
+                >
+                  {opt.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        {sortState && (
+          <Button
+            type='button'
+            variant='ghost'
+            size='sm'
+            onClick={onResetSort}
+            className='h-7 gap-1 px-2 text-xs'
+          >
+            <RotateCcw className='size-3' />
+            <span>恢复自定义排序</span>
+          </Button>
+        )}
+      </div>
+
       <DndContext
         sensors={sensors}
         collisionDetection={closestCenter}
@@ -773,14 +949,30 @@ export function NodeTable({
                       />
                     </div>
                   </TableHead>
-                  <TableHead className='text-xs font-medium'>
-                    节点名称
-                  </TableHead>
-                  <TableHead className='text-xs font-medium'>协议</TableHead>
-                  <TableHead className='text-xs font-medium'>
-                    服务器与端口
-                  </TableHead>
-                  <TableHead className='text-xs font-medium'>延迟</TableHead>
+                  <SortableColumnHeader
+                    label='节点名称'
+                    field='name'
+                    sortState={sortState}
+                    onToggleSort={onToggleSort}
+                  />
+                  <SortableColumnHeader
+                    label='协议'
+                    field='protocol'
+                    sortState={sortState}
+                    onToggleSort={onToggleSort}
+                  />
+                  <SortableColumnHeader
+                    label='服务器与端口'
+                    field='server'
+                    sortState={sortState}
+                    onToggleSort={onToggleSort}
+                  />
+                  <SortableColumnHeader
+                    label='延迟'
+                    field='latency'
+                    sortState={sortState}
+                    onToggleSort={onToggleSort}
+                  />
                   <TableHead className='text-xs font-medium'>标签</TableHead>
                   <TableHead className='w-20 pr-3 text-right text-xs font-medium'>
                     操作
@@ -794,7 +986,7 @@ export function NodeTable({
                       colSpan={7}
                       className='text-muted-foreground h-32 text-center text-sm'
                     >
-                      暂无匹配的节点，可尝试调整搜索/筛选条件或点击右上角「导入
+                      暂无匹配的节点，可尝试调整搜索/筛选条件或点击右上角「新建节点」/「导入
                       sing-box」。
                     </TableCell>
                   </TableRow>
@@ -817,6 +1009,8 @@ export function NodeTable({
                         isSelected={isSelected}
                         isActiveInspector={activeInspectNodeId === node.id}
                         isHidden={isHidden}
+                        isDragDisabled={isDragDisabled}
+                        dragDisabledReason={dragDisabledReason}
                         nodeIdToName={nodeIdToName}
                         tcpingResult={tcpingResults[nodeKey]}
                         resolvingIp={resolvingIpFor === nodeKey}
@@ -849,11 +1043,12 @@ export function NodeTable({
             </Table>
           </div>
 
-          {/* Mobile Responsive Cards (< md) sharing the exact same row model */}
+          {/* Mobile Responsive Cards (< md) with Full Desktop Parity */}
           <div className='divide-border divide-y md:hidden'>
             {nodes.length === 0 ? (
               <div className='text-muted-foreground px-4 py-12 text-center text-sm'>
-                暂无匹配的节点，可尝试调整筛选条件或点击「导入 sing-box」。
+                暂无匹配的节点，可尝试调整筛选条件或点击「新建节点」/「导入
+                sing-box」。
               </div>
             ) : (
               nodes.map((node) => {
@@ -861,6 +1056,13 @@ export function NodeTable({
                 const isSelected = Boolean(
                   node.dbId && selectedNodeIds.has(node.dbId)
                 )
+                const isHidden = Boolean(
+                  showHiddenNodes &&
+                    node.isSaved &&
+                    node.dbId &&
+                    hiddenNodeIds.has(node.dbId)
+                )
+                const isEditingName = editingNode?.id === node.id
                 const { server, port, resourceKind } = extractNodeEndpoint(node)
                 const serverPortText = server
                   ? port
@@ -883,9 +1085,12 @@ export function NodeTable({
                     )}
                   >
                     <div className='flex items-start justify-between gap-2'>
-                      <div className='flex min-w-0 items-center gap-2'>
+                      <div className='flex min-w-0 flex-1 items-start gap-2'>
                         {node.isSaved && node.dbId && (
-                          <div onClick={(e) => e.stopPropagation()}>
+                          <div
+                            className='pt-0.5'
+                            onClick={(e) => e.stopPropagation()}
+                          >
                             <Checkbox
                               checked={isSelected}
                               aria-label={`选择节点 ${node.name}`}
@@ -896,26 +1101,110 @@ export function NodeTable({
                             />
                           </div>
                         )}
-                        <div className='min-w-0'>
-                          <div className='truncate text-sm font-medium'>
-                            <Twemoji>{node.name || '未命名节点'}</Twemoji>
-                          </div>
+                        <div className='min-w-0 flex-1 space-y-0.5'>
+                          {isEditingName ? (
+                            <div
+                              className='flex items-center gap-1'
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <Input
+                                value={editingNode.value}
+                                onChange={(e) =>
+                                  onNameEditChange(e.target.value)
+                                }
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') onNameEditSubmit(node)
+                                  if (e.key === 'Escape') onNameEditCancel()
+                                }}
+                                autoFocus
+                                className='h-7 text-xs'
+                              />
+                              <Button
+                                type='button'
+                                size='icon'
+                                variant='ghost'
+                                className='h-7 w-7 shrink-0'
+                                disabled={isUpdatingNodeName}
+                                aria-label='保存节点名称'
+                                title='保存节点名称'
+                                onClick={() => onNameEditSubmit(node)}
+                              >
+                                <Check className='size-3.5' />
+                              </Button>
+                              <Button
+                                type='button'
+                                size='icon'
+                                variant='ghost'
+                                className='h-7 w-7 shrink-0'
+                                aria-label='取消重命名'
+                                title='取消重命名'
+                                onClick={onNameEditCancel}
+                              >
+                                <X className='size-3.5' />
+                              </Button>
+                            </div>
+                          ) : (
+                            <div className='flex items-center gap-1.5'>
+                              <span className='truncate text-sm font-medium'>
+                                <Twemoji>{node.name || '未命名节点'}</Twemoji>
+                              </span>
+                              {isHidden && (
+                                <Badge
+                                  variant='outline'
+                                  className='text-muted-foreground shrink-0 gap-1 text-[10px]'
+                                >
+                                  <EyeOff className='size-3' />
+                                  已隐藏
+                                </Badge>
+                              )}
+                            </div>
+                          )}
                           <div className='text-muted-foreground truncate font-mono text-xs tabular-nums'>
                             {serverPortText}
                           </div>
+                          <NodeRelayIndicator
+                            dbNode={node.dbNode}
+                            nodeIdToName={nodeIdToName}
+                            onUnbindRelayGroup={onUnbindRelayGroup}
+                          />
                         </div>
                       </div>
 
-                      <LatencyPill
-                        result={tcpingResults[nodeKey]}
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          onTcping(node)
-                        }}
-                      />
+                      <div className='flex shrink-0 items-center gap-1'>
+                        <LatencyPill
+                          result={tcpingResults[nodeKey]}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            onTcping(node)
+                          }}
+                        />
+                        <RowActionsMenu
+                          node={node}
+                          server={server}
+                          resolvingIp={resolvingIpFor === nodeKey}
+                          addingEmoji={addingRegionEmojiFor === nodeKey}
+                          isDeletingNode={isDeletingNode}
+                          showInspectButton={false}
+                          onInspectNode={onInspectNode}
+                          onTcping={onTcping}
+                          onCopyUri={onCopyUri}
+                          onShowQrCode={onShowQrCode}
+                          onOpenTempSub={onOpenTempSub}
+                          onOpenTagManage={onOpenTagManage}
+                          onOpenExchange={onOpenExchange}
+                          onResolveIp={onResolveIp}
+                          onRestoreServer={onRestoreServer}
+                          onAddSingleRegionEmoji={onAddSingleRegionEmoji}
+                          onNameEditStart={onNameEditStart}
+                          onRequestDelete={setDeleteTarget}
+                        />
+                      </div>
                     </div>
 
-                    <div className='flex flex-wrap items-center gap-1.5'>
+                    <div
+                      className='flex flex-wrap items-center gap-1.5'
+                      onClick={(e) => e.stopPropagation()}
+                    >
                       <NodeProtocolBadge node={node} />
                       {resourceKind === 'endpoint' && (
                         <Badge
@@ -926,13 +1215,16 @@ export function NodeTable({
                         </Badge>
                       )}
                       {tags.map((tag) => (
-                        <Badge
+                        <button
                           key={tag}
-                          variant='secondary'
-                          className='text-[11px] font-normal'
+                          type='button'
+                          onClick={() =>
+                            node.dbId && onOpenTagManage(node.dbId, tag)
+                          }
+                          className='bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground border-border rounded border px-1.5 py-0.5 text-[11px] transition-colors'
                         >
                           {tag}
-                        </Badge>
+                        </button>
                       ))}
                     </div>
 
@@ -948,14 +1240,6 @@ export function NodeTable({
                         onCopyUri={onCopyUri}
                         onShowQrCode={onShowQrCode}
                         onOpenTempSub={onOpenTempSub}
-                      />
-                      <NodeDeleteDialog
-                        node={node}
-                        isDeletingNode={isDeletingNode}
-                        onDelete={onDelete}
-                        onDeleteTemp={onDeleteTemp}
-                        triggerVariant='outline'
-                        triggerClassName='text-destructive hover:text-destructive'
                       />
                     </div>
                   </div>
@@ -989,7 +1273,7 @@ export function NodeTable({
       {/* Pagination Footer */}
       {totalFilteredNodes > 0 && (
         <div className='border-border flex flex-col items-center justify-between gap-3 border-t px-4 py-3 text-xs sm:flex-row'>
-          <div className='text-muted-foreground flex items-center gap-3'>
+          <div className='text-muted-foreground flex flex-wrap items-center gap-3'>
             <span className='tabular-nums'>
               显示第 {startIndex} - {endIndex} 条，共 {totalFilteredNodes} 条
             </span>
@@ -1018,6 +1302,12 @@ export function NodeTable({
                 </SelectContent>
               </Select>
             </div>
+            {isDragDisabled && (
+              <span className='text-muted-foreground/80 hidden items-center gap-1 md:inline-flex'>
+                <Lock className='size-3' />
+                <span>筛选或排序时已锁定拖拽</span>
+              </span>
+            )}
           </div>
 
           {totalPages > 1 && (
@@ -1101,13 +1391,12 @@ export function NodeTable({
         onOpenChange={(open) => {
           if (!open) setDeleteTarget(null)
         }}
-        title='确认删除'
+        title='确认删除节点'
         desc={
           deleteTarget
-            ? `确定要删除节点 "${deleteTarget.name || '未知'}" 吗？${deleteTarget.isSaved ? '此操作不可撤销。' : ''}`
+            ? `确定要删除节点 "${deleteTarget.name}" 吗？此操作无法撤销。`
             : ''
         }
-        cancelBtnText='取消'
         confirmText='删除'
         destructive
         isLoading={Boolean(deleteTarget?.isSaved && isDeletingNode)}

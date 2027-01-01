@@ -30,7 +30,7 @@ func setupRuleTemplatesTestEnv(t *testing.T) (*storage.TrafficRepository, *RuleT
 		_ = os.Chdir(origWD)
 	})
 
-	if err := os.MkdirAll("rule_templates", 0o755); err != nil {
+	if err := os.MkdirAll(storage.RuleTemplatesDir(), 0o755); err != nil {
 		t.Fatalf("mkdir rule_templates: %v", err)
 	}
 
@@ -62,10 +62,10 @@ func TestRuleTemplatesReferencesAndUsage(t *testing.T) {
 	repo, h, _ := setupRuleTemplatesTestEnv(t)
 	ctx := context.Background()
 
-	if err := os.WriteFile(filepath.Join("rule_templates", "prod.json"), []byte(`{"outbounds":[]}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(storage.RuleTemplatesDir(), "prod.json"), []byte(`{"outbounds":[]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join("rule_templates", "unused.json"), []byte(`{"outbounds":[]}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(storage.RuleTemplatesDir(), "unused.json"), []byte(`{"outbounds":[]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -164,7 +164,7 @@ func TestRuleTemplatesRenameCascadeAndRollback(t *testing.T) {
 	repo, h, _ := setupRuleTemplatesTestEnv(t)
 	ctx := context.Background()
 
-	if err := os.WriteFile(filepath.Join("rule_templates", "old.json"), []byte(`{"outbounds":[]}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(storage.RuleTemplatesDir(), "old.json"), []byte(`{"outbounds":[]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -194,10 +194,10 @@ func TestRuleTemplatesRenameCascadeAndRollback(t *testing.T) {
 		t.Fatalf("rename status = %d, body = %s", rec.Code, rec.Body.String())
 	}
 
-	if _, err := os.Stat(filepath.Join("rule_templates", "new.json")); err != nil {
+	if _, err := os.Stat(filepath.Join(storage.RuleTemplatesDir(), "new.json")); err != nil {
 		t.Fatalf("expected new.json to exist: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join("rule_templates", "old.json")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(storage.RuleTemplatesDir(), "old.json")); !os.IsNotExist(err) {
 		t.Fatalf("expected old.json to be gone")
 	}
 
@@ -220,7 +220,7 @@ func TestRuleTemplatesRenameCascadeAndRollback(t *testing.T) {
 	t.Run("rollback_on_db_error", func(t *testing.T) {
 		// Trigger a DB error inside RenameTemplateReferences by dropping user_settings in a fresh env.
 		_, h2, tmpDir2 := setupRuleTemplatesTestEnv(t)
-		if err := os.WriteFile(filepath.Join("rule_templates", "rb_old.json"), []byte(`{"outbounds":[]}`), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(storage.RuleTemplatesDir(), "rb_old.json"), []byte(`{"outbounds":[]}`), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		rawDB, err := sql.Open("sqlite", filepath.Join(tmpDir2, "test.db"))
@@ -239,10 +239,10 @@ func TestRuleTemplatesRenameCascadeAndRollback(t *testing.T) {
 		if rbRec.Code != http.StatusInternalServerError {
 			t.Fatalf("expected 500 on DB rename failure, got %d (%s)", rbRec.Code, rbRec.Body.String())
 		}
-		if _, err := os.Stat(filepath.Join("rule_templates", "rb_old.json")); err != nil {
+		if _, err := os.Stat(filepath.Join(storage.RuleTemplatesDir(), "rb_old.json")); err != nil {
 			t.Fatalf("expected rb_old.json to be restored after rollback: %v", err)
 		}
-		if _, err := os.Stat(filepath.Join("rule_templates", "rb_new.json")); !os.IsNotExist(err) {
+		if _, err := os.Stat(filepath.Join(storage.RuleTemplatesDir(), "rb_new.json")); !os.IsNotExist(err) {
 			t.Fatalf("expected rb_new.json to not exist after rollback")
 		}
 	})
@@ -252,10 +252,10 @@ func TestRuleTemplatesDeleteClearBindings(t *testing.T) {
 	repo, h, _ := setupRuleTemplatesTestEnv(t)
 	ctx := context.Background()
 
-	if err := os.WriteFile(filepath.Join("rule_templates", "keep_compat.json"), []byte(`{"outbounds":[]}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(storage.RuleTemplatesDir(), "keep_compat.json"), []byte(`{"outbounds":[]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join("rule_templates", "clear_me.json"), []byte(`{"outbounds":[]}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(storage.RuleTemplatesDir(), "clear_me.json"), []byte(`{"outbounds":[]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -308,7 +308,7 @@ func TestRuleTemplatesDeleteClearBindings(t *testing.T) {
 		t.Fatalf("clear_bindings delete status = %d, body = %s", delClearRec.Code, delClearRec.Body.String())
 	}
 
-	if _, err := os.Stat(filepath.Join("rule_templates", "clear_me.json")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(storage.RuleTemplatesDir(), "clear_me.json")); !os.IsNotExist(err) {
 		t.Fatalf("expected clear_me.json to be deleted")
 	}
 	gotClear, err := repo.GetSubscribeFileByID(ctx, subClear.ID)

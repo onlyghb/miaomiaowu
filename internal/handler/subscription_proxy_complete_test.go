@@ -179,10 +179,10 @@ func TestGenerateFromSelectedTagsDropsIncompleteAndFallsBackToPlaceholder(t *tes
 // 模板订阅:同一道闸。使用 sing-box (.json) 模板验证。
 func TestGenerateFromTemplateDropsIncompleteAndFallsBackToPlaceholder(t *testing.T) {
 	t.Chdir(t.TempDir())
-	if err := os.MkdirAll("rule_templates", 0o755); err != nil {
+	if err := os.MkdirAll(storage.RuleTemplatesDir(), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join("rule_templates", "test.json"), []byte(sbTestTemplate), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(storage.RuleTemplatesDir(), "test.json"), []byte(sbTestTemplate), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	repo := newProxyCompleteTestRepo(t)

@@ -57,7 +57,7 @@ docker compose --env-file .env.cloudflare -f docker-compose.cloudflare.yml logs 
 
 | 宿主机路径 | 容器路径 | 内容 |
 | --- | --- | --- |
-| `./data` | `/app/data` | SQLite 数据库、系统日志、备份密钥及应用数据 |
+| `./data` | `/app/data` | SQLite 数据库（`traffic.db`）、订阅文件（`subscribes/`）、自定义 sing-box 1.14 规则模板（`rule_templates/`）、系统日志、备份密钥及应用数据 |
 
 容器重建会保留该目录。若从默认 Compose 配置迁移，先停止旧服务并备份，再直接复用原来的 `./data` 目录即可。两份配置默认使用不同的 Compose 项目名，启动新配置不会自动停止旧配置。
 

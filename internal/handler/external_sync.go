@@ -436,7 +436,7 @@ func syncSingleExternalSubscriptionWithSelection(ctx context.Context, client *ht
 	}
 
 	// 使用订阅保存的 User-Agent，如果为空则使用默认值
-	userAgent := sub.UserAgent
+	userAgent := strings.TrimSpace(sub.UserAgent)
 	if userAgent == "" {
 		userAgent = defaultSingboxFetchUserAgent
 	}

@@ -138,9 +138,9 @@ docker run -d \
 
 | 容器路径 | 说明 |
 | --- | --- |
-| `/app/data` | SQLite 数据库、系统日志（`logs/`）、自动备份加密密钥（`backup_secret.key`）及面板上传资源 |
+| `/app/data` | SQLite 数据库（`traffic.db`）、订阅文件（`subscribes/`）、自定义 sing-box 1.14 规则模板（`rule_templates/`）、系统日志（`logs/`）、自动备份加密密钥（`backup_secret.key`）及面板上传资源 |
 
-> 迁移或备份时，请完整保留宿主机的 `./data` 目录，以确保数据库与自动备份凭据密钥可正常解密。
+> 迁移或备份时，请完整保留宿主机的 `./data` 目录，以确保数据库、订阅文件、规则模板与自动备份凭据密钥均可完整恢复。旧版本若存在根目录 `subscribes/` 或 `rule_templates/`，启动时会自动安全迁移至 `/app/data/` 且不覆盖已有文件。
 
 ---
 

@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Panda's House - 流量监控管理系统 安装脚本
+# Panda's House - sing-box 代理节点与订阅管理平台 安装脚本
 # 适用于 Debian/Ubuntu Linux 系统
 
 set -e
@@ -292,8 +292,6 @@ SyslogIdentifier=$SERVICE_NAME
 
 # 环境变量
 Environment="PORT=$PORT_INPUT"
-Environment="DATABASE_PATH=$DATA_DIR/traffic.db"
-Environment="LOG_LEVEL=info"
 
 # 安全选项
 NoNewPrivileges=true
