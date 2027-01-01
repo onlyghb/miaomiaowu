@@ -232,6 +232,7 @@ function buildTempNodeFromSaved(node: ParsedNode): TempNode {
 
 function NodesPage() {
   const queryClient = useQueryClient()
+  const navigate = useNavigate()
   const { auth } = useAuthStore()
   const navigate = useNavigate({ from: '/nodes/' })
   const searchParams = useSearch({ from: '/nodes/' })
@@ -1486,6 +1487,17 @@ function NodesPage() {
             })
           }}
           onOpenImport={() => setImportDialogOpen(true)}
+          onCreateSubscriptionFromTags={() => {
+            const tags = Array.from(selectedTags)
+            if (tags.length === 0) return
+            void navigate({
+              to: '/subscription',
+              search: {
+                action: 'create',
+                tags: tags.join(','),
+              },
+            })
+          }}
           onOpenClearAll={() => setClearAllOpen(true)}
           canClearAll={savedNodes.length > 0}
         />
@@ -1624,6 +1636,17 @@ function NodesPage() {
           setTempSubSingleNodeId(null)
           setTempSubUrl('')
           setTempSubOpen(true)
+        }}
+        onCreateSubscription={() => {
+          const ids = Array.from(selectedNodeIds)
+          if (ids.length === 0) return
+          void navigate({
+            to: '/subscription',
+            search: {
+              action: 'create',
+              nodeIds: ids.join(','),
+            },
+          })
         }}
         onBatchDisableSkipCert={() =>
           batchDisableSkipCertMutation.mutate(Array.from(selectedNodeIds))
