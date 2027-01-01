@@ -38,6 +38,7 @@ import { useAuthStore } from '@/stores/auth-store'
 import { api } from '@/lib/api'
 import { useProfileQuery } from '@/lib/profile'
 import { requireAuth } from '@/lib/route-guards'
+import { stripSearchParam, useOneShotUrlAction } from '@/lib/url-actions'
 import { cn } from '@/lib/utils'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import {
@@ -458,14 +459,6 @@ function SubscriptionPage() {
   const isCreateFromSearch = isAdmin && searchParams.action === 'create'
   const effectiveFormDialogOpen = formDialogOpen || isCreateFromSearch
 
-  useEffect(() => {
-    if (!focusedId || typeof document === 'undefined') return
-    const targetEl = document.getElementById(`subscription-card-${focusedId}`)
-    if (targetEl && typeof targetEl.scrollIntoView === 'function') {
-      targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' })
-    }
-  }, [focusedId, subscribeFiles.length])
-
   const statusCounts = useMemo(() => {
     const now = new Date()
     const counts: Record<SubscriptionStatusFilter, number> = {
@@ -496,6 +489,49 @@ function SubscriptionPage() {
       )
     })
   }, [subscribeFiles, isAdmin, adminFilesById, searchQuery, statusFilter])
+
+  const isFocusedVisible = Boolean(
+    focusedId && filteredSubscribeFiles.some((file) => file.id === focusedId)
+  )
+
+  useOneShotUrlAction({
+    value: focusedId,
+    ready: subscribeFilesData !== undefined,
+    retryKey: isFocusedVisible,
+    onConsume: (id) => {
+      const targetFile = subscribeFiles.find((file) => file.id === id)
+      if (!targetFile) {
+        return true
+      }
+
+      if (!isFocusedVisible) {
+        if (searchQuery) setSearchQuery('')
+        if (statusFilter !== 'all') setStatusFilter('all')
+        toast.info(`已清除筛选并定位到「${targetFile.name}」`, {
+          id: `subscription-focus-${id}`,
+        })
+        return false
+      }
+
+      if (typeof document !== 'undefined') {
+        const targetEl = document.getElementById(`subscription-card-${id}`)
+        if (!targetEl) {
+          return false
+        }
+        if (typeof targetEl.scrollIntoView === 'function') {
+          targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        }
+      }
+      return true
+    },
+    onClear: () => {
+      void navigate({
+        to: '/subscription',
+        search: (prev) => stripSearchParam(prev, 'focus'),
+        replace: true,
+      })
+    },
+  })
 
   const {
     data: userTokenData,

@@ -2,6 +2,7 @@
 //
 // 原先清单写在 topbar 里;做「排序 / 显示隐藏」时配置卡片也要拿同一份清单,
 // 于是挪到这里,顶栏与设置卡片都从这里取。
+import { BRAND_NAME } from '@/config/brand'
 import {
   FileStack,
   Link as LinkIcon,
@@ -15,6 +16,15 @@ import { api } from '@/lib/api'
 
 export type NavGroup = 'subscription' | 'system'
 
+type RouteMetaGroup = NavGroup | 'account' | 'auth' | 'system-error'
+
+interface RouteMetadata {
+  path: string
+  title: string
+  pageTitle: string
+  group: RouteMetaGroup
+}
+
 export const navGroupOrder: NavGroup[] = ['subscription', 'system']
 
 export const navGroupLabels: Record<NavGroup, string> = {
@@ -27,6 +37,127 @@ export interface NavLink {
   to: string
   icon: LucideIcon
   group: NavGroup
+}
+
+export const ROUTE_METADATA: readonly RouteMetadata[] = [
+  {
+    path: '/subscription',
+    title: '订阅中心',
+    pageTitle: '订阅中心',
+    group: 'subscription',
+  },
+  {
+    path: '/nodes',
+    title: '节点管理',
+    pageTitle: '节点管理',
+    group: 'subscription',
+  },
+  {
+    path: '/templates',
+    title: '模板管理',
+    pageTitle: '模板管理',
+    group: 'subscription',
+  },
+  {
+    path: '/templates-v3',
+    title: '模板管理',
+    pageTitle: '模板管理',
+    group: 'subscription',
+  },
+  {
+    path: '/users',
+    title: '用户管理',
+    pageTitle: '用户管理',
+    group: 'system',
+  },
+  {
+    path: '/system-settings',
+    title: '系统设置',
+    pageTitle: '系统设置',
+    group: 'system',
+  },
+  {
+    path: '/logs',
+    title: '日志管理',
+    pageTitle: '日志管理',
+    group: 'system',
+  },
+  {
+    path: '/settings',
+    title: '个人设置',
+    pageTitle: '个人设置',
+    group: 'account',
+  },
+  {
+    path: '/change-password',
+    title: '修改密码',
+    pageTitle: '修改密码',
+    group: 'account',
+  },
+  {
+    path: '/login',
+    title: '登录',
+    pageTitle: '登录',
+    group: 'auth',
+  },
+  {
+    path: '/404',
+    title: '页面不存在',
+    pageTitle: '页面不存在',
+    group: 'system-error',
+  },
+  {
+    path: '/generator',
+    title: '订阅中心',
+    pageTitle: '订阅中心',
+    group: 'subscription',
+  },
+  {
+    path: '/subscribe-files',
+    title: '订阅中心',
+    pageTitle: '订阅中心',
+    group: 'subscription',
+  },
+] as const
+
+function normalizePathname(pathname: string): string {
+  if (!pathname || pathname === '/') return '/'
+  return pathname.replace(/\/+$/, '') || '/'
+}
+
+export function isRoutePathActive(pathname: string, to: string): boolean {
+  const normalizedPath = normalizePathname(pathname)
+  const normalizedTarget = normalizePathname(to)
+  if (normalizedTarget === '/') return normalizedPath === '/'
+  return (
+    normalizedPath === normalizedTarget ||
+    normalizedPath.startsWith(`${normalizedTarget}/`)
+  )
+}
+
+export function getRouteMetadata(pathname: string): RouteMetadata | undefined {
+  const normalized = normalizePathname(pathname)
+  const exact = ROUTE_METADATA.find((entry) => entry.path === normalized)
+  if (exact) return exact
+  return ROUTE_METADATA.find(
+    (entry) => entry.path !== '/' && normalized.startsWith(`${entry.path}/`)
+  )
+}
+
+export function getDocumentTitle(pathname: string): string {
+  const meta = getRouteMetadata(pathname)
+  return meta ? `${meta.pageTitle} - ${BRAND_NAME}` : BRAND_NAME
+}
+
+export function getActiveSecondaryRouteTitle(
+  pathname: string,
+  secondaryLinks: Pick<NavLink, 'to' | 'title'>[]
+): string | null {
+  const activeLink = secondaryLinks.find((link) =>
+    isRoutePathActive(pathname, link.to)
+  )
+  if (!activeLink) return null
+  return getRouteMetadata(activeLink.to)?.title ?? activeLink.title
 }
 
 export const baseNavLinks: NavLink[] = [

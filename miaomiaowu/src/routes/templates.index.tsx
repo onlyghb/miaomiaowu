@@ -8,7 +8,7 @@ import { useAuthStore } from '@/stores/auth-store'
 import { api } from '@/lib/api'
 import { handleServerError } from '@/lib/handle-server-error'
 import { useProfileQuery } from '@/lib/profile'
-import { requireAuth } from '@/lib/route-guards'
+import { requireAdmin } from '@/lib/route-guards'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -46,8 +46,13 @@ import {
 } from '@/components/templates/singbox-template-types'
 
 export const Route = createFileRoute('/templates/')({
-  beforeLoad: () => {
-    requireAuth()
+  beforeLoad: async ({ context }) => {
+    await requireAdmin(context.queryClient, {
+      missingTokenRedirect: '/login',
+      errorRedirect: '/login',
+      nonAdminRedirect: '/subscription',
+      fetchMode: 'fetch',
+    })
   },
   component: SingboxTemplatesPage,
 })
@@ -82,7 +87,7 @@ function SingboxTemplatesPage() {
   }>({
     queryKey: ['rule-templates'],
     queryFn: async () => (await api.get('/api/admin/rule-templates')).data,
-    enabled: Boolean(auth.accessToken),
+    enabled: Boolean(auth.accessToken && isAdmin),
   })
   const templates = templateListData?.templates ?? []
 
