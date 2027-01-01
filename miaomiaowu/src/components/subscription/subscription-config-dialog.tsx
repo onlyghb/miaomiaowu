@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  AlertCircle,
   AlertTriangle,
   Check,
   Copy,
@@ -19,7 +18,6 @@ import {
   type DialogCloseGuardState,
   useGuardedDialogClose,
 } from '@/hooks/use-guarded-dialog-close'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -32,6 +30,7 @@ import {
 } from '@/components/ui/dialog'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
+import { QueryErrorAlert } from '@/components/query-error-alert'
 import {
   type ConfigEditorDraft,
   type SubscriptionDeliveryMode,
@@ -283,30 +282,12 @@ export function SubscriptionConfigDialog({
                   <Skeleton className='h-80 w-full rounded-lg' />
                 </div>
               ) : isError ? (
-                <Alert variant='destructive'>
-                  <AlertCircle />
-                  <AlertTitle>无法生成实时预览</AlertTitle>
-                  <AlertDescription className='mt-2 flex flex-wrap items-center justify-between gap-2'>
-                    <span>
-                      生成该格式的动态订阅预览失败，请检查节点或模板配置后重试。
-                    </span>
-                    <Button
-                      type='button'
-                      size='sm'
-                      variant='outline'
-                      disabled={isFetching}
-                      onClick={() => void refetch()}
-                    >
-                      <RefreshCw
-                        className={cn(
-                          'mr-1.5 size-3.5',
-                          isFetching && 'animate-spin'
-                        )}
-                      />
-                      重试
-                    </Button>
-                  </AlertDescription>
-                </Alert>
+                <QueryErrorAlert
+                  title='无法生成实时预览'
+                  description='生成该格式的动态订阅预览失败，请检查节点或模板配置后重试。'
+                  isRetrying={isFetching}
+                  onRetry={() => void refetch()}
+                />
               ) : (
                 <div className='bg-muted/35 max-h-[52vh] min-h-[320px] overflow-auto rounded-lg border p-4 select-text'>
                   <pre className='font-mono text-xs leading-relaxed whitespace-pre'>
@@ -337,30 +318,12 @@ export function SubscriptionConfigDialog({
             </div>
           ) : isError && !data ? (
             <div className='space-y-4'>
-              <Alert variant='destructive'>
-                <AlertCircle />
-                <AlertTitle>无法读取配置文件</AlertTitle>
-                <AlertDescription className='mt-2 flex flex-wrap items-center justify-between gap-2'>
-                  <span>
-                    该订阅文件尚未生成在磁盘上，或读取过程中出现错误。
-                  </span>
-                  <Button
-                    type='button'
-                    size='sm'
-                    variant='outline'
-                    disabled={isFetching}
-                    onClick={() => void refetch()}
-                  >
-                    <RefreshCw
-                      className={cn(
-                        'mr-1.5 size-3.5',
-                        isFetching && 'animate-spin'
-                      )}
-                    />
-                    重试
-                  </Button>
-                </AlertDescription>
-              </Alert>
+              <QueryErrorAlert
+                title='无法读取配置文件'
+                description='该订阅文件尚未生成在磁盘上，或读取过程中出现错误。'
+                isRetrying={isFetching}
+                onRetry={() => void refetch()}
+              />
               <DialogFooter>
                 <Button
                   type='button'
