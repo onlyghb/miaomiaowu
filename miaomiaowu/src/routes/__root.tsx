@@ -10,6 +10,8 @@ import { ReactQueryDevtools } from '@tanstack/react-query-devtools'
 import { TanStackRouterDevtools } from '@tanstack/react-router-devtools'
 import { Home } from 'lucide-react'
 import { useAuthStore } from '@/stores/auth-store'
+import { getDocumentTitle } from '@/lib/nav-links'
+import { flushRedirectNotices } from '@/lib/redirect-notice'
 import {
   applyThemeStyleToDocument,
   getInitialThemeStyle,
@@ -36,6 +38,11 @@ function RootComponent() {
   useEffect(() => {
     applyThemeStyleToDocument(getInitialThemeStyle())
   }, [])
+
+  useEffect(() => {
+    document.title = getDocumentTitle(pathname)
+    flushRedirectNotices()
+  }, [pathname])
 
   useEffect(() => {
     const checkMobile = () => {

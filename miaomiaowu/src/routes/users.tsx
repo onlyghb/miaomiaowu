@@ -1,13 +1,13 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { createFileRoute } from '@tanstack/react-router'
+import { Link, createFileRoute } from '@tanstack/react-router'
 import { Pencil, Search, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuthStore } from '@/stores/auth-store'
 import { api } from '@/lib/api'
 import { handleServerError } from '@/lib/handle-server-error'
 import { useProfileQuery } from '@/lib/profile'
-import { requireAuth } from '@/lib/route-guards'
+import { requireAdmin } from '@/lib/route-guards'
 import {
   DEFAULT_USER_FILTERS,
   type UserRoleFilter,
@@ -52,8 +52,13 @@ import { DataTable, type DataTableColumn } from '@/components/data-table'
 import { QueryErrorAlert } from '@/components/query-error-alert'
 
 export const Route = createFileRoute('/users')({
-  beforeLoad: () => {
-    requireAuth()
+  beforeLoad: async ({ context }) => {
+    await requireAdmin(context.queryClient, {
+      missingTokenRedirect: '/login',
+      errorRedirect: '/login',
+      nonAdminRedirect: '/subscription',
+      fetchMode: 'fetch',
+    })
   },
   component: UsersPage,
 })
@@ -554,6 +559,11 @@ function UsersPage() {
                 只有管理员可以访问用户管理页面。
               </CardDescription>
             </CardHeader>
+            <CardContent className='flex justify-center'>
+              <Button asChild variant='outline'>
+                <Link to='/subscription'>返回订阅中心</Link>
+              </Button>
+            </CardContent>
           </Card>
         </main>
       </div>
